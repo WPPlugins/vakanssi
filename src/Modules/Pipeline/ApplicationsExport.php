@@ -172,14 +172,16 @@ final class ApplicationsExport {
 				$row = array(
 					$r['id'],
 					$r['created_at'],
-					(string) $r['first_name'],
-					(string) $r['last_name'],
+					// Names and stage are stored through sanitize_text_field(), which
+					// writes a `<` as `&lt;`; a spreadsheet shows that literally.
+					PlainText::from_html( $r['first_name'] ),
+					PlainText::from_html( $r['last_name'] ),
 					(string) $r['email'],
 					(string) $r['phone'],
 					(string) $job_title,
-					(string) $r['stage'],
+					PlainText::from_html( $r['stage'] ),
 					(string) $r['status'],
-					(string) $r['source'],
+					PlainText::from_html( $r['source'] ),
 					$r['has_cv'] ? 'yes' : 'no',
 					(string) (int) $r['rating'],
 				);

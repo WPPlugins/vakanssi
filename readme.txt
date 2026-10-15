@@ -1,10 +1,10 @@
-=== Vakanssi: Hiring & Applicant Tracking ===
+=== Vakanssi: Careers Page, Hiring & Applicant Tracking ===
 Contributors: vakanssi
-Tags: ats, applicant-tracking, recruiting, hiring, job-listings
+Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.37.15
+Stable tag: 1.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -135,8 +135,10 @@ apply button look the same whichever theme you run.
 Yes. Under **Hiring → Settings → Jobs & Careers → Appearance** you can turn off Vakanssi's front-end stylesheet
 entirely, if your theme styles the markup. For your own styling, use WordPress's built-in editor at
 **Appearance → Customize → Additional CSS**, which adds no extra request. Vakanssi keeps its own
-selectors deliberately low-weight and its class names stable, so a rule of the same weight, such as
-`.vakanssi-apply-form .vakanssi-apply-button`, is enough and you never need `!important`.
+selectors deliberately low-weight and its class names stable. Match their weight, such as
+`.vakanssi-apply-form .vakanssi-apply-button` for the application form's Submit button or
+`.vakanssi-apply .vakanssi-apply-button` for a job's Apply link, and style `:hover`, `:focus` and
+`:active` as well, since Vakanssi sets those too. On most pages that is enough without `!important`.
 
 The same `vakanssi-` class names are on the careers and job pages under block themes and classic
 themes alike, so one rule covers both. On a block theme your theme keeps control of the page width
@@ -211,6 +213,14 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.0.0 =
+* First stable release. Updating from 0.37.15 keeps your jobs, applications, settings and Additional CSS as they are.
+* Fixed: the advice under Settings, Jobs & Careers, Appearance said a single class such as `.vakanssi-apply-button` was enough to restyle the Apply buttons from Additional CSS. It was not, because Vakanssi styles them two classes deep. The advice now names selectors that work, `.vakanssi-apply-form .vakanssi-apply-button` and `.vakanssi-apply .vakanssi-apply-button`, and reminds you to style `:hover`, `:focus` and `:active` too.
+* Fixed: the applications CSV export shows candidate names, stage names and sources that contain "<" as typed.
+* Changed: the plugin is now listed as "Vakanssi: Careers Page, Hiring & Applicant Tracking", so it is easier to find when you search for a careers page.
+* Security: CSV exports also neutralise a spreadsheet formula hidden behind leading spaces, line breaks or invisible characters.
+* Changed: for developers, the `vakanssi/export/row` filter receives the name, stage and source cells as plain text.
+
 = 0.37.15 =
 * Fixed: a job title with an apostrophe, a quote or an ampersand, such as "Director's Assistant", shows as typed in interview calendar invites, the applications CSV export, the Applications board, the application drawer, the job filter and the job details search engines read. Before, those showed HTML code in place of that character.
 * Fixed: interview titles, locations and notes that contain "<", and team members' names that contain "&", show as typed in the interview panel and in calendar invites. Saving an interview without changing its text keeps that text exactly as it was.
@@ -221,8 +231,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: email subjects are sent as plain text. A job title with an apostrophe, a quote or an ampersand, such as "Director's Assistant", reached candidates with HTML code in place of that character.
 * Fixed: the application drawer and the printed application sheet show the source's name ("Careers page", "Added manually", "Imported from WP Job Manager") instead of the stored value, such as "native". A source someone typed in is shown as typed. The applications list in the REST API carries the name as `source_label` beside `source`.
 * Fixed: the Getting started steps on Hiring HQ stay open while the only jobs and applications on the site are sample data. Before, adding the sample data folded the steps away although none of them was done.
-
-= 0.37.13 =
-* Changed: an interview can last at most 480 minutes (8 hours), the limit the Interviews settings already used for the default length. Creating or editing an interview with a longer length is now refused with a message instead of being saved. An interview saved with a longer length before this update keeps it when you edit something else.
-* Changed: further code-standards hardening: the email link in the applications people list is built with WordPress's URL escaping, and the job editor reads its security token the way the WordPress handbook asks.
 

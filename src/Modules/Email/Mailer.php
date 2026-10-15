@@ -503,8 +503,8 @@ class Mailer {
 	 *
 	 * Subjects are assembled from WordPress titles, and get_the_title() returns
 	 * HTML entities (an apostrophe becomes &#8217;), which a mail client prints
-	 * literally. Decoded here, and every control character (line breaks, tabs,
-	 * form feeds and the rest) folded into one space, since a subject is a single
+	 * literally. Decoded here, and every ASCII control character (line breaks,
+	 * tabs, form feeds and the rest) folded into one space, since a subject is a single
 	 * line of text. Applied exactly once to each subject, so what is logged
 	 * and what is sent are the same: send() and send_message() log
 	 * plain_subject( $raw ) and hand $raw to dispatch(), which decodes it.

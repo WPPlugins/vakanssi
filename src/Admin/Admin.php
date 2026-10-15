@@ -1576,7 +1576,7 @@ class Admin {
 			<?php
 			printf(
 				/* translators: %s: link to the WordPress Additional CSS editor. */
-				esc_html__( 'Add your own styles under %s. Vakanssi\'s classes such as .vakanssi-apply-button are stable, so a plain selector is enough and you never need !important.', 'vakanssi' ),
+				esc_html__( 'Add your own styles under %s. Match the weight of Vakanssi\'s selectors, such as .vakanssi-apply-form .vakanssi-apply-button for the Submit button or .vakanssi-apply .vakanssi-apply-button for a job\'s Apply link, and style :hover, :focus and :active too, since Vakanssi sets those as well.', 'vakanssi' ),
 				'<a href="' . esc_url( admin_url( 'customize.php?autofocus[section]=custom_css' ) ) . '">' . esc_html__( 'Appearance, Customize, Additional CSS', 'vakanssi' ) . '</a>'
 			);
 			?>

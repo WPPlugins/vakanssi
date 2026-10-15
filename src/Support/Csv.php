@@ -36,6 +36,20 @@ final class Csv {
 			return "'" . $value;
 		}
 
+		// A formula behind leading blanks is escaped too, in case a spreadsheet
+		// skips them: spaces, line breaks, other control characters, a no-break
+		// space, a soft hyphen, a byte-order mark, or a zero-width or
+		// text-direction mark. A decoded `&#32;=1+1` from the public form
+		// arrives exactly like that.
+		$start = preg_replace( '/^[\s\x00-\x1F\x7F\x{00A0}\x{00AD}\x{061C}\x{FEFF}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}]+/u', '', $value );
+		if ( null === $start ) {
+			// Not valid UTF-8: fall back to stripping ASCII blanks and controls.
+			$start = ltrim( $value, " \t\n\r\0\x0B\x0C" );
+		}
+		if ( '' !== $start && $start !== $value && in_array( $start[0], array( '=', '+', '-', '@' ), true ) ) {
+			return "'" . $value;
+		}
+
 		return $value;
 	}
 
