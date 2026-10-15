@@ -1,0 +1,1283 @@
+/**
+ * Vakanssi setup wizard — full-screen takeover shell.
+ *
+ * Scoped to .vakanssi-setup-body (the standalone wizard document only).
+ * Logical properties throughout, so RTL locales need no overrides.
+ *
+ * The local --hp-* tokens are aliases onto the brand tokens in tokens.css
+ * (the `vakanssi-tokens` handle, a registered dependency of this sheet).
+ * Each alias carries a static fallback so the wizard stays legible even if
+ * the token sheet is dequeued. New rules should consume --vak-* directly;
+ * the --hp-* layer remains only so existing component rules didn't churn.
+ */
+
+/* 1. Tokens ------------------------------------------------------------- */
+
+.vakanssi-setup-body {
+	--hp-bg: var(--vak-canvas, #f4faf8);
+	--hp-surface: var(--vak-panel, #ffffff);
+	--hp-text: var(--vak-text, #29524c);
+	--hp-muted: var(--vak-text-muted, #55736e);
+	--hp-accent: var(--vak-primary-strong, #0f766e);
+	--hp-accent-hover: var(--vak-teal-800, #115e59);
+	--hp-accent-text: var(--vak-on-primary, #ffffff);
+	--hp-success: var(--vak-ok, #1a7f37);
+	--hp-success-bg: var(--vak-ok-tint, #e3f2e6);
+	--hp-error: var(--vak-bad, #b42318);
+	--hp-border: var(--vak-border, #d5e5e1);
+	--hp-radius: var(--vak-radius, 10px);
+	--hp-radius-sm: var(--vak-radius-sm, 6px);
+	--hp-shadow: var(--vak-shadow, 0 1px 2px rgba(19, 78, 72, 0.06), 0 8px 24px -12px rgba(19, 78, 72, 0.18));
+	--hp-space-1: 4px;
+	--hp-space-2: 8px;
+	--hp-space-3: 16px;
+	--hp-space-4: 24px;
+	--hp-space-5: 32px;
+	--hp-space-6: 48px;
+	--hp-transition: var(--vak-transition, 200ms ease);
+}
+
+/* 2. Shell -------------------------------------------------------------- */
+
+.vakanssi-setup-body {
+	margin: 0;
+	background: var(--hp-bg);
+	color: var(--hp-text);
+	font-family: var(--vak-font-body, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif);
+	font-size: 16px;
+	line-height: 1.6;
+	min-block-size: 100dvh;
+}
+
+.hp-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 18px var(--hp-space-5);
+	background: var(--hp-surface);
+	border-block-end: 1px solid var(--hp-border);
+}
+
+.hp-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--hp-space-2);
+	font-weight: 700;
+	font-size: 18px;
+	color: var(--vak-heading, #134e48);
+}
+
+/* The V-person mark (inline SVG) — amber head, teal open arms. */
+.hp-brand-mark {
+	display: inline-flex;
+	align-items: center;
+}
+
+.hp-brand-mark svg {
+	inline-size: 24px;
+	block-size: 27px;
+	display: block;
+}
+
+.hp-exit {
+	color: var(--hp-muted);
+	text-decoration: none;
+	padding: var(--hp-space-2) var(--hp-space-3);
+	min-block-size: 44px;
+	display: inline-flex;
+	align-items: center;
+	border-radius: var(--hp-radius-sm);
+}
+
+.hp-exit:hover,
+.hp-exit:focus-visible {
+	color: var(--hp-text);
+	text-decoration: underline;
+}
+
+.hp-main {
+	max-inline-size: 48rem;
+	margin-inline: auto;
+	padding: 36px var(--hp-space-4) 44px;
+}
+
+/* 3. Progress ------------------------------------------------------------ */
+
+.hp-steps {
+	display: flex;
+	list-style: none;
+	margin: 0 0 var(--hp-space-5);
+	padding: 0 var(--hp-space-2);
+	gap: 0;
+}
+
+.hp-steps li {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--hp-space-2);
+	position: relative;
+	color: var(--hp-muted);
+	font-size: 12.5px;
+	font-weight: 600;
+	text-align: center;
+}
+
+.hp-steps li:not(:first-child)::before {
+	content: "";
+	position: absolute;
+	inset-block-start: 14px;
+	inset-inline-start: calc(-50% + 20px);
+	inline-size: calc(100% - 40px);
+	block-size: 2px;
+	background: var(--hp-border);
+}
+
+.hp-steps li.is-done:not(:first-child)::before,
+.hp-steps li.is-active:not(:first-child)::before {
+	background: var(--hp-accent);
+}
+
+/* Skipped: reached and passed by choice. Dashed connector, hollow dashed
+   dot with a short bar. Never a tick: a tick means an outcome exists. */
+.hp-steps li.is-skipped:not(:first-child)::before {
+	background: repeating-linear-gradient(90deg, var(--hp-accent) 0 6px, transparent 6px 10px);
+}
+
+.hp-steps li.is-skipped .hp-step-dot {
+	border-style: dashed;
+	border-color: var(--hp-muted);
+	color: var(--hp-muted);
+}
+
+.hp-steps li.is-skipped .hp-step-dot::before {
+	content: "";
+	inline-size: 9px;
+	block-size: 2px;
+	border-radius: 2px;
+	background: var(--hp-muted);
+}
+
+.hp-step-dot {
+	display: inline-grid;
+	place-items: center;
+	inline-size: 30px;
+	block-size: 30px;
+	border-radius: 50%;
+	background: var(--hp-surface);
+	border: 2px solid var(--hp-border);
+	font-size: 14px;
+	position: relative;
+	z-index: 1;
+}
+
+.hp-steps li.is-active {
+	color: var(--hp-accent);
+}
+
+.hp-steps li.is-active .hp-step-dot {
+	border-color: var(--hp-accent);
+	background: var(--hp-accent);
+	color: var(--hp-accent-text);
+	box-shadow: 0 0 0 4px rgba(13, 148, 136, 0.16);
+}
+
+/* The amber head-dot — the logo's geometry marking "you are here". */
+.hp-steps li.is-active .hp-step-dot::after {
+	content: "";
+	position: absolute;
+	inset-block-start: -11px;
+	inset-inline: 0;
+	margin-inline: auto;
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: 50%;
+	background: var(--vak-dot, #f59e0b);
+}
+
+.hp-steps li.is-done {
+	color: var(--hp-accent);
+}
+
+.hp-steps li.is-done .hp-step-dot {
+	border-color: var(--hp-accent);
+	background: var(--hp-accent);
+	color: var(--hp-accent-text);
+}
+
+/* 4. Card ---------------------------------------------------------------- */
+
+.hp-card {
+	background: var(--hp-surface);
+	border-radius: 12px;
+	box-shadow: var(--hp-shadow);
+	padding: 36px 40px 40px;
+	animation: hp-card-in var(--hp-transition);
+}
+
+@keyframes hp-card-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+
+	to {
+		opacity: 1;
+		transform: none;
+	}
+}
+
+.hp-card h1 {
+	margin: 0 0 var(--hp-space-2);
+	font-family: var(--vak-font-display, inherit);
+	font-size: 24px;
+	line-height: 1.3;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-lede {
+	margin: 0 0 var(--hp-space-4);
+	color: var(--hp-muted);
+	max-inline-size: 56ch;
+}
+
+
+.hp-panel {
+	background: var(--vak-panel-subtle, #eaf4f1);
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	padding: var(--hp-space-3);
+	margin-block: var(--hp-space-3);
+}
+
+/* A calm note (the wizard resolves it itself), as opposed to an alert. */
+.hp-panel--note {
+	background: var(--hp-surface);
+}
+
+.hp-panel-title {
+	margin: 0 0 var(--hp-space-2);
+	font-size: 13px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--hp-muted);
+}
+
+.hp-panel p {
+	margin: 0 0 var(--hp-space-3);
+	line-height: 1.6;
+}
+
+.hp-panel > :last-child {
+	margin-block-end: 0;
+}
+
+.hp-panel ul {
+	margin: 0;
+	padding-inline-start: 1.35em;
+}
+
+.hp-panel li {
+	margin-block: var(--hp-space-2);
+	line-height: 1.55;
+}
+
+/* The receipt list echoes the logo: small amber head-dot markers. */
+.hp-panel li::marker {
+	color: var(--vak-dot, #f59e0b);
+}
+
+.hp-panel code {
+	font-size: 15px;
+	background: transparent;
+}
+
+/* 5. Fields -------------------------------------------------------------- */
+
+.hp-field {
+	display: block;
+	margin-block: var(--hp-space-3);
+}
+
+.hp-field label {
+	display: block;
+	font-weight: 600;
+	margin-block-end: var(--hp-space-1);
+}
+
+.hp-field input[type="text"],
+.hp-field input[type="email"],
+.hp-field select {
+	inline-size: 100%;
+	box-sizing: border-box;
+	font-size: 16px;
+	padding: 10px 12px;
+	min-block-size: 44px;
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	color: var(--hp-text);
+	transition: border-color var(--hp-transition), box-shadow var(--hp-transition);
+}
+
+.hp-field input:focus-visible,
+.hp-field select:focus-visible,
+.hp-btn-primary:focus-visible,
+.hp-btn-link:focus-visible,
+.hp-exit:focus-visible,
+.hp-choice input:focus-visible {
+	outline: 2px solid var(--hp-accent);
+	outline-offset: 2px;
+}
+
+.hp-field input[aria-invalid="true"] {
+	border-color: var(--hp-error);
+}
+
+.hp-hint {
+	display: block;
+	margin-block-start: var(--hp-space-1);
+	font-size: 14px;
+	color: var(--hp-muted);
+}
+
+/* Page-picker filter (revealed by setup.js on page-heavy sites). */
+.hp-picker-filter {
+	inline-size: 100%;
+	box-sizing: border-box;
+	font-size: 14px;
+	padding: 8px 12px;
+	margin-block-end: var(--hp-space-1);
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	color: var(--hp-text);
+}
+
+.hp-field-error {
+	margin: var(--hp-space-1) 0 0;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--hp-error);
+}
+
+.hp-field-error a {
+	color: inherit;
+}
+
+/* 6. Choice cards --------------------------------------------------------- */
+
+.hp-choice {
+	display: flex;
+	gap: var(--hp-space-3);
+	align-items: flex-start;
+	padding: var(--hp-space-3);
+	margin-block: var(--hp-space-3);
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	cursor: pointer;
+	transition: border-color var(--hp-transition), background-color var(--hp-transition);
+}
+
+.hp-choice:hover {
+	border-color: var(--hp-accent);
+}
+
+.hp-choice:has(input:checked) {
+	border-color: var(--hp-accent);
+	background: var(--vak-teal-50, #f0fdfa);
+}
+
+.hp-choice input[type="radio"],
+.hp-choice input[type="checkbox"] {
+	inline-size: 20px;
+	block-size: 20px;
+	margin-block-start: 2px;
+	flex: none;
+	accent-color: var(--hp-accent);
+}
+
+.hp-choice-body {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.hp-choice-title {
+	display: block;
+	font-weight: 600;
+}
+
+.hp-choice-desc {
+	display: block;
+	font-size: 14px;
+	color: var(--hp-muted);
+}
+
+.hp-choice-extra {
+	margin-block: var(--hp-space-2) 0;
+}
+
+/* 7. Actions --------------------------------------------------------------- */
+
+.hp-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--hp-space-3);
+	margin-block-start: var(--hp-space-4);
+}
+
+.hp-btn-primary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 44px;
+	padding: 10px var(--hp-space-4);
+	border: 0;
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-accent);
+	color: var(--hp-accent-text);
+	font-size: 16px;
+	font-weight: 600;
+	text-decoration: none;
+	cursor: pointer;
+	transition: background-color var(--hp-transition);
+}
+
+.hp-btn-primary:hover {
+	background: var(--hp-accent-hover);
+}
+
+.hp-btn-primary[disabled] {
+	opacity: 0.5;
+	cursor: default;
+}
+
+.hp-btn-secondary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 44px;
+	padding: 10px var(--hp-space-4);
+	border: 1px solid var(--hp-accent);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	color: var(--hp-accent);
+	font: inherit;
+	font-size: 16px;
+	font-weight: 600;
+	text-decoration: none;
+	cursor: pointer;
+	appearance: none;
+	transition: background-color var(--hp-transition), color var(--hp-transition);
+}
+
+.hp-btn-secondary:hover,
+.hp-btn-secondary:focus-visible {
+	background: var(--vak-teal-50, #f0fdfa);
+	color: var(--hp-accent-hover);
+}
+
+.hp-btn-secondary:focus-visible {
+	outline: 2px solid var(--hp-accent);
+	outline-offset: 2px;
+}
+
+.hp-btn-link {
+	color: var(--hp-muted);
+	text-decoration: none;
+	min-block-size: 44px;
+	display: inline-flex;
+	align-items: center;
+	padding-inline: var(--hp-space-2);
+	/* A <button> may carry this class: never let it paint as the OS button. */
+	appearance: none;
+	background: transparent;
+	border: 0;
+	font: inherit;
+	cursor: pointer;
+}
+
+.hp-btn-link:hover,
+.hp-btn-link:focus-visible {
+	color: var(--hp-text);
+	text-decoration: underline;
+}
+
+.hp-btn-skip {
+	margin-inline-start: auto;
+}
+
+/* 8. Done screen ------------------------------------------------------------ */
+
+.hp-done-mark {
+	display: block;
+	inline-size: 48px;
+	block-size: 52px;
+	margin-block-end: var(--hp-space-3);
+}
+
+/* Receipt ledger: label column, value column, one right-aligned action
+   column, a continuous rule between rows. Values never share a line with
+   their action; sub-facts belong to the value. */
+.hp-ledger {
+	display: grid;
+	grid-template-columns: 128px 1fr 72px;
+	gap: 0;
+	margin: 0;
+	font-size: 15px;
+}
+
+.hp-ledger > dt,
+.hp-ledger > dd {
+	margin: 0;
+	padding-block: 12px;
+	border-block-start: 1px solid var(--hp-border);
+	min-inline-size: 0;
+}
+
+.hp-ledger > dt:nth-child(-n + 3),
+.hp-ledger > dd:nth-child(-n + 3) {
+	border-block-start: 0;
+	padding-block-start: 4px;
+}
+
+.hp-ledger-k {
+	font-size: 11.5px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--hp-muted);
+	padding-block-start: 16px !important;
+	padding-inline-end: var(--hp-space-2);
+}
+
+.hp-ledger-v {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 10px;
+	padding-inline-end: var(--hp-space-3);
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-ledger-v .hp-url {
+	inline-size: auto;
+	justify-self: start;
+	background: var(--hp-surface);
+}
+
+.hp-ledger-val {
+	font-weight: 600;
+}
+
+.hp-ledger-sub {
+	flex-basis: 100%;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--hp-muted);
+}
+
+.hp-ledger-a {
+	text-align: end;
+	padding-block-start: 15px !important;
+}
+
+.hp-ledger-a a {
+	font-size: 14px;
+	color: var(--hp-accent);
+	white-space: nowrap;
+}
+
+.hp-pill-ok {
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1.5;
+	color: var(--hp-success);
+	background: var(--hp-success-bg);
+	border-radius: 999px;
+	padding: 2px 8px;
+}
+
+.hp-panel a,
+.hp-field-error a,
+.hp-hint a {
+	color: var(--hp-accent);
+}
+
+/* Done screen: one fork under "Start hiring". Two equal cards, one filled
+   button; the primary card carries the tint. Buttons bottom-align. */
+.hp-next-heading {
+	margin: var(--hp-space-5) 0 var(--hp-space-2);
+	font-family: var(--vak-font-display, inherit);
+	font-size: 15px;
+	font-weight: 700;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-fork {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 12px;
+}
+
+.hp-fork--single {
+	grid-template-columns: 1fr;
+}
+
+.hp-fork-card {
+	display: grid;
+	grid-template-rows: auto 1fr auto;
+	gap: 6px;
+	padding: var(--hp-space-3);
+	border: 1px solid var(--hp-border);
+	border-radius: 8px;
+	background: var(--hp-surface);
+	min-inline-size: 0;
+}
+
+.hp-fork-card.is-primary {
+	border-color: var(--hp-accent);
+	box-shadow: inset 0 0 0 1px var(--hp-accent);
+	background: var(--vak-teal-50, #f0fdfa);
+}
+
+.hp-fork-title {
+	font-weight: 700;
+	font-size: 15.5px;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-fork-desc {
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--hp-muted);
+}
+
+.hp-fork-card .hp-btn-primary,
+.hp-fork-card .hp-btn-secondary {
+	justify-self: start;
+	align-self: end;
+	margin-block-start: 10px;
+	block-size: 38px;
+	min-block-size: 38px;
+	padding: 0 var(--hp-space-3);
+	font-size: 14px;
+	line-height: 1.2;
+}
+
+.hp-quiet {
+	margin: var(--hp-space-4) 0 0;
+	font-size: 13.5px;
+	line-height: 1.55;
+	color: var(--hp-muted);
+}
+
+.hp-quiet a {
+	color: var(--hp-accent);
+}
+
+/* 8b. Address pill + "Resulting addresses" ---------------------------------- */
+
+.hp-addresses {
+	display: grid;
+	grid-template-columns: 112px 1fr;
+	gap: 10px var(--hp-space-3);
+	align-items: center;
+	margin-block-start: var(--hp-space-4);
+}
+
+.hp-addresses-label {
+	font-size: 11.5px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--hp-muted);
+	white-space: nowrap;
+}
+
+/* One component wherever an address is shown: muted host, emphasised path,
+   italic placeholder segment. Wraps only between host and path. */
+.hp-url {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-self: stretch;
+	inline-size: 100%;
+	box-sizing: border-box;
+	min-block-size: 32px;
+	padding: 6px 10px;
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--vak-heading, #134e48);
+	direction: ltr;
+	unicode-bidi: isolate;
+}
+
+.hp-url-domain {
+	color: var(--hp-muted);
+}
+
+.hp-url-path {
+	font-weight: 700;
+	white-space: nowrap;
+}
+
+.hp-url-path i {
+	font-style: italic;
+	font-weight: 700;
+	color: var(--hp-accent);
+}
+
+/* 8c. Import source box ------------------------------------------------------ */
+
+.hp-source {
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	padding: var(--hp-space-3);
+	margin-block: var(--hp-space-3);
+}
+
+.hp-source-head {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-block-end: 14px;
+}
+
+.hp-source-mark {
+	display: grid;
+	place-items: center;
+	flex: none;
+	inline-size: 32px;
+	block-size: 32px;
+	border-radius: 8px;
+	background: var(--hp-accent);
+	color: var(--hp-accent-text);
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: 0.02em;
+}
+
+.hp-source-name {
+	display: block;
+	font-weight: 700;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-source-sub {
+	display: block;
+	font-size: 13px;
+	color: var(--hp-muted);
+}
+
+.hp-source-stats {
+	display: flex;
+	gap: 10px;
+}
+
+.hp-stat {
+	flex: 1;
+	min-inline-size: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--vak-panel-subtle, #eaf4f1);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-bg);
+}
+
+.hp-stat b {
+	display: block;
+	font-family: var(--vak-font-display, inherit);
+	font-size: 24px;
+	line-height: 1.1;
+	font-weight: 700;
+	color: var(--vak-heading, #134e48);
+	font-variant-numeric: tabular-nums;
+}
+
+.hp-stat span {
+	font-size: 12.5px;
+	color: var(--hp-muted);
+}
+
+.hp-progress {
+	block-size: 8px;
+	border-radius: 4px;
+	background: var(--vak-panel-subtle, #eaf4f1);
+	margin-block-start: 12px;
+	overflow: hidden;
+}
+
+.hp-progress i {
+	display: block;
+	block-size: 100%;
+	border-radius: 4px;
+	background: var(--hp-accent);
+	transition: inline-size var(--hp-transition);
+}
+
+.hp-source-action {
+	margin: 12px 0 0;
+}
+
+
+/* 8d. Company step: brand colour + honest preview -------------------------- */
+
+.hp-brand-field,
+.hp-sender {
+	border: 0;
+	margin: 0 0 var(--hp-space-3);
+	padding: 0;
+	min-inline-size: 0;
+}
+
+.hp-legend {
+	display: block;
+	font-weight: 600;
+	margin-block-end: var(--hp-space-1);
+	padding: 0;
+}
+
+/* Swatch bar: presets on the start side, the custom picker + hex on the end. */
+.hp-swatchbar {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 12px;
+	flex-wrap: wrap;
+	padding: 10px 12px;
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+}
+
+.hp-hint--note {
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-hint--note[hidden] {
+	display: none;
+}
+
+.hp-swatches {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+
+.hp-field .hp-swatch {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+	inline-size: 30px;
+	block-size: 30px;
+	margin: 0;
+	cursor: pointer;
+}
+
+.hp-swatch input {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+	margin: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.hp-swatch-dot {
+	display: block;
+	inline-size: 26px;
+	block-size: 26px;
+	border-radius: 50%;
+	background: var(--sw);
+	border: 2px solid transparent;
+	box-shadow: 0 0 0 1px rgba(19, 78, 72, 0.12);
+	transition: transform var(--hp-transition), box-shadow var(--hp-transition);
+}
+
+.hp-swatch input:checked + .hp-swatch-dot {
+	box-shadow: 0 0 0 2px var(--hp-surface), 0 0 0 4px var(--vak-heading, #134e48);
+}
+
+.hp-swatch input:focus-visible + .hp-swatch-dot {
+	outline: 2px solid var(--hp-accent);
+	outline-offset: 3px;
+}
+
+.hp-field .hp-swatch-custom {
+	display: inline-flex;
+	flex: 0 0 auto;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	font-weight: 400;
+}
+
+.hp-swatch-picker {
+	flex: 0 0 30px;
+	inline-size: 30px;
+	block-size: 30px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: conic-gradient(#f59e0b, #e11d48, #7c3aed, #0d9488, #f59e0b);
+	cursor: pointer;
+	appearance: none;
+	-webkit-appearance: none;
+	overflow: hidden;
+}
+
+.hp-swatch-picker::-webkit-color-swatch-wrapper {
+	padding: 0;
+}
+
+.hp-swatch-picker::-webkit-color-swatch,
+.hp-swatch-picker::-moz-color-swatch {
+	border: 0;
+	border-radius: 50%;
+	opacity: 0;
+}
+
+/* Beats `.hp-field input[type="text"]` (0,2,1), which would stretch this to
+   100% and squeeze the picker beside it into an oval. */
+.hp-field input[type="text"].hp-swatch-hex {
+	inline-size: 108px;
+	min-block-size: 34px;
+	padding: 6px 10px;
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	color: var(--hp-text);
+	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	font-size: 13.5px;
+}
+
+.hp-swatch-hex:focus-visible {
+	outline: 2px solid var(--hp-accent);
+	outline-offset: 2px;
+}
+
+/* 8e. Emails step: sender pair, warn hint, Check delivery card ------------- */
+
+.hp-two {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: var(--hp-space-3);
+}
+
+.hp-field--tight {
+	margin: 0;
+}
+
+.hp-sublabel {
+	font-weight: 500 !important;
+	color: var(--hp-muted);
+	font-size: 13px !important;
+}
+
+/* An author display:block on .hp-hint would beat the UA [hidden] rule. */
+.hp-hint[hidden] {
+	display: none;
+}
+
+.hp-hint--warn {
+	color: #8a4b08;
+	background: #fef3e2;
+	border: 1px solid #f5d9a8;
+	border-radius: var(--hp-radius-sm);
+	padding: 8px 10px;
+	margin-block-start: var(--hp-space-2);
+}
+
+.hp-testcard {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 6px 16px;
+	align-items: center;
+	border: 1px solid var(--hp-border);
+	border-radius: var(--hp-radius-sm);
+	background: var(--hp-surface);
+	padding: 14px 16px;
+	margin-block-start: var(--hp-space-4);
+}
+
+.hp-testcard-title {
+	display: block;
+	font-weight: 600;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-testcard-desc {
+	display: block;
+	font-size: 13px;
+	color: var(--hp-muted);
+}
+
+.hp-btn-secondary--sm {
+	min-block-size: 38px;
+	padding: 6px var(--hp-space-3);
+	font-size: 14px;
+}
+
+.hp-testcard-result {
+	grid-column: 1 / -1;
+	margin: 0;
+	padding-block-start: 8px;
+	border-block-start: 1px dashed var(--hp-border);
+	font-size: 13px;
+	color: var(--hp-muted);
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+
+.hp-pill-bad {
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1.5;
+	color: var(--hp-error);
+	background: #fbeae7;
+	border-radius: 999px;
+	padding: 2px 8px;
+}
+
+
+/* 8f. Careers step: cards as divs (title is the label), amber badge --------- */
+
+.hp-choice-title {
+	cursor: pointer;
+}
+
+.hp-badge {
+	display: inline-block;
+	vertical-align: middle;
+	margin-inline-start: 6px;
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	line-height: 1.5;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--hp-accent);
+	color: var(--hp-accent-text);
+}
+
+/* The logo's amber head, on Night text: the one recommendation on the screen. */
+.hp-badge--amber {
+	background: var(--vak-dot, #f59e0b);
+	color: #0b2e29;
+}
+
+/* 8g. Welcome: plan strip + finding rows ------------------------------------ */
+
+.hp-plan {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 10px;
+	list-style: none;
+	margin: 0 0 var(--hp-space-2);
+	padding: 0;
+}
+
+.hp-plan-step {
+	position: relative;
+	display: grid;
+	gap: 2px;
+	padding: 12px 40px 12px 14px;
+	border: 1px solid var(--vak-panel-subtle, #eaf4f1);
+	border-radius: 8px;
+	background: var(--hp-bg);
+	font-size: 12.5px;
+	color: var(--hp-muted);
+	min-inline-size: 0;
+}
+
+.hp-plan-step b {
+	font-size: 14px;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-plan-n {
+	position: absolute;
+	inset-block-start: 15px;
+	inset-inline-end: 14px;
+	inline-size: 10px;
+	block-size: 10px;
+	border-radius: 50%;
+	background: var(--vak-dot, #f59e0b);
+}
+
+.hp-badge[hidden] {
+	display: none;
+}
+
+.hp-findings-title {
+	margin-block: 22px 4px;
+}
+
+.hp-findings {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.hp-finding {
+	display: grid;
+	grid-template-columns: 30px 1fr auto;
+	gap: 0 14px;
+	align-items: start;
+	padding: 12px 0;
+	border-block-start: 1px solid var(--vak-panel-subtle, #eaf4f1);
+}
+
+.hp-finding:first-child {
+	border-block-start: 0;
+}
+
+.hp-finding-icon {
+	display: grid;
+	place-items: center;
+	inline-size: 30px;
+	block-size: 30px;
+	border-radius: 7px;
+	background: var(--vak-panel-subtle, #eaf4f1);
+	color: var(--hp-accent);
+}
+
+.hp-finding-icon svg {
+	inline-size: 15px;
+	block-size: 15px;
+}
+
+.hp-finding-text b {
+	display: block;
+	font-size: 14.5px;
+	color: var(--vak-heading, #134e48);
+}
+
+.hp-finding-text > span {
+	display: block;
+	font-size: 13.5px;
+	line-height: 1.5;
+	color: var(--hp-muted);
+}
+
+.hp-finding-tag {
+	margin-block-start: 2px;
+	font-size: 11px;
+	font-weight: 700;
+	line-height: 1.5;
+	white-space: nowrap;
+	padding: 2px 8px;
+	border-radius: 999px;
+	color: var(--hp-accent);
+	background: var(--vak-teal-50, #f0fdfa);
+	border: 1px solid #b7e4dc;
+}
+
+.hp-finding-tag.is-amber {
+	color: #7a4a00;
+	background: #fde9c4;
+	border-color: #f5d9a8;
+}
+
+.hp-fresh {
+	margin: var(--hp-space-2) 0 0;
+	color: var(--hp-muted);
+}
+
+/* 9. Utilities / responsive / motion ---------------------------------------- */
+
+.hp-visually-hidden {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+	.hp-main {
+		padding-block-start: var(--hp-space-3);
+	}
+
+	.hp-card {
+		padding: var(--hp-space-4) var(--hp-space-3);
+	}
+
+	.hp-addresses {
+		grid-template-columns: 1fr;
+		gap: var(--hp-space-1);
+	}
+
+	.hp-addresses-label:not(:first-child) {
+		margin-block-start: var(--hp-space-2);
+	}
+
+	.hp-source-stats {
+		flex-direction: column;
+	}
+
+	.hp-ledger {
+		grid-template-columns: 1fr auto;
+	}
+
+	.hp-two,
+	.hp-fork,
+	.hp-plan {
+		grid-template-columns: 1fr;
+	}
+
+	.hp-finding {
+		grid-template-columns: 30px 1fr;
+	}
+
+	.hp-finding-tag {
+		grid-column: 2;
+		justify-self: start;
+		margin-block-start: 6px;
+	}
+
+	.hp-testcard {
+		grid-template-columns: 1fr;
+	}
+
+	.hp-ledger-k {
+		grid-column: 1 / -1;
+		padding-block-end: 0 !important;
+		border-block-start-width: 1px;
+	}
+
+	.hp-ledger-v,
+	.hp-ledger-a {
+		border-block-start: 0 !important;
+		padding-block-start: 4px !important;
+	}
+
+	.hp-step-label {
+		display: none;
+	}
+
+	.hp-steps li[aria-current="step"] .hp-step-label {
+		display: block;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+	.vakanssi-setup-body *,
+	.vakanssi-setup-body *::before,
+	.vakanssi-setup-body *::after {
+		animation: none !important;
+		transition: none !important;
+	}
+}

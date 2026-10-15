@@ -1,0 +1,765 @@
+/**
+ * Vakanssi — recruiter dashboard (command center).
+ *
+ * Server-rendered, token-driven. Colours/radii/shadows come from the admin
+ * design tokens in admin.css (loaded as a dependency); every var() keeps a
+ * static fallback. Logical properties keep it correct in RTL locales.
+ */
+
+.vakanssi-dash {
+	max-width: 1200px;
+	margin-block: 16px 0;
+}
+
+/* ── KPI hero row ─────────────────────────────────────────────────────────── */.vakanssi-dash-card {
+	padding: 16px 18px;
+	background: var(--vakanssi-surface, #fff);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+
+.vakanssi-dash-card h2 {
+	margin: 0 0 12px;
+	font-size: 15px;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-dash-empty {
+	margin: 0;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 13px;
+}
+
+/* ── Shared card chrome on the dashboard ──────────────────────────────────────
+   Hiring HQ reuses the `hp-set-card*` block, which lives in cards.css (a
+   dependency of this sheet). settings.css is NOT loaded here: since #321 this
+   screen takes the card base and nothing else, so a rule that only exists in
+   settings.css cannot reach anything on this page. These overrides adapt that
+   chrome to the dashboard context: they
+   beat `.vakanssi-wrap h2 { margin-block-start: 1.5em }` from admin.css on the
+   card titles, and give the card body the roomier padding the dashboard lists
+   and tables want (the Settings default is tuned for split field rows). */
+.vakanssi-dash .hp-set-card__title {
+	margin-block-start: 0;
+	margin-top: 0;
+}
+
+.vakanssi-dash .hp-set-card__body {
+	padding: 12px 18px 14px;
+}
+
+/* ── Pipeline funnel ─────────────────────────────────────────────────────── */
+.vakanssi-funnel {
+	margin: 0;
+	list-style: none;
+}
+
+/* Each row is its own grid, so the name column has to be a fixed width or the
+   bars stop lining up with each other. 260px rather than 190px because the
+   bottleneck row carries the "Most waiting" badge as well as a stage name, and
+   the badge alone is about 110px of it: at 190px there was nothing left for the
+   name, and at 220px a stage called "Technical screening" still came out as
+   "Technical s...". The bar gives up 70px it can spare. */
+.vakanssi-funnel-row {
+	display: grid;
+	grid-template-columns: 260px 1fr auto;
+	align-items: center;
+	gap: 14px;
+	padding-block: 7px;
+}
+
+/* `position: relative` so the bottleneck bubble below has something to hang
+   off: the cell, not the truncating label inside it. */
+.vakanssi-funnel-name {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	min-inline-size: 0;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+	white-space: nowrap;
+}
+
+/* The bottleneck row is the one tab stop in this list (see
+   RecruiterDashboard::render_funnel), so it needs the ring every other
+   focusable thing on this screen wears. */
+.vakanssi-funnel-name:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+/* What "Most waiting" means, on hover or focus.
+
+   A `title` attribute did this before, and the browser held it back for about a
+   second, could not be styled, and showed nothing at all on a touch device.
+   This is the same bubble the padlock on Settings, Pipeline uses.
+
+   It opens UPWARD, unlike that one, because the trigger here is the row's FIRST
+   column: a bubble opening toward the inline end is fine on a desk-width card
+   and runs straight off the edge once the row stacks, and `.hp-set-card` clips
+   its overflow. Upward always has room, because only a stage that is neither
+   the entry stage nor a terminal one can be the pile-up, so there is always a
+   row above this one. The width is capped against the cell as well as in rem so
+   a narrow card cannot push it past the card's inline edge either. */
+.vakanssi-funnel-why {
+	position: absolute;
+	inset-inline-start: 0;
+	inset-block-end: calc(100% + 6px);
+	z-index: 6;
+	inline-size: max-content;
+	max-inline-size: min( 17rem, 100% );
+	padding: 7px 10px;
+	border-radius: var(--vakanssi-radius, 6px);
+	background: var(--vakanssi-muted-strong, #29524c);
+	color: #fff;
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.45;
+	text-align: start;
+	white-space: normal;
+	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity .12s ease .08s, visibility 0s linear .2s;
+	pointer-events: none;
+}
+
+.vakanssi-funnel-name:hover .vakanssi-funnel-why,
+.vakanssi-funnel-name:focus-visible .vakanssi-funnel-why {
+	opacity: 1;
+	visibility: visible;
+	transition: opacity .12s ease .08s, visibility 0s;
+}
+
+/* The truncation lives on the stage name, not on the cell around it: as a flex
+   container the cell ignores `text-overflow` entirely and just hard-cuts, which
+   took the badge rather than the surplus letters. The name yields; the flag and
+   the badge do not. */
+.vakanssi-funnel-label {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vakanssi-funnel-flag {
+	display: inline-flex;
+	flex: none;
+	margin-inline-end: 5px;
+}
+
+.vakanssi-funnel-flag .hp-set-svg {
+	inline-size: 15px;
+	block-size: 15px;
+	color: var(--vakanssi-danger, #b42318);
+}
+
+.vakanssi-funnel-track {
+	block-size: 24px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border-radius: 6px;
+	overflow: hidden;
+}
+
+.vakanssi-funnel-bar {
+	display: block;
+	block-size: 100%;
+	min-inline-size: 3px;
+	border-radius: 6px;
+	background: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-funnel-count {
+	font-size: 14px;
+	font-weight: 700;
+	color: var(--vakanssi-ink, #134e48);
+	font-variant-numeric: tabular-nums;
+	min-inline-size: 2em;
+	text-align: end;
+}
+
+/* Attention, not alarm: the stage holding the most candidates is a normal
+   working state that deserves the eye, not the colour reserved for danger. */
+.vakanssi-funnel-row.is-pileup .vakanssi-funnel-bar {
+	background: var(--vakanssi-warning, #b45309);
+}
+
+.vakanssi-funnel-row.is-pileup .vakanssi-funnel-name,
+.vakanssi-funnel-row.is-pileup .vakanssi-funnel-count {
+	color: var(--vakanssi-warning, #b45309);
+	font-weight: 700;
+}
+
+.vakanssi-funnel-tag {
+	display: inline-block;
+	flex: 0 0 auto;
+	margin-inline-start: 7px;
+	padding: 1px 7px;
+	border: 1px solid rgba( 180, 83, 9, 0.35 );
+	border-radius: 20px;
+	background: #fdf6e6;
+	color: #7a4d05;
+	font-size: 10.5px;
+	font-weight: 700;
+	letter-spacing: 0.03em;
+	text-transform: uppercase;
+	vertical-align: middle;
+}
+
+/* Below the stacking breakpoint a 260px name column against what is left of the
+   card leaves a bar too short to read as a quantity, so the name takes a line of
+   its own and the bar gets the full width. Same two-row shape `.vakanssi-jobrow`
+   already uses further down this sheet, so the two lists still read as siblings.
+   The count spans both rows and stays where the eye already expects it. */
+@media (max-width: 782px) {
+	.vakanssi-funnel-row {
+		grid-template-columns: 1fr auto;
+		gap: 3px 12px;
+	}
+
+	.vakanssi-funnel-name {
+		grid-column: 1;
+		grid-row: 1;
+		white-space: normal;
+	}
+
+	.vakanssi-funnel-label {
+		overflow: visible;
+	}
+
+	.vakanssi-funnel-track {
+		grid-column: 1;
+		grid-row: 2;
+	}
+
+	.vakanssi-funnel-count {
+		grid-column: 2;
+		grid-row: 1 / span 2;
+	}
+}
+
+/* ── Per-job snapshot ────────────────────────────────────────────────────── */
+.vakanssi-joblist {
+	margin: 0;
+	list-style: none;
+}
+
+.vakanssi-jobrow {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	align-items: center;
+	gap: 4px 10px;
+	padding: 8px 10px;
+	margin-inline: -10px;
+	border-radius: var(--vakanssi-radius, 6px);
+	color: inherit;
+	text-decoration: none;
+	transition: background 150ms ease;
+}
+
+.vakanssi-jobrow:hover {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+}
+
+.vakanssi-jobrow:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: -2px;
+}
+
+.vakanssi-jobrow-title {
+	grid-column: 1;
+	font-weight: 600;
+	font-size: 13px;
+	color: var(--vakanssi-accent, #0f766e);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vakanssi-jobrow-meta {
+	grid-column: 2;
+	grid-row: 1;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 11px;
+	color: var(--vakanssi-muted, #55736e);
+	white-space: nowrap;
+}
+
+.vakanssi-jobrow-badge {
+	padding: 0 6px;
+	border-radius: 9px;
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	color: var(--vakanssi-accent-strong, #115e59);
+	font-weight: 600;
+}
+
+.vakanssi-jobrow-track {
+	grid-column: 1;
+	block-size: 8px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border-radius: 4px;
+	overflow: hidden;
+}
+
+.vakanssi-jobrow-bar {
+	display: block;
+	block-size: 100%;
+	min-inline-size: 2px;
+	border-radius: 4px;
+	background: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-jobrow-count {
+	grid-column: 2;
+	grid-row: 2;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+	font-variant-numeric: tabular-nums;
+	text-align: end;
+}
+
+/* Progressive-disclosure toggle: a real <details> so the "Show all (N)" /
+   "Show fewer" reveal works without JS and stays keyboard-accessible. */
+.vakanssi-more {
+	margin-block-start: 6px;
+	border-block-start: 1px solid var(--vakanssi-surface-subtle, #eaf4f1);
+}
+
+.vakanssi-more > summary {
+	list-style: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 9px 2px 4px;
+	cursor: pointer;
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-more > summary::-webkit-details-marker {
+	display: none;
+}
+
+.vakanssi-more > summary::after {
+	content: "";
+	inline-size: 7px;
+	block-size: 7px;
+	border-inline-end: 2px solid currentColor;
+	border-block-end: 2px solid currentColor;
+	transform: translateY( -2px ) rotate( 45deg );
+	transition: transform 150ms ease;
+}
+
+.vakanssi-more[open] > summary::after {
+	transform: translateY( 1px ) rotate( 225deg );
+}
+
+/* RTL: a disclosure caret points down and up in every locale, but the corner it
+   is built from moves. `border-inline-end` resolves to the LEFT edge here, so
+   the two borders meet at the bottom left instead of the bottom right, and the
+   same 45deg turn that pointed the corner down now points it sideways. Turning
+   the other way puts it back. The borders stay logical; only the angle mirrors. */
+[dir="rtl"] .vakanssi-more > summary::after {
+	transform: translateY( -2px ) rotate( -45deg );
+}
+
+[dir="rtl"] .vakanssi-more[open] > summary::after {
+	transform: translateY( 1px ) rotate( 135deg );
+}
+
+.vakanssi-more > summary:hover {
+	text-decoration: underline;
+}
+
+.vakanssi-more > summary:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 2px;
+	border-radius: 4px;
+}
+
+.vakanssi-more[open] .vakanssi-more-show,
+.vakanssi-more:not( [open] ) .vakanssi-more-hide {
+	display: none;
+}
+
+/* ── Activity feed ───────────────────────────────────────────────────────── */
+.vakanssi-activity {
+	margin: 0;
+	list-style: none;
+}
+
+.vakanssi-activity-row {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 7px 10px;
+	margin-inline: -10px;
+	border-radius: var(--vakanssi-radius, 6px);
+	font-size: 13px;
+	color: inherit;
+	text-decoration: none;
+	transition: background 150ms ease;
+}
+
+.vakanssi-activity-row:hover {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+}
+
+.vakanssi-activity-row:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: -2px;
+}
+
+/* `nowrap` with the overflow left visible gives a flex item an automatic minimum
+   of the whole unwrapped string, so one long name set the minimum width of the
+   row, then of the card, then of the two-up column holding it, and the page grew
+   a horizontal scrollbar while the timestamp went off the edge. Hiding the
+   overflow drops that minimum to zero and buys the ellipsis at the same time.
+
+   The ceiling is there because the two cards that draw this row fill the slots in
+   opposite orders: Latest applications puts the person first and the job second,
+   render_interviews() puts the interview title first and the person second. With
+   only proportional shrinking to go on the longer string wins the row in both, so
+   the interviews card cut "Yuki Tanaka" to three letters to make room for a panel
+   title. Half the row at most leaves the second slot readable whichever way round
+   the card fills them. */
+.vakanssi-activity-name {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 50%;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vakanssi-activity-meta {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	color: var(--vakanssi-muted, #55736e);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vakanssi-activity-time {
+	/* Muted (not faint) so the timestamp clears AA 4.5:1 as real text. */
+	/* Never shrinks: it is the row's right-hand anchor, and a half-printed date
+	   is worse than a shorter job title next to it. */
+	flex: 0 0 auto;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+/* ── Getting-started re-entry on the board ────────────────────────────────
+   Only panel left as a direct child of .vakanssi-wrap on the board (System
+   status moved to Settings ▸ Status); caps its width and adds top spacing to
+   match the operational bands below it. The direct-child combinator keeps
+   this off the Settings-tab copy of the same panel, which is nested one
+   level deeper inside .vakanssi-settings-body. */
+.vakanssi-wrap > .vakanssi-panel {
+	max-width: 1200px;
+	margin-block-start: 20px;
+}
+
+/* A collapsible card: the .vakanssi-dash-card gives the frame; the summary and
+   body handle their own padding, so zero it on the container. */
+.vakanssi-panel {
+	padding: 0;
+}
+
+.vakanssi-panel > summary {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 14px 18px;
+	cursor: pointer;
+	list-style: none;
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	transition: background 150ms ease;
+}
+
+.vakanssi-panel > summary::-webkit-details-marker {
+	display: none;
+}
+
+.vakanssi-panel > summary:hover {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+}
+
+.vakanssi-panel > summary:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: -2px;
+}
+
+/* A span, not the <h2> it used to be: a summary is exposed as a button and a
+   heading inside one is unreliable (see Admin::render_getting_started_panel()).
+   The real h2 sits outside the panel, visually hidden. */
+.vakanssi-panel > summary > .vakanssi-panel-title {
+	margin: 0;
+	/* Sole auto margin in the row: absorbs all free space so the hint + chevron
+	   sit together at the right edge (two auto margins would split the gap). */
+	margin-inline-end: auto;
+	font-size: 15px;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+/* Chevron; rotates when the panel is open. */
+.vakanssi-panel > summary::after {
+	content: "\f347";
+	font-family: dashicons;
+	font-size: 18px;
+	line-height: 1;
+	color: var(--vakanssi-faint, #7c948f);
+	transition: transform 150ms ease;
+}
+
+.vakanssi-panel[open] > summary::after {
+	transform: rotate( 180deg );
+}
+
+.vakanssi-panel-body {
+	padding: 0 18px 16px;
+}
+
+/* The Getting-started checklist/timeline lives in cards.css, which this
+   sheet depends on, so the Hiring HQ board panel and the Tools > Status
+   card render the same setup timeline. */
+
+/* --- Hiring HQ bands ---------------------------------------------------- */
+.vakanssi-band {
+	margin-block-start: 24px;
+}
+
+/* Section eyebrow above a band's cards — the Settings group-label type scale
+   (uppercase, faint, tracked) so the bands read as the same product. */
+.vakanssi-band-head {
+	margin-block: 0 14px;
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+/* ── Two-up layout ────────────────────────────────────────────────────────── */
+.vakanssi-two {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 16px;
+	align-items: start;
+}
+
+/* A grid item's automatic minimum is its content, so the two 1fr tracks were
+   only nominally equal: one long candidate name or job title in a card below set
+   the minimum width of its whole column, the pair overflowed the grid, and the
+   page grew a horizontal scrollbar that took the timestamps off the right edge
+   with it. The tracks say 1fr each; this is what lets them mean it. Applies to
+   every child because some bands put a card straight into the grid and others
+   wrap a column of them in a <div>. */
+.vakanssi-two > * {
+	min-inline-size: 0;
+}
+
+/* Footer columns wrap their cards in a <div>; stack them with the same gap so
+   the right column (Latest applications + Upcoming interviews) breathes. */
+.vakanssi-two > div {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+}
+
+@media (max-width: 782px) {
+	.vakanssi-two {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vakanssi-queue,
+	.vakanssi-panel > summary,
+	.vakanssi-panel > summary::after,
+	.vakanssi-more > summary::after {
+		transition: none;
+	}
+
+	/* The bubble drops its fade and keeps its hold: the 80ms delay is what stops
+	   it flickering past a pointer on its way somewhere else, which is not
+	   motion the reader asked to be spared. */
+	.vakanssi-funnel-why,
+	.vakanssi-funnel-name:hover .vakanssi-funnel-why,
+	.vakanssi-funnel-name:focus-visible .vakanssi-funnel-why {
+		transition: opacity 0s linear .08s, visibility 0s linear .08s;
+	}
+}
+
+/* Band heading row: the heading, with its chips and actions beside it. */
+.vakanssi-band-head-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+
+/* ---- Scope chips -------------------------------------------------------
+   Each band states which population it counted, so two cards showing a
+   different count cannot read as a contradiction. */
+.vakanssi-scope-chip {
+	display: inline-flex;
+	align-items: center;
+	margin-inline-start: 8px;
+	padding: 2px 9px;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 20px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0;
+	text-transform: none;
+	white-space: nowrap;
+	vertical-align: middle;
+}
+
+/* ---- Today: one row of queues ------------------------------------------
+   Replaces a KPI strip and an attention band that printed the same numbers
+   twice, one directly above the other. Each tile is a queue carrying its own
+   aging and the link that clears it, so the first action sits above the fold. */
+.vakanssi-queues {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 12px;
+	margin: 4px 0 0;
+}
+
+@media (max-width: 1200px) {
+	.vakanssi-queues {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+@media (max-width: 600px) {
+	.vakanssi-queues {
+		grid-template-columns: 1fr;
+	}
+}
+
+.vakanssi-queue {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding-block: 14px 13px;
+	padding-inline: 18px 16px;
+	overflow: hidden;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	background: var(--vakanssi-surface, #fff);
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+	text-decoration: none;
+	color: var(--vakanssi-ink, #134e48);
+	transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.vakanssi-queue:hover,
+.vakanssi-queue:focus-visible {
+	border-color: var(--vakanssi-accent, #0f766e);
+	box-shadow: 0 2px 10px rgba( 19, 78, 72, 0.1 );
+	outline: none;
+}
+
+/* A tile whose reader holds no capability for the screen behind it keeps the
+   number and loses the link (see RecruiterDashboard::queue_tile). It must also
+   lose the hover lift, or it still promises a click that is not there. */
+.vakanssi-queue.is-static:hover {
+	border-color: var(--vakanssi-border, #d5e5e1);
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+
+/* A rail, not a fill: the tone marks the queue without shouting. */
+.vakanssi-queue::before {
+	content: "";
+	position: absolute;
+	inset-block: 0;
+	inset-inline-start: 0;
+	width: 3px;
+	background: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-queue.is-warn::before {
+	background: var(--vakanssi-warning, #b45309);
+}
+
+.vakanssi-queue.is-late::before {
+	background: var(--vakanssi-danger, #b42318);
+}
+
+.vakanssi-queue__label {
+	font-size: 11.5px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-queue__value {
+	font-size: 30px;
+	font-weight: 650;
+	line-height: 1.1;
+	color: var(--vakanssi-ink, #134e48);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Only a genuinely late queue takes the alarm colour, so the alarm keeps
+   meaning something. */
+.vakanssi-queue.is-late .vakanssi-queue__value {
+	color: var(--vakanssi-danger, #b42318);
+}
+
+.vakanssi-queue__sub {
+	font-size: 12.5px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-queue__go {
+	margin-block-start: 8px;
+	font-size: 12.5px;
+	font-weight: 650;
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-queue__go::after {
+	content: " \2192";
+}
+
+/* RTL: the arrow points along the reading direction. */
+[dir="rtl"] .vakanssi-queue__go::after {
+	content: " \2190";
+}
+
+/* Anchor target for the Today row's interviews queue: offset so the wp-admin
+   bar does not cover the card the operator just jumped to. */
+.vakanssi-anchor {
+	display: block;
+	block-size: 0;
+	scroll-margin-block-start: 60px;
+}
+
+/* The interviews anchor takes focus (tabindex="-1") so the keyboard follows
+   the jump instead of staying at the top of the document. It is not a control:
+   nothing tabs to it and nothing can be operated on it. A browser rings
+   whatever has focus, which around the zero-height anchor is a stray line
+   across the column, reading as an error rather than an arrival. A visible
+   focus indicator is owed to things you operate; this is a place. */
+.vakanssi-anchor:focus {
+	outline: none;
+}

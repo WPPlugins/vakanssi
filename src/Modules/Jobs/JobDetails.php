@@ -1,0 +1,628 @@
+<?php
+/**
+ * Visible single-job details and application call-to-action.
+ *
+ * @package Vakanssi
+ */
+
+namespace Vakanssi\Modules\Jobs;
+
+use Vakanssi\Support\Iso;
+use Vakanssi\Support\Svg;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Renders the on-page job facts (location, workplace, employment, salary, closing
+ * date) and the apply CTA, auto-appended to single job content.
+ *
+ * This satisfies two Google policies the schema alone cannot: every value present
+ * in the JobPosting markup is also visible to users (built from the same
+ * {@see JobFields} model), and every eligible job exposes a way to apply.
+ */
+class JobDetails {
+
+	/**
+	 * Field reader.
+	 *
+	 * @var JobFields
+	 */
+	private $fields;
+
+	/**
+	 * Guards against double-appending within one render.
+	 *
+	 * @var bool
+	 */
+	private $rendered = false;
+
+	/**
+	 * Jobs whose apply markup has already been emitted this request, keyed by
+	 * job id. Static because each producer (content append, shortcode, Elementor
+	 * widget) builds its own JobDetails, so an instance flag would not see them.
+	 *
+	 * @var array<int, bool>
+	 */
+	private static $apply_rendered = array();
+
+	/**
+	 * Constructor.
+	 *
+	 * @param JobFields $fields Field reader.
+	 */
+	public function __construct( JobFields $fields ) {
+		$this->fields = $fields;
+	}
+
+	/**
+	 * Hook registration.
+	 *
+	 * @return void
+	 */
+	public function register() {
+		// The content filter is added only once the request is known to be a
+		// single job page (see register_content_filter()), so it never runs on
+		// any other post's content.
+		add_action( 'wp', array( $this, 'register_content_filter' ) );
+		add_shortcode( 'vakanssi_job_details', array( $this, 'details_shortcode' ) );
+
+		// Optionally strip the theme's published-date / author blocks from single
+		// job pages. Only hook when a toggle is on, so unaffected sites pay
+		// nothing, and only once the request is known to be a single job page.
+		if ( $this->setting_on( 'single_hide_date' ) || $this->setting_on( 'single_hide_author' ) ) {
+			add_action( 'wp', array( $this, 'hide_post_meta_on_job_pages' ) );
+		}
+	}
+
+	/**
+	 * Append the job details to `the_content`, on single job pages only.
+	 *
+	 * Hooked on `wp`, when the main query is known, the same way
+	 * {@see hide_post_meta_on_job_pages()} adds its block filters. On every
+	 * other request the filter is never added, so other posts' content never
+	 * passes through this plugin. Removed again when `wp` runs for a request
+	 * that is not a job page (a second main query in one process, as the test
+	 * suite does).
+	 *
+	 * @return void
+	 */
+	public function register_content_filter() {
+		if ( ! is_singular( JobPostType::POST_TYPE ) ) {
+			remove_filter( 'the_content', array( $this, 'append_to_content' ), 20 );
+			return;
+		}
+
+		add_filter( 'the_content', array( $this, 'append_to_content' ), 20 );
+	}
+
+	/**
+	 * On a single job page, blank the theme's core Post Date / Post Author
+	 * blocks when the matching "hide" setting is on. Hooked on `wp`, when the
+	 * main query is known. Block themes render their whole template through
+	 * core's block renderer; classic themes print bylines in PHP and are
+	 * unaffected.
+	 *
+	 * Uses core's own `__return_empty_string` on the block-specific
+	 * `render_block_{$name}` filter, so no plugin callback ever hands a block's
+	 * markup back to WordPress: the filter only ever answers ''. That filter
+	 * runs inside WP_Block::render(), so inner blocks (a date inside a Group or
+	 * a query loop) are covered too.
+	 *
+	 * @return void
+	 */
+	public function hide_post_meta_on_job_pages() {
+		if ( ! is_singular( JobPostType::POST_TYPE ) ) {
+			return;
+		}
+
+		if ( $this->setting_on( 'single_hide_date' ) ) {
+			add_filter( 'render_block_core/post-date', '__return_empty_string' );
+		}
+		if ( $this->setting_on( 'single_hide_author' ) ) {
+			add_filter( 'render_block_core/post-author', '__return_empty_string' );
+			add_filter( 'render_block_core/post-author-name', '__return_empty_string' );
+		}
+	}
+
+	/**
+	 * Append details + apply CTA to the single job's content.
+	 *
+	 * @param string $content Post content.
+	 * @return string
+	 */
+	public function append_to_content( $content ) {
+		// Registered only on a single job page (register_content_filter()).
+		// These guards keep the append to the job's own content in the main
+		// loop, once: a widget or a related-posts block on the same page that
+		// runs the_content gets its content back as it came.
+		if ( $this->rendered
+			|| ! in_the_loop()
+			|| ! is_main_query() ) {
+			return $content;
+		}
+
+		// A password is the site owner saying "this role is not for the public",
+		// and `$content` here is already core's password FORM, not the job. So
+		// everything below would be published UNDER that form: the facts block
+		// (location, salary, closing date), the cross-links, and a submittable
+		// application form with a live nonce, letting a visitor apply to a role
+		// they were not allowed to read. Only the JobPosting markup honoured the
+		// password, because JobEligibility happens to check post_password; every
+		// other producer had never been told. Left as `$content` so the reader
+		// who HAS entered the password still gets the whole page: this predicate
+		// is per visitor, not per post.
+		if ( post_password_required( get_post() ) ) {
+			return $content;
+		}
+
+		$this->rendered = true;
+		$post_id        = get_the_ID();
+
+		// On an expired job, the admin can opt to replace the whole listing with
+		// just the closed notice; the noindex + dropped schema already keep it
+		// out of search either way.
+		$f = $this->fields->get( $post_id );
+		if ( JobEligibility::is_expired( $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
+			return wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
+		}
+
+		// The details block can be dropped from the auto-append — the owner may
+		// place it themselves with [vakanssi_job_details], or leave it off. The
+		// schema and the rest of the appended block are unaffected.
+		$details = $this->setting_on( 'hide_job_details' ) ? '' : $this->details_html( $post_id );
+
+		// The "Other open roles" cross-links can be turned off too (a pure UX
+		// choice — no structured-data implications).
+		$related = $this->setting_on( 'hide_related' ) ? '' : $this->related_html( $post_id );
+
+		// WordPress prints what the_content returns, so what the plugin appends
+		// is escaped here, where it leaves the plugin: the details, apply and
+		// related blocks each end in a public filter. Only the appended part,
+		// never $content: that is the post body, already filtered when it was
+		// saved, and running it through this allowlist would strip the embeds
+		// and iframes an author with unfiltered_html put there.
+		// tests/Integration/JobPageKsesTest.php proves the allowlist lossless
+		// on the fullest appended block.
+		return $content . wp_kses(
+			Svg::strip_unsafe_elements( $details . $this->apply_html( $post_id ) . $related . $this->back_link_html() ),
+			Svg::apply_form()
+		);
+	}
+
+	/**
+	 * "Other open roles" — up to three more open jobs, preferring the same
+	 * department, shown after the apply block. Empty string when there are none.
+	 *
+	 * @param int $post_id Current job id.
+	 * @return string
+	 */
+	private function related_html( $post_id ) {
+		$args = array(
+			'post_type'           => JobPostType::POST_TYPE,
+			'post_status'         => 'publish',
+			'posts_per_page'      => 3,
+			'post__not_in'        => array( $post_id ),
+			'no_found_rows'       => true,
+			'ignore_sticky_posts' => true,
+			'orderby'             => 'date',
+			'order'               => 'DESC',
+			// A protected role is not an "other open role" a stranger may be
+			// pointed at: the link would carry its title, its team and its
+			// location out of the page that was meant to withhold them. One of
+			// the three listing queries that has to agree; the others are
+			// Shortcodes::query_jobs() and CareersArchive::archive_query().
+			'has_password'        => false,
+			'meta_query'          => $this->open_meta_query(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- at most 3 related jobs (posts_per_page 3, no_found_rows); open_meta_query() keeps jobs past their closing date out.
+		);
+
+		// Prefer roles on the same team, but fall back to any recent open roles
+		// so the section still helps candidates when a team has only one opening.
+		$terms = get_the_terms( $post_id, JobTaxonomies::DEPARTMENT );
+		if ( is_array( $terms ) && ! empty( $terms ) ) {
+			$same_team              = $args;
+			$same_team['tax_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- the same 3-job related query, narrowed to the current job's departments by term id.
+				array(
+					'taxonomy' => JobTaxonomies::DEPARTMENT,
+					'field'    => 'term_id',
+					'terms'    => wp_list_pluck( $terms, 'term_id' ),
+				),
+			);
+			$query                  = new \WP_Query( $same_team );
+			if ( ! $query->have_posts() ) {
+				$query = new \WP_Query( $args );
+			}
+		} else {
+			$query = new \WP_Query( $args );
+		}
+
+		if ( ! $query->have_posts() ) {
+			return '';
+		}
+
+		$items = '';
+		foreach ( $query->posts as $related ) {
+			$rf     = $this->fields->get( $related->ID );
+			$meta   = array_filter( array( $this->location_text( $rf ), $this->employment_text( $rf ) ) );
+			$items .= sprintf(
+				'<li class="vakanssi-related-item"><a href="%1$s"><span class="vakanssi-related-role">%2$s</span>%3$s</a></li>',
+				esc_url( (string) get_permalink( $related ) ),
+				esc_html( get_the_title( $related ) ),
+				$meta ? '<span class="vakanssi-related-meta">' . esc_html( implode( ' · ', $meta ) ) . '</span>' : ''
+			);
+		}
+		wp_reset_postdata();
+
+		$html = '<nav class="vakanssi-related" aria-label="' . esc_attr__( 'Other open roles', 'vakanssi' ) . '">'
+			. '<h2 class="vakanssi-related-heading">' . esc_html__( 'Other open roles', 'vakanssi' ) . '</h2>'
+			. '<ul class="vakanssi-related-list">' . $items . '</ul></nav>';
+
+		/**
+		 * Filter the "Other open roles" markup on single job pages. Return your
+		 * own HTML to replace it; an empty string removes the section. It is
+		 * printed through wp_kses( ..., Svg::apply_form() ), so scripts, iframes
+		 * and event handlers do not survive. Pairs with the `hide_related`
+		 * setting (which drops it from the auto-append entirely).
+		 *
+		 * @param string $html    Default markup (values escaped).
+		 * @param int    $post_id Current job id.
+		 */
+		return (string) apply_filters( 'vakanssi/jobs/related_markup', $html, $post_id );
+	}
+
+	/**
+	 * A "back to all positions" link to the canonical careers listing.
+	 *
+	 * @return string
+	 */
+	private function back_link_html() {
+		// Prefer the site's configured careers page; fall back to the post-type
+		// archive so the link still resolves (and doesn't silently vanish) when
+		// no page is set. Both empty — no careers page and the archive disabled —
+		// is a genuine dead end, so we omit the link.
+		$url = $this->careers_url();
+		if ( '' === $url ) {
+			$url = (string) get_post_type_archive_link( JobPostType::POST_TYPE );
+		}
+		if ( '' === $url ) {
+			return '';
+		}
+
+		return '<p class="vakanssi-single-back"><a href="' . esc_url( $url ) . '">'
+			. esc_html__( 'View all open positions', 'vakanssi' ) . '</a></p>';
+	}
+
+	/**
+	 * meta_query fragment that keeps only open (non-expired) jobs — no closing
+	 * date, an empty one, or one today-or-later. Mirrors the listing query.
+	 *
+	 * @return array<int|string, mixed>
+	 */
+	private function open_meta_query() {
+		return array(
+			'relation' => 'OR',
+			array(
+				'key'     => JobFields::META_VALID_THROUGH,
+				'compare' => 'NOT EXISTS',
+			),
+			array(
+				'key'     => JobFields::META_VALID_THROUGH,
+				'value'   => '',
+				'compare' => '=',
+			),
+			array(
+				'key'     => JobFields::META_VALID_THROUGH,
+				'value'   => current_time( 'Y-m-d' ),
+				'compare' => '>=',
+				'type'    => 'DATE',
+			),
+		);
+	}
+
+	/**
+	 * `[vakanssi_job_details]` shortcode.
+	 *
+	 * @param array<string, string>|string $atts Attributes.
+	 * @return string
+	 */
+	public function details_shortcode( $atts ) {
+		// details_html() ends in the public vakanssi/jobs/details_markup
+		// filter, and WordPress prints what a shortcode returns as is.
+		// tests/Integration/JobDetailsKsesTest.php proves Svg::rich() keeps
+		// every part of the fullest details block.
+		$atts    = shortcode_atts( array( 'id' => 0 ), $atts, 'vakanssi_job_details' );
+		$post_id = absint( $atts['id'] );
+		if ( ! $post_id && is_singular( JobPostType::POST_TYPE ) ) {
+			$post_id = (int) get_queried_object_id();
+		}
+
+		return $post_id ? wp_kses( Svg::strip_unsafe_elements( $this->details_html( $post_id ) ), Svg::rich() ) : '';
+	}
+
+	/**
+	 * Build the visible details block. Mirrors exactly what the schema emits.
+	 *
+	 * @param int $post_id Job id.
+	 * @return string
+	 */
+	public function details_html( $post_id ) {
+		// Same reason as apply_html(): [vakanssi_job_details id="..."] and the
+		// Elementor Job Details widget reach this method without going through
+		// the content append, and these rows are precisely the facts a password
+		// was set to withhold.
+		if ( post_password_required( (int) $post_id ) ) {
+			return '';
+		}
+
+		wp_enqueue_style( 'vakanssi-careers' );
+
+		$f    = $this->fields->get( $post_id );
+		$rows = array();
+
+		// Location and workplace always show — jobLocation is required for
+		// Google-for-Jobs eligibility, so they are not owner-toggleable.
+		$location = $this->location_text( $f );
+		if ( '' !== $location ) {
+			$rows[] = array(
+				'key'   => 'location',
+				'label' => __( 'Location', 'vakanssi' ),
+				'value' => $location,
+			);
+		}
+
+		$workplaces = JobFields::workplace_types();
+		if ( isset( $workplaces[ $f['workplace'] ] ) ) {
+			$rows[] = array(
+				'key'   => 'workplace',
+				'label' => __( 'Workplace', 'vakanssi' ),
+				'value' => $workplaces[ $f['workplace'] ],
+			);
+		}
+
+		// The optional fields below are gated by detail_field_visibility(), which
+		// gates the matching schema property too, so page and markup agree.
+		$employment = $this->employment_text( $f );
+		if ( '' !== $employment && JobFields::detail_field_visible( 'employment' ) ) {
+			$rows[] = array(
+				'key'   => 'employment',
+				'label' => __( 'Employment', 'vakanssi' ),
+				'value' => $employment,
+			);
+		}
+
+		// One producer for the whole candidate-facing salary string. This used to
+		// be a private copy of JobFields::salary_summary() that formatted BOTH
+		// ends of a range with the currency, so the job page said
+		// "USD 85,000-USD 160,000 per year" while the careers listing said
+		// "USD 85,000-160,000 per year" for the same job. The JSON-LD
+		// baseSalary node is unaffected: it carries its own `currency` field and
+		// numeric min/max, and never reads this string.
+		$salary = JobFields::salary_summary( $f['salary'] );
+		if ( '' !== $salary && JobFields::detail_field_visible( 'salary' ) ) {
+			$rows[] = array(
+				'key'   => 'salary',
+				'label' => __( 'Salary', 'vakanssi' ),
+				'value' => $salary,
+			);
+		}
+
+		if ( '' !== $f['valid_through'] && JobFields::detail_field_visible( 'closing' ) ) {
+			$ts      = JobFields::closing_timestamp( $f['valid_through'] );
+			$expired = JobEligibility::is_expired( $f['valid_through'] );
+			if ( $ts && ! ( $expired && $this->setting_on( 'expired_hide_closing_date' ) ) ) {
+				// An expired job reads "Closed on"; an open one, "Closing date".
+				$label  = $expired ? __( 'Closed on', 'vakanssi' ) : __( 'Closing date', 'vakanssi' );
+				$rows[] = array(
+					'key'   => 'closing',
+					'label' => $label,
+					'value' => wp_date( vakanssi_date_format(), $ts ),
+				);
+			}
+		}
+
+		/**
+		 * Filter the visible detail rows before render. Each row is
+		 * array{key: string, label: string, value: string} — add, remove,
+		 * reorder or relabel them. Pairs with {@see 'vakanssi/jobs/field_visibility'}
+		 * (which gates the schema in step) and {@see 'vakanssi/jobs/details_markup'}.
+		 *
+		 * @param array<int, array{key: string, label: string, value: string}> $rows    Detail rows.
+		 * @param int                                                           $post_id Job id.
+		 */
+		$rows = (array) apply_filters( 'vakanssi/jobs/details_rows', $rows, $post_id );
+
+		$html = '';
+		if ( ! empty( $rows ) ) {
+			$html = '<dl class="vakanssi-job-details">';
+			foreach ( $rows as $row ) {
+				$label = isset( $row['label'] ) ? (string) $row['label'] : '';
+				$value = isset( $row['value'] ) ? (string) $row['value'] : '';
+				if ( '' === $label && '' === $value ) {
+					continue;
+				}
+				$html .= '<div class="vakanssi-detail"><dt>' . esc_html( $label ) . '</dt><dd>' . esc_html( $value ) . '</dd></div>';
+			}
+			$html .= '</dl>';
+		}
+
+		/**
+		 * Filter the final details-block markup. Return your own HTML to replace
+		 * it; an empty string removes the block entirely. Every place the block
+		 * is printed runs it through wp_kses() with post markup allowed, so
+		 * scripts, iframes and event handlers do not survive.
+		 *
+		 * @param string                                                        $html    Default markup (values escaped).
+		 * @param int                                                           $post_id Job id.
+		 * @param array<int, array{key: string, label: string, value: string}> $rows    Rows used to build it.
+		 */
+		return (string) apply_filters( 'vakanssi/jobs/details_markup', $html, $post_id, $rows );
+	}
+
+	/**
+	 * Build the apply call-to-action.
+	 *
+	 * At most once per job per request. Three producers reach this method — the
+	 * content append below, the `[vakanssi_job_apply]` shortcode, and
+	 * Elementor's Apply widget — and a page builder can easily invoke two of
+	 * them: a Theme Builder Single that renders Post Content (which appends the
+	 * form) *and* drops an Apply widget gets the form twice.
+	 *
+	 * That is a correctness bug, not untidiness. `#vakanssi-apply` is where
+	 * SubmissionHandler returns an applicant after they submit, so a second copy
+	 * captures the anchor; and every field id inside the form is duplicated,
+	 * which breaks the label/field associations screen readers rely on.
+	 *
+	 * First render wins, so the form appears wherever the page puts it first.
+	 * The guard is static because each producer builds its own JobDetails.
+	 *
+	 * @param int $post_id Job id.
+	 * @return string
+	 */
+	public function apply_html( $post_id ) {
+		$post_id = (int) $post_id;
+
+		// Checked here as well as in append_to_content(), because this method has
+		// three callers and the other two ([vakanssi_job_apply] and Elementor's
+		// Apply widget) can place a form on any page, for any job id. Guarding
+		// only the content append would leave the write path open on exactly the
+		// surfaces a page builder makes easy to build. Before the latch below, so
+		// a locked job never consumes the once-per-job slot.
+		if ( post_password_required( $post_id ) ) {
+			return '';
+		}
+
+		// The Elementor editor canvas re-renders widgets in one request and must
+		// keep previewing the form, or the widget looks broken while composing.
+		if ( isset( self::$apply_rendered[ $post_id ] ) && ! Builders\WidgetContext::is_elementor_edit_mode() ) {
+			return '';
+		}
+		self::$apply_rendered[ $post_id ] = true;
+
+		wp_enqueue_style( 'vakanssi-careers' );
+
+		$f     = $this->fields->get( $post_id );
+		$state = ( new JobEligibility( $this->fields ) )->apply_state( $post_id );
+
+		if ( JobEligibility::APPLY_CLOSED === $state ) {
+			return $this->closed_notice();
+		}
+
+		if ( JobEligibility::APPLY_EXTERNAL === $state ) {
+			return sprintf(
+				'<p class="vakanssi-apply"><a class="vakanssi-apply-button" href="%1$s" target="_blank" rel="noopener noreferrer">%2$s<span class="screen-reader-text"> %3$s</span></a></p>',
+				esc_url( $f['apply_url'] ),
+				esc_html__( 'Apply for this position', 'vakanssi' ),
+				esc_html__( '(opens in a new tab)', 'vakanssi' )
+			);
+		}
+
+		/**
+		 * Filter the internal apply markup (the intake module injects its form here).
+		 *
+		 * Returned unescaped: every caller that prints it runs it through
+		 * wp_kses( ..., Svg::apply_form() ), so scripts, iframes and event
+		 * handlers a callback returns do not survive.
+		 *
+		 * @param string $html    Default markup.
+		 * @param int    $post_id Job id.
+		 */
+		$default = '<p class="vakanssi-apply vakanssi-apply--soon">' . esc_html__( 'Online applications for this position open soon.', 'vakanssi' ) . '</p>';
+
+		return (string) apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id );
+	}
+
+	/**
+	 * Human-readable location string for display.
+	 *
+	 * @param array<string, mixed> $f Job model.
+	 * @return string
+	 */
+	private function location_text( array $f ) {
+		// Countries are STORED as ISO alpha-2 because that is what the
+		// JobPosting schema takes, but a candidate should not be shown our
+		// storage format: the apply form further down the same page already
+		// resolves these codes to names, so "Remote (GB, IE)" above
+		// "United Kingdom" in the country select read as two different facts.
+		// Iso::country_name() returns an unrecognised code unchanged, so a job
+		// imported with something odd still shows what it has.
+		if ( 'remote' === $f['workplace'] ) {
+			$countries = Iso::country_names( (array) $f['remote_countries'] );
+			return $countries
+				? sprintf( /* translators: %s: country list. */ __( 'Remote (%s)', 'vakanssi' ), implode( ', ', $countries ) )
+				: __( 'Remote', 'vakanssi' );
+		}
+
+		if ( '' !== $f['display_label'] ) {
+			return $f['display_label'];
+		}
+
+		$parts = array_filter(
+			array(
+				$f['address']['locality'],
+				$f['address']['region'],
+				Iso::country_name( $f['address']['country'] ),
+			)
+		);
+
+		return implode( ', ', $parts );
+	}
+
+	/**
+	 * Human-readable employment-type list.
+	 *
+	 * @param array<string, mixed> $f Job model.
+	 * @return string
+	 */
+	private function employment_text( array $f ) {
+		$labels = JobFields::employment_types();
+		$out    = array();
+		foreach ( $f['employment_types'] as $type ) {
+			if ( isset( $labels[ $type ] ) ) {
+				$out[] = $labels[ $type ];
+			}
+		}
+
+		return implode( ', ', $out );
+	}
+
+	/**
+	 * The "this position is now closed" notice, with a link back to current
+	 * openings when a careers page is configured.
+	 *
+	 * @return string
+	 */
+	private function closed_notice() {
+		$html    = '<p class="vakanssi-apply vakanssi-apply--closed">' . esc_html__( 'This position is now closed.', 'vakanssi' );
+		$careers = $this->careers_url();
+		if ( '' !== $careers ) {
+			$html .= ' <a href="' . esc_url( $careers ) . '">' . esc_html__( 'View current openings', 'vakanssi' ) . '</a>';
+		}
+
+		return $html . '</p>';
+	}
+
+	/**
+	 * Permalink of the configured careers page, or '' when none is published.
+	 *
+	 * @return string
+	 */
+	private function careers_url() {
+		$page_id = (int) vakanssi_option( 'careers_page_id', 0 );
+		if ( $page_id <= 0 || 'publish' !== get_post_status( $page_id ) ) {
+			return '';
+		}
+
+		return (string) get_permalink( $page_id );
+	}
+
+	/**
+	 * Whether a boolean expiry-display setting is enabled.
+	 *
+	 * @param string $key Setting key in `vakanssi_settings`.
+	 * @return bool
+	 */
+	private function setting_on( $key ) {
+		return ! empty( vakanssi_setting( $key, false ) );
+	}
+}

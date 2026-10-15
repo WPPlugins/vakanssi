@@ -1,0 +1,574 @@
+/**
+ * Job details meta box (editor) styles.
+ *
+ * Uses logical properties (margin-inline, border-inline-start, etc.) so the
+ * layout flips correctly in RTL locales without a separate stylesheet.
+ *
+ * The `body.js .vakanssi-hidden` rule is the only thing that hides
+ * conditional rows; PHP pre-applies `vakanssi-hidden` from saved state so
+ * there is no flash of irrelevant fields, and everything stays visible (and
+ * still submits) if this file fails to load. See job-editor.js for the
+ * declarative data-hp-* toggle contract (including the location picker's
+ * data-hp-location, which shows/hides the add-new-location text input).
+ */
+
+.vakanssi-jf {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	margin-block-start: 12px;
+}
+
+.vakanssi-jf__section {
+	border: 1px solid var(--vak-border, #d5e5e1);
+	border-radius: 4px;
+	padding-block: 12px;
+	padding-inline: 16px;
+	margin: 0;
+}
+
+.vakanssi-jf__section legend {
+	font-weight: 600;
+	color: var(--vak-heading, #134e48);
+	padding-inline: 4px;
+}
+
+.vakanssi-jf__grid {
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	gap: 8px 16px;
+}
+
+.vakanssi-jf__grid .full {
+	grid-column: 1 / -1;
+}
+
+.vakanssi-jf__grid p {
+	margin: 0;
+}
+
+.vakanssi-jf__grid label {
+	display: block;
+	font-weight: 600;
+	margin-block-end: 4px;
+}
+
+.vakanssi-jf__grid input,
+.vakanssi-jf__grid select {
+	width: 100%;
+}
+
+/* Match the branded text fields used across the rest of the plugin's admin
+   screens (same border + radius as admin.css gives .vakanssi-screen inputs), so
+   the job meta box reads as one system. admin.css isn't loaded on the post
+   editor, so the rule is repeated here, scoped to the meta box. */
+.vakanssi-jf input[type="text"],
+.vakanssi-jf input[type="search"],
+.vakanssi-jf input[type="email"],
+.vakanssi-jf input[type="url"],
+.vakanssi-jf input[type="tel"],
+.vakanssi-jf input[type="number"],
+.vakanssi-jf input[type="date"],
+.vakanssi-jf input[type="time"],
+.vakanssi-jf input[type="datetime-local"],
+.vakanssi-jf textarea {
+	border: 1px solid var(--vak-line-strong, #b8d0ca);
+	border-radius: var(--vak-radius-sm, 6px);
+}
+
+/* Branded <select> too, so the whole meta box is one system (mirrors the
+   .vakanssi-screen select styling in admin.css, which the post editor doesn't
+   load). Multiple-selects opt out. */
+.vakanssi-jf select:not([multiple]) {
+	appearance: none;
+	-webkit-appearance: none;
+	-moz-appearance: none;
+	padding: 4px 30px 4px 10px;
+	color: var(--vak-ink, #134e48);
+	background-color: #fff;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2355736e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 10px center;
+	background-size: 15px;
+	border: 1px solid var(--vak-line-strong, #b8d0ca);
+	border-radius: var(--vak-radius-sm, 6px);
+	box-shadow: none;
+	cursor: pointer;
+}
+.vakanssi-jf select:not([multiple]):hover {
+	border-color: var(--vak-teal-600, #0d9488);
+}
+.vakanssi-jf select:not([multiple]):focus {
+	border-color: var(--vak-teal-600, #0d9488);
+	outline: 2px solid transparent;
+	box-shadow: 0 0 0 1px var(--vak-teal-600, #0d9488);
+}
+
+.vakanssi-jf__grid .description {
+	display: block;
+	margin-block-start: 4px;
+}
+
+@media screen and (max-width: 782px) {
+	.vakanssi-jf__grid {
+		grid-template-columns: 1fr;
+	}
+}
+
+.vakanssi-emp {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+}
+
+.vakanssi-emp label {
+	font-weight: 400;
+}
+
+.vakanssi-elig {
+	border-inline-start: 4px solid var(--vak-primary, #0d9488);
+	background: var(--vak-paper, #f4faf8);
+	padding-block: 8px;
+	padding-inline: 12px;
+	margin-block: 4px;
+}
+
+.vakanssi-elig--bad {
+	border-inline-start-color: var(--vak-bad, #b42318);
+}
+
+.vakanssi-elig ul {
+	margin-block: 6px 0;
+	padding-inline-start: 18px;
+}
+
+body.js .vakanssi-hidden {
+	display: none;
+}
+
+.vakanssi-jf__new-location {
+	margin-block-start: -4px;
+}
+
+.vakanssi-jf__full-address {
+	margin-block-start: 8px;
+}
+
+.vakanssi-jf__full-address summary {
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--vak-heading, #134e48);
+	padding-block: 4px;
+}
+
+.vakanssi-jf__full-address[open] summary {
+	margin-block-end: 8px;
+}
+
+/* ---- Section tabs ---- */
+.vakanssi-jf__tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	border-block-end: 1px solid var(--vak-border, #d5e5e1);
+	margin-block: 4px 0;
+}
+
+.vakanssi-jf__tab {
+	appearance: none;
+	background: none;
+	border: 0;
+	border-block-end: 2px solid transparent;
+	margin-block-end: -1px;
+	padding-block: 9px;
+	padding-inline: 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	font: inherit;
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--vak-text-muted, #55736e);
+	cursor: pointer;
+}
+
+.vakanssi-jf__tab:hover {
+	color: var(--vak-heading, #134e48);
+}
+
+.vakanssi-jf__tab.is-active {
+	color: var(--vak-primary-strong, #0f766e);
+	border-block-end-color: var(--vak-primary, #0d9488);
+	font-weight: 600;
+}
+
+.vakanssi-jf__tab:focus-visible {
+	outline: 2px solid var(--vak-primary, #0d9488);
+	outline-offset: -2px;
+	border-radius: 3px;
+}
+
+.vakanssi-jf__tabdot {
+	inline-size: 8px;
+	block-size: 8px;
+	border-radius: 50%;
+	background: transparent;
+}
+
+.vakanssi-jf__tabdot.is-ok {
+	background: var(--vak-ok, #1a7f37);
+}
+
+.vakanssi-jf__tabdot.is-todo {
+	background: var(--vak-dot, #f59e0b);
+}
+
+.vakanssi-jf__panel {
+	margin-block-start: 12px;
+}
+
+/* Sections sit flush inside a tab panel (the panel + tab label already frame
+   them); the legend drops to a light sub-heading. */
+.vakanssi-jf--tabbed .vakanssi-jf__section {
+	border: 0;
+	padding-block: 0;
+	padding-inline: 0;
+}
+
+.vakanssi-jf--tabbed .vakanssi-jf__section + .vakanssi-jf__section {
+	margin-block-start: 16px;
+	padding-block-start: 16px;
+	border-block-start: 1px solid var(--vak-mist, #eaf4f1);
+}
+
+.vakanssi-jf--tabbed .vakanssi-jf__section legend {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--vak-text-muted, #55736e);
+	padding-inline: 0;
+	margin-block-end: 8px;
+}
+
+/* ---- Live "Google for Jobs readiness" checklist ----
+   A pre-flight check, not an error panel: a left status rail (amber "not ready
+   yet" / green "eligible", never a full red wash), a progress meter, and rows
+   that are buttons which jump to the tab holding the field to fix. */
+.vakanssi-jf__readiness {
+	margin-block: 4px 8px;
+}
+
+.vakanssi-rd {
+	/* State tokens drive the rail, header tint and meter; .is-ok flips to green. */
+	--rd-state: var(--vak-dot, #f59e0b);
+	--rd-state-ink: var(--vak-amber-700, #b45309);
+	--rd-state-bg: var(--vak-warn-tint, #fbf1dc);
+	--rd-state-line: color-mix(in srgb, var(--rd-state) 32%, #fff);
+	position: relative;
+	background: var(--vak-panel, #ffffff);
+	border: 1px solid var(--vak-border, #d5e5e1);
+	/* Square the inline-start edge so the coloured status rail meets the corner
+	   flush; the opposite side stays rounded. */
+	border-radius: 8px;
+	border-start-start-radius: 0;
+	border-end-start-radius: 0;
+	overflow: hidden;
+}
+
+.vakanssi-rd.is-ok {
+	--rd-state: var(--vak-ok, #1a7f37);
+	--rd-state-ink: #14722f;
+	--rd-state-bg: var(--vak-ok-tint, #e3f2e6);
+}
+
+.vakanssi-rd::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 0;
+	inset-block: 0;
+	inline-size: 3px;
+	background: var(--rd-state);
+}
+
+.vakanssi-rd__hd {
+	padding-block: 12px;
+	padding-inline: 16px 14px;
+	background: color-mix(in srgb, var(--rd-state-bg) 55%, #fff);
+	border-block-end: 1px solid var(--rd-state-line);
+}
+
+.vakanssi-rd__row1 {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+}
+
+.vakanssi-rd__icon {
+	flex: 0 0 auto;
+	inline-size: 20px;
+	block-size: 20px;
+	/* The ink step, not the raw state hue — amber-500 fails 3:1 on the tint. */
+	color: var(--rd-state-ink);
+	display: inline-flex;
+}
+
+.vakanssi-rd__icon svg {
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.vakanssi-rd__title {
+	flex: 1 1 auto;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vak-heading, #134e48);
+}
+
+.vakanssi-rd__badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	font-weight: 600;
+	padding-block: 3px;
+	padding-inline: 7px 9px;
+	border-radius: 999px;
+	white-space: nowrap;
+	background: var(--rd-state-bg);
+	color: var(--rd-state-ink);
+	border: 1px solid var(--rd-state-line);
+}
+
+.vakanssi-rd__badge svg {
+	inline-size: 12px;
+	block-size: 12px;
+}
+
+.vakanssi-rd__meter {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-block-start: 11px;
+}
+
+.vakanssi-rd__track {
+	flex: 1 1 auto;
+	block-size: 6px;
+	border-radius: 999px;
+	background: rgba(19, 78, 72, 0.09);
+	overflow: hidden;
+}
+
+.vakanssi-rd__fill {
+	block-size: 100%;
+	inline-size: 0;
+	border-radius: 999px;
+	background: var(--rd-state);
+}
+
+.vakanssi-rd__count {
+	font-size: 11.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--vak-text-muted, #55736e);
+	white-space: nowrap;
+}
+
+.vakanssi-rd__count b {
+	color: var(--vak-heading, #134e48);
+}
+
+.vakanssi-rd__list {
+	list-style: none;
+	margin: 0;
+	padding: 6px;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 2px;
+}
+
+.vakanssi-rd__item {
+	display: flex;
+	align-items: flex-start;
+	gap: 9px;
+	inline-size: 100%;
+	padding-block: 8px;
+	padding-inline: 9px;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	font-size: 13px;
+	text-align: start;
+	background: none;
+	color: inherit;
+	font-family: inherit;
+	transition: background .15s ease, border-color .15s ease;
+}
+
+/* Incomplete required items are buttons that jump to the field to fix (recovery
+   path). Their title carries the affordance in the brand's action colour: a
+   to-do row that can be clicked and one that cannot are otherwise identical
+   until you hover, and on a fresh job only some of the outstanding rows have
+   anywhere to go. Teal, not the row's amber state tint, because amber already
+   means "outstanding" here (the dot, the sub-text) and is accent-only: a
+   resting fill on every actionable row is exactly the large amber wash the
+   palette forbids. */
+button.vakanssi-rd__item {
+	cursor: pointer;
+}
+
+button.vakanssi-rd__item .vakanssi-rd__tx b {
+	color: var(--vak-primary-strong, #0f766e);
+}
+
+button.vakanssi-rd__item:hover .vakanssi-rd__tx b,
+button.vakanssi-rd__item:focus-visible .vakanssi-rd__tx b {
+	text-decoration: underline;
+}
+
+button.vakanssi-rd__item:hover {
+	background: color-mix(in srgb, var(--rd-state-bg) 70%, transparent);
+	border-color: var(--rd-state-line);
+}
+
+button.vakanssi-rd__item:focus-visible {
+	outline: 2px solid var(--vak-primary, #0d9488);
+	outline-offset: 1px;
+}
+
+.vakanssi-rd__ic {
+	flex: 0 0 auto;
+	inline-size: 18px;
+	block-size: 18px;
+	border-radius: 50%;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	margin-block-start: 1px;
+}
+
+.vakanssi-rd__ic svg {
+	inline-size: 12px;
+	block-size: 12px;
+}
+
+.vakanssi-rd__item.is-done .vakanssi-rd__ic {
+	background: var(--vak-ok, #1a7f37);
+	color: #fff;
+}
+
+.vakanssi-rd__item.is-todo .vakanssi-rd__ic {
+	background: color-mix(in srgb, var(--rd-state) 18%, transparent);
+	color: var(--rd-state-ink);
+	border: 1px solid var(--rd-state-line);
+}
+
+.vakanssi-rd__item.is-opt .vakanssi-rd__ic {
+	background: var(--vak-mist, #eaf4f1);
+	color: var(--vak-text-muted, #55736e);
+	border: 1px solid var(--vak-line, #d5e5e1);
+}
+
+.vakanssi-rd__tx {
+	min-inline-size: 0;
+	flex: 1;
+}
+
+.vakanssi-rd__tx b {
+	display: block;
+	font-weight: 600;
+	color: var(--vak-heading, #134e48);
+}
+
+.vakanssi-rd__sub {
+	display: block;
+	font-size: 12px;
+	color: var(--vak-text-muted, #55736e);
+}
+
+.vakanssi-rd__item.is-todo .vakanssi-rd__sub {
+	color: var(--vak-amber-700, #b45309);
+}
+
+/* Collapsed "eligible" state — one calm confirmation line + a reveal toggle. */
+.vakanssi-rd__done {
+	display: none;
+	align-items: center;
+	gap: 10px;
+	padding-block: 12px;
+	padding-inline: 16px 14px;
+}
+
+.vakanssi-rd.is-collapsed .vakanssi-rd__hd,
+.vakanssi-rd.is-collapsed .vakanssi-rd__list {
+	display: none;
+}
+
+.vakanssi-rd.is-collapsed .vakanssi-rd__done {
+	display: flex;
+}
+
+.vakanssi-rd__done .vakanssi-rd__icon {
+	inline-size: 22px;
+	block-size: 22px;
+	color: var(--vak-ok, #1a7f37);
+}
+
+.vakanssi-rd__done-tx {
+	flex: 1;
+	font-size: 13px;
+	color: var(--vak-heading, #134e48);
+}
+
+.vakanssi-rd__toggle {
+	flex: 0 0 auto;
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--vak-primary-strong, #0f766e);
+	background: none;
+	border: 0;
+	cursor: pointer;
+	padding-block: 5px;
+	padding-inline: 7px;
+	border-radius: 5px;
+}
+
+.vakanssi-rd__toggle:hover {
+	background: color-mix(in srgb, var(--vak-primary, #0d9488) 10%, transparent);
+}
+
+/* Live "just completed" reward: the icon pops and the row glows green once. */
+@keyframes vakanssi-rd-pop {
+	0% { transform: scale(0.7); }
+	55% { transform: scale(1.14); }
+	100% { transform: scale(1); }
+}
+
+@keyframes vakanssi-rd-glow {
+	0%, 40% { background: var(--vak-ok-tint, #e3f2e6); }
+	100% { background: transparent; }
+}
+
+.vakanssi-rd__item.is-just-done {
+	animation: vakanssi-rd-glow 0.8s ease both;
+}
+
+.vakanssi-rd__item.is-just-done .vakanssi-rd__ic {
+	animation: vakanssi-rd-pop 0.34s cubic-bezier(.2, .7, .2, 1);
+}
+
+@media screen and (max-width: 782px) {
+	.vakanssi-rd__list {
+		grid-template-columns: 1fr;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vakanssi-rd__item.is-just-done,
+	.vakanssi-rd__item.is-just-done .vakanssi-rd__ic {
+		animation: none;
+	}
+
+	.vakanssi-rd__item {
+		transition: none;
+	}
+}

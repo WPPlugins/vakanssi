@@ -1,0 +1,1293 @@
+/**
+ * Vakanssi — Settings screen (Direction C: "Elevated Console").
+ *
+ * Card-based sections, split label/control rows, toggle switches, and a sticky
+ * save bar. Built entirely on the --vakanssi-* design tokens defined in
+ * admin.css, so a future dark theme that overrides those tokens restyles this
+ * screen too. Loads only on the Settings screen.
+ *
+ * Class prefix: .hp-set-*  (settings-specific components)
+ */
+
+/* ---------- Canvas ---------- */
+/* Wide enough for all the tabs (icons + labels) on ONE row at the
+   default admin font; tabs still flex-wrap gracefully on narrower viewports. */
+.vakanssi-settings-screen {
+	max-width: 1620px;
+}
+.vakanssi-settings-body {
+	--hp-set-space: 20px;
+	margin-top: 20px;
+}
+
+/* ---------- Tab bar ---------- */
+.vakanssi-settings-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	border: 0;
+	border-bottom: 1px solid var(--vakanssi-border, #d5e5e1);
+	margin: 0 0 24px;
+	padding: 0;
+}
+.vakanssi-settings-tabs .hp-set-tab {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	padding: 11px 15px;
+	margin-bottom: -1px;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1;
+	color: var(--vakanssi-muted, #55736e);
+	text-decoration: none;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: transparent;
+	transition: color .15s ease, border-color .15s ease, background .15s ease;
+	white-space: nowrap;
+}
+.vakanssi-settings-tabs .hp-set-tab:hover {
+	color: var(--vakanssi-ink, #134e48);
+	background: color-mix(in srgb, var(--vakanssi-accent, #0f766e) 7%, transparent);
+}
+.vakanssi-settings-tabs .hp-set-tab.is-active {
+	color: var(--vakanssi-accent, #0f766e);
+	border-bottom-color: var(--vakanssi-accent, #0f766e);
+}
+/* Keyboard focus gets the ring; mouse clicks don't flash it (focus-visible). */
+.vakanssi-settings-tabs .hp-set-tab:focus {
+	box-shadow: none;
+	outline: none;
+}
+.vakanssi-settings-tabs .hp-set-tab:focus-visible {
+	outline: 2px solid var(--vakanssi-focus-ring, rgba( 13, 148, 136, 0.5 ));
+	outline-offset: -2px;
+}
+.vakanssi-settings-tabs .hp-set-svg {
+	width: 15px;
+	height: 15px;
+	opacity: .85;
+	flex: 0 0 auto;
+}
+
+/* Group divider between the Setup / Workflow / System tab clusters. */
+.vakanssi-settings-tabs .hp-set-tabdiv {
+	align-self: center;
+	width: 1px;
+	height: 18px;
+	margin: 0 8px;
+	background: var(--vakanssi-border, #d5e5e1);
+}
+/* ---------- Intro line ---------- */
+.hp-set-intro {
+	margin: 0 0 20px;
+	/* Wide enough that a typical tab intro stays on one or two lines on the
+	   1620px settings canvas; still capped so the line length stays readable. */
+	max-width: 110ch;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 13.5px;
+}
+
+/* ---------- Card grid ---------- */
+.hp-set-grid {
+	display: grid;
+	gap: var(--hp-set-space);
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: stretch;
+}
+/* .hp-set-card is laid out as a column in cards.css so its body can fill the
+   row height and left/right columns stay level. */
+.hp-set-grid.is-single {
+	grid-template-columns: 1fr;
+}
+/* Two independent column stacks rather than a row-flowed grid, so a short card
+   sits directly under the card above it (not pushed down by a tall neighbour in
+   the same grid row). Both columns start at the top. Used to pack short cards
+   beside a tall one — e.g. the Status tab, and the Jobs & Careers tab's top
+   section (Job page beside Expired jobs + Job search & SEO). */
+.vakanssi-card-cols {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: var(--hp-set-space, 20px);
+	align-items: start;
+}
+/* A plain vertical stack of cards with the standard gap — for a column of the
+   layout above, or a whole tab section that mixes a columns block with
+   full-width cards below it. */
+.vakanssi-card-cols__col,
+.vakanssi-card-stack {
+	display: flex;
+	flex-direction: column;
+	gap: var(--hp-set-space, 20px);
+	min-width: 0;
+}
+@media (max-width: 960px) {
+	.vakanssi-card-cols {
+		grid-template-columns: 1fr;
+	}
+}
+.hp-set-card.is-wide {
+	grid-column: 1 / -1;
+}
+@media (max-width: 960px) {
+	.hp-set-grid {
+		grid-template-columns: 1fr;
+	}
+	.hp-set-card.is-wide {
+		grid-column: auto;
+	}
+}
+
+/* ---------- Card modifiers ----------
+   The card block itself (.hp-set-card and its __head/__icon/__meta/__title/
+   __desc/__body/__action parts) lives in cards.css, which Hiring HQ loads
+   too. What stays here is the variants only the config screens emit. */
+.hp-set-card.is-danger {
+	border-color: color-mix(in srgb, var(--vakanssi-danger, #b42318) 30%, var(--vakanssi-border, #d5e5e1));
+}
+.hp-set-card__icon.is-danger {
+	background: color-mix(in srgb, var(--vakanssi-danger, #b42318) 12%, transparent);
+	color: var(--vakanssi-danger, #b42318);
+	border-color: color-mix(in srgb, var(--vakanssi-danger, #b42318) 30%, transparent);
+}
+/* The typed-DELETE confirmation is a bare `<label>text<br><input>`, which left
+   the field 3px under its own label and fused the two. Give it the same 10px
+   label-to-control gap a stacked field row uses (.hp-set-frow.is-stack). */
+.hp-set-card.is-danger label > input[type="text"] {
+	margin-block-start: 7px;
+}
+/* Danger-zone submit button (get_submit_button( …, 'delete', … ) → class
+   "button delete"; WP core ships no built-in red style for it). */
+.hp-set-card.is-danger .button.delete {
+	background: var(--vakanssi-danger, #b42318);
+	border-color: var(--vakanssi-danger, #b42318);
+	color: #fff;
+	text-shadow: none;
+	box-shadow: none;
+}
+.hp-set-card.is-danger .button.delete:hover,
+.hp-set-card.is-danger .button.delete:focus {
+	background: color-mix(in srgb, var(--vakanssi-danger, #b42318) 85%, black);
+	border-color: color-mix(in srgb, var(--vakanssi-danger, #b42318) 85%, black);
+	color: #fff;
+}
+.hp-set-card.is-danger .button.delete:focus {
+	box-shadow: 0 0 0 1px #fff, 0 0 0 3px color-mix(in srgb, var(--vakanssi-danger, #b42318) 60%, transparent);
+	outline: none;
+}
+/* Beat `.vakanssi-wrap h2 { margin-block-start: 1.5em }` in admin.css, which
+   otherwise pushes these card titles (an <h2>) below the centered icon. Scoped
+   to our title class so other section <h2>s keep their spacing. */
+.vakanssi-settings-body .hp-set-card__title {
+	margin-block-start: 0;
+	margin-top: 0;
+}
+/* Cards whose body holds template rows / free-form content (not split field rows)
+   need real vertical padding around the content. */
+.hp-set-card__body > .hp-set-tpl:first-child {
+	margin-top: 8px;
+}
+.hp-set-card__body > .hp-set-tpl:last-child {
+	margin-bottom: 8px;
+}
+
+/* ---------- Split field row ---------- */
+.hp-set-frow {
+	display: grid;
+	/* 30/70 rather than an even split: the label is a short noun phrase and
+	   the control side carries the input plus its description, which is what
+	   actually needs the room. The 128px floor stops the label column
+	   collapsing between 960px (where cards stop sitting two-up) and about
+	   1300px, where a bare 30% left even short labels wrapping. Rows stack
+	   entirely at 782px below. */
+	grid-template-columns: minmax(128px, 3fr) minmax(0, 7fr);
+	gap: 8px 22px;
+	padding: 15px 0;
+	border-bottom: 1px solid var(--vakanssi-divider, #e2eeea);
+	align-items: start;
+}
+.hp-set-frow:last-child {
+	border-bottom: 0;
+}
+.hp-set-frow.is-stack {
+	grid-template-columns: 1fr;
+	gap: 10px;
+}
+.hp-set-frow__label {
+	font-size: 13.5px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+	padding-top: 2px;
+}
+.hp-set-frow__control {
+	min-width: 0;
+}
+@media (max-width: 782px) {
+	.hp-set-frow {
+		grid-template-columns: 1fr;
+		gap: 8px;
+	}
+}
+
+/* ---------- Paired rows ---------- */
+/* Two small settings sharing one band. Below 1000px this is just two ordinary
+   stacked rows: the wrapper contributes nothing but its own bottom rule, and
+   the inner rows keep the divider between them. */
+.hp-set-fpair {
+	display: grid;
+	grid-template-columns: 1fr;
+	border-bottom: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+.hp-set-fpair:last-child {
+	border-bottom: 0;
+}
+/* Label above control: half a card cannot hold the 30/70 split without the
+   label column hitting its 128px floor and wrapping. */
+.hp-set-fpair > .hp-set-frow {
+	grid-template-columns: 1fr;
+	gap: 10px;
+	/* Side by side, every row is stretched to the tallest one; without this
+	   the leftover height is split between the label track and the control
+	   track, so a short control (a number, a toggle) drifts down while a
+	   tall one (a checklist) stays put and the controls no longer line up. */
+	align-content: start;
+}
+@media (min-width: 1000px) {
+	.hp-set-fpair {
+		grid-template-columns: 1fr 1fr;
+		column-gap: 32px;
+	}
+	/* Three-up variant (pair_open( 'is-trio' )): equal thirds, same gap. */
+	.hp-set-fpair.is-trio {
+		grid-template-columns: 1fr 1fr 1fr;
+	}
+	/* Side by side, the divider between them would be a vertical rule the rest
+	   of the card does not use. The wrapper's own bottom rule closes the band. */
+	.hp-set-fpair > .hp-set-frow {
+		border-bottom: 0;
+	}
+}
+
+/* Control markup emitted by the reused Settings-API callbacks */
+.hp-set-frow__control .description {
+	margin: 8px 0 0;
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+	line-height: 1.5;
+}
+.hp-set-frow__control .regular-text,
+.hp-set-frow__control input[type="text"],
+.hp-set-frow__control input[type="email"],
+.hp-set-frow__control input[type="url"],
+.hp-set-frow__control select,
+.hp-set-frow__control textarea {
+	width: 100%;
+	max-width: 100%;
+}
+.hp-set-frow__control input[type="number"].small-text {
+	width: 84px;
+}
+.hp-set-frow__control input[type="text"],
+.hp-set-frow__control input[type="email"],
+.hp-set-frow__control input[type="url"],
+.hp-set-frow__control input[type="number"],
+.hp-set-frow__control select,
+.hp-set-frow__control textarea {
+	border-radius: var(--vakanssi-radius, 6px);
+	border-color: var(--vakanssi-border-strong, #b8d0ca);
+}
+.hp-set-frow__control textarea {
+	min-height: 120px;
+}
+
+/* ---------- Toggle switch (reskins the reused single checkbox) ---------- */
+.hp-set-frow.is-toggle .hp-set-frow__control > label {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	font-size: 13.5px;
+	font-weight: 500;
+	color: var(--vakanssi-muted-strong, #29524c);
+	cursor: pointer;
+}
+.hp-set-frow.is-toggle input[type="checkbox"] {
+	-webkit-appearance: none;
+	appearance: none;
+	position: relative;
+	flex: 0 0 auto;
+	width: 40px;
+	height: 22px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 999px;
+	background: var(--vakanssi-border-strong, #b8d0ca);
+	cursor: pointer;
+	transition: background .18s ease;
+	vertical-align: middle;
+}
+.hp-set-frow.is-toggle input[type="checkbox"]::before {
+	content: "";
+	position: absolute;
+	top: 2px;
+	inset-inline-start: 2px;
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 2px rgba(19, 78, 72, .3);
+	transition: inset-inline-start .18s ease;
+}
+.hp-set-frow.is-toggle input[type="checkbox"]:checked {
+	background: var(--vakanssi-accent, #0f766e);
+}
+.hp-set-frow.is-toggle input[type="checkbox"]:checked::before {
+	inset-inline-start: 20px;
+}
+.hp-set-frow.is-toggle.is-danger input[type="checkbox"]:checked {
+	background: var(--vakanssi-danger, #b42318);
+}
+.hp-set-frow.is-toggle input[type="checkbox"]:focus-visible {
+	outline: 2px solid var(--vakanssi-focus-ring, rgba( 13, 148, 136, 0.5 ));
+	outline-offset: 2px;
+}
+
+/* Company-logo picker preview sits nicely in the control column */
+#vakanssi-logo-field .button {
+	margin-inline-end: 6px;
+}
+
+/* ---------- Sticky save bar ---------- */
+.hp-set-savebar {
+	position: sticky;
+	bottom: 12px;
+	z-index: 5;
+	margin-top: 22px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 16px;
+	background: color-mix(in srgb, var(--vakanssi-surface, #fff) 88%, transparent);
+	-webkit-backdrop-filter: blur(6px);
+	backdrop-filter: blur(6px);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 12px;
+	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+}
+.hp-set-savebar__note {
+	font-size: 12.5px;
+	color: var(--vakanssi-muted, #55736e);
+}
+.hp-set-savebar__action .button {
+	margin: 0;
+}
+.hp-set-savebar .submit {
+	margin: 0;
+	padding: 0;
+}
+
+/* ---------- Merge-tag chips (Emails) ---------- */
+.hp-set-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 8px;
+	padding-bottom: 4px;
+}
+.hp-set-tags code {
+	font-size: 11.5px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	color: var(--vakanssi-muted-strong, #29524c);
+	padding: 3px 8px;
+	border-radius: 5px;
+}
+
+/* ---------- Pipeline stage editor (Settings ▸ Pipeline) ---------- */
+.vakanssi-stages-table {
+	margin-top: 4px;
+}
+.vakanssi-stages-table td,
+.vakanssi-stages-table th {
+	padding: 10px 12px;
+	vertical-align: middle;
+}
+/* Which add-a-stage affordance you get is decided in CSS, off the body class
+   WordPress swaps from no-js to js (the same seam job-editor.css uses). Doing
+   it here rather than in settings-pipeline.js means no flash of a blank row
+   before the script runs, and exactly one of the two is ever visible.
+   The arrows are NOT switched here on purpose: their fallback is the order
+   number, so if that script never loads the numbers must stay. */
+body.js .vakanssi-stage-row--blank {
+	display: none;
+}
+body.no-js .vakanssi-stages-add {
+	display: none;
+}
+/* The arrows are a span inside a cell, so a bare [hidden] loses to the
+   inline-flex below. */
+.vakanssi-stages-table [hidden] {
+	display: none;
+}
+.vakanssi-stages-table__order {
+	width: 6.5em;
+}
+/* Wide enough that the retype warning under the select wraps to two lines
+   rather than three, which is what decides this row's height. */
+.vakanssi-stages-table__type {
+	width: 17em;
+}
+.vakanssi-stages-table__count,
+.vakanssi-stage-row__count {
+	width: 8em;
+	text-align: end;
+	font-variant-numeric: tabular-nums;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+.vakanssi-stages-table__delete,
+.vakanssi-stage-row__delete {
+	width: 5em;
+	text-align: center;
+}
+/* Wide enough for the blank row's four-digit order without clipping. */
+.vakanssi-stage-row__position {
+	width: 5.5em;
+}
+.vakanssi-stage-row__moves {
+	display: inline-flex;
+	gap: 2px;
+}
+.vakanssi-stage-row__moves .button-link {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border-radius: var(--vakanssi-radius, 6px);
+	color: var(--vakanssi-muted, #55736e);
+	text-decoration: none;
+	line-height: 1;
+}
+.vakanssi-stage-row__moves .button-link:hover,
+.vakanssi-stage-row__moves .button-link:focus {
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+/* Swatch, name and badge read as one object: the board column this row is.
+   The flex container is an inner div, not the <td> itself — a table cell set
+   to `display: flex` leaves the table's column model and the header widths
+   above stop lining up with it. */
+.vakanssi-stage-row__stage {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.vakanssi-stage-row__color {
+	flex: 0 0 auto;
+	width: 30px;
+	height: 30px;
+	padding: 0;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius, 6px);
+	background: none;
+	cursor: pointer;
+}
+.vakanssi-stage-row__stage input[type="text"] {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: 28em;
+}
+.vakanssi-stage-row__entry {
+	flex: 0 0 auto;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: .03em;
+	text-transform: uppercase;
+	padding: 2px 8px;
+	border-radius: 999px;
+	background: var(--vakanssi-badge-bg, #eaf4f1);
+	color: var(--vakanssi-badge-fg, #29524c);
+}
+.vakanssi-stage-row__warn {
+	margin: 6px 0 0;
+	font-size: 12px;
+	color: var(--vakanssi-warning, #b45309);
+}
+/* A stage nobody can delete yet. The count beside it is the reason. */
+.vakanssi-stage-row__locked {
+	display: inline-grid;
+	place-items: center;
+	position: relative;
+	color: var(--vakanssi-faint, #7c948f);
+}
+.vakanssi-stage-row__locked svg {
+	width: 15px;
+	height: 15px;
+}
+/* Why the delete box is missing, on hover.
+
+   A `title` attribute did this before, and the browser held it back for about
+   a second, which is a long time to stare at a padlock wondering. This shows
+   in 80ms and can be styled to match the screen.
+
+   It opens toward the inline START because the padlock is the last column and
+   `.hp-set-card` clips its overflow: a bubble opening the other way would be
+   cut off at the card's edge. Logical properties keep that correct in he_IL,
+   where the column sits at the other end of the row. */
+.vakanssi-stage-row__why {
+	position: absolute;
+	inset-inline-end: calc(100% + 8px);
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 6;
+	width: max-content;
+	max-width: 17rem;
+	padding: 7px 10px;
+	border-radius: var(--vakanssi-radius, 6px);
+	background: var(--vakanssi-muted-strong, #29524c);
+	color: #fff;
+	font-size: 12px;
+	font-weight: 400;
+	line-height: 1.45;
+	text-align: start;
+	white-space: normal;
+	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+	opacity: 0;
+	visibility: hidden;
+	transition: opacity .12s ease .08s, visibility 0s linear .2s;
+	pointer-events: none;
+}
+.vakanssi-stage-row__locked:hover .vakanssi-stage-row__why,
+.vakanssi-stage-row__locked:focus-visible .vakanssi-stage-row__why {
+	opacity: 1;
+	visibility: visible;
+	transition: opacity .12s ease .08s, visibility 0s;
+}
+/* Ticked for deletion: show the consequence before the save, not after. */
+.vakanssi-stage-row.is-deleting {
+	opacity: .55;
+}
+.vakanssi-stage-row.is-deleting input[type="text"] {
+	text-decoration: line-through;
+}
+/* Same cap the tab intro uses, so the two notes on this screen wrap alike and
+   the type footnote fits on two lines instead of three. */
+.vakanssi-stages-note {
+	max-width: 110ch;
+}
+
+@media (max-width: 782px) {
+	.vakanssi-stage-row__stage {
+		flex-wrap: wrap;
+	}
+	.vakanssi-stages-table__type {
+		width: auto;
+	}
+}
+
+/* The card header action (.hp-set-card__action) lives in cards.css with the
+   rest of the card block. Its interaction with the docs link is below. */
+
+/* "Learn more" docs link in the card header. Sits at the inline end; when a
+   header action follows it, the action gives up the auto margin so the pair
+   stays grouped. */
+.hp-set-card__docs {
+	margin-inline-start: auto;
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font-size: 12px;
+	text-decoration: none;
+	color: var(--vakanssi-muted, #55736e);
+}
+.hp-set-card__docs:hover,
+.hp-set-card__docs:focus {
+	color: var(--vakanssi-accent, #0f766e);
+}
+.hp-set-card__docs .hp-set-svg {
+	width: 12px;
+	height: 12px;
+}
+.hp-set-card__docs ~ .hp-set-card__action {
+	margin-inline-start: 12px;
+}
+
+/* ---------- Collapsible template editors (Emails) ---------- */
+.hp-set-tpl {
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 10px;
+	margin-bottom: 12px;
+	overflow: hidden;
+	background: var(--vakanssi-surface, #fff);
+}
+.hp-set-tpl:last-child {
+	margin-bottom: 0;
+}
+.hp-set-tpl > summary {
+	list-style: none;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 15px 18px;
+	cursor: pointer;
+	background: var(--vakanssi-surface-2, #f4faf8);
+}
+.hp-set-tpl > summary::-webkit-details-marker {
+	display: none;
+}
+.hp-set-tpl > summary:focus-visible {
+	outline: 2px solid var(--vakanssi-focus-ring, rgba( 13, 148, 136, 0.5 ));
+	outline-offset: -2px;
+}
+.hp-set-tpl__name {
+	font-weight: 700;
+	font-size: 13.5px;
+	color: var(--vakanssi-ink, #134e48);
+}
+.hp-set-tpl__sub {
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+.hp-set-tpl__chev {
+	margin-inline-start: auto;
+	color: var(--vakanssi-faint, #7c948f);
+	transition: transform .2s ease;
+	width: 16px;
+	height: 16px;
+}
+.hp-set-tpl[open] > summary .hp-set-tpl__chev {
+	transform: rotate(90deg);
+}
+.hp-set-tpl__body {
+	padding: 16px 18px 18px;
+}
+
+/* ---------- Module grid (Features) ---------- */
+.hp-set-grouplabel {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin: 26px 0 12px;
+	font-size: 12px;
+	font-weight: 800;
+	letter-spacing: .08em;
+	text-transform: uppercase;
+	color: var(--vakanssi-muted, #55736e);
+}
+.hp-set-grouplabel::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--vakanssi-border, #d5e5e1);
+}
+.hp-set-grouplabel:first-child {
+	margin-top: 4px;
+}
+.hp-set-mods {
+	display: grid;
+	gap: 14px;
+	grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.hp-set-mod {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 12px;
+	background: var(--vakanssi-surface, #fff);
+	padding: 16px;
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+.hp-set-mod__top {
+	display: flex;
+	align-items: center;
+	gap: 11px;
+}
+.hp-set-mod__icon {
+	flex: 0 0 auto;
+	width: 36px;
+	height: 36px;
+	border-radius: 9px;
+	display: grid;
+	place-items: center;
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	color: var(--vakanssi-accent, #0f766e);
+	border: 1px solid var(--vakanssi-accent-subtle-border, #b5e0d9);
+}
+.hp-set-mod__icon .hp-set-svg {
+	width: 19px;
+	height: 19px;
+}
+.hp-set-mod__head {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 10px;
+	flex: 1 1 auto;
+	min-width: 0;
+}
+/* Badge sits on the title's row, pushed to the right edge. */
+.hp-set-mod__head .hp-set-badge {
+	margin-inline-start: auto;
+	flex: 0 0 auto;
+}
+.hp-set-mod__name {
+	font-weight: 700;
+	font-size: 14px;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+/* No-JS toggle: a submit button styled as a switch (posts the enable/disable form) */
+.hp-set-switch-btn {
+	-webkit-appearance: none;
+	appearance: none;
+	display: inline-flex;
+	align-items: center;
+	/* 44x44 touch target around the 40x22 track without shifting layout:
+	   the padding grows the hit area, the negative margin gives it back. */
+	padding: 11px 2px;
+	margin: -11px -2px;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}
+.hp-set-switch-btn__track {
+	position: relative;
+	display: block;
+	width: 40px;
+	height: 22px;
+	border-radius: 999px;
+	background: var(--vakanssi-border-strong, #b8d0ca);
+	transition: background .18s ease;
+}
+.hp-set-switch-btn__track::before {
+	content: "";
+	position: absolute;
+	top: 2px;
+	inset-inline-start: 2px;
+	width: 18px;
+	height: 18px;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 2px rgba(19, 78, 72, .3);
+	transition: inset-inline-start .18s ease;
+}
+.hp-set-switch-btn.is-on .hp-set-switch-btn__track {
+	background: var(--vakanssi-accent, #0f766e);
+}
+.hp-set-switch-btn.is-on .hp-set-switch-btn__track::before {
+	inset-inline-start: 20px;
+}
+/* Pressed feedback: the track darkens slightly while clicked, so the tap is
+   acknowledged before the toggle's form round-trip repaints the state. */
+.hp-set-switch-btn:active .hp-set-switch-btn__track {
+	background: color-mix(in srgb, var(--vakanssi-border-strong, #b8d0ca) 80%, var(--vakanssi-ink, #134e48));
+}
+.hp-set-switch-btn.is-on:active .hp-set-switch-btn__track {
+	background: color-mix(in srgb, var(--vakanssi-accent, #0f766e) 82%, #06211e);
+}
+/* Ring hugs the visible track, not the (larger, invisible) hit area. */
+.hp-set-switch-btn:focus-visible {
+	outline: none;
+}
+.hp-set-switch-btn:focus-visible .hp-set-switch-btn__track {
+	outline: 2px solid var(--vakanssi-focus-ring, rgba( 13, 148, 136, 0.5 ));
+	outline-offset: 2px;
+}
+.hp-set-mod__desc {
+	flex: 1;
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--vakanssi-muted, #55736e);
+}
+/*
+ * The dependency line on a feature card: what is holding this feature down,
+ * or what rides on it. Sits between the description and the footer, and must
+ * NOT take `flex: 1` the way the description does, or it would steal the
+ * growth that keeps every card's footer on the same baseline.
+ */
+.hp-set-mod__dep {
+	flex: 0 0 auto;
+	margin: 0 0 2px;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+.hp-set-mod__dep.is-blocked {
+	color: color-mix(in srgb, var(--vakanssi-warning, #b45309) 82%, #000);
+}
+.hp-set-mod__foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding-top: 10px;
+	border-top: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+.hp-set-mod__foot form {
+	margin: 0;
+}
+
+/* ---------- Badges (status) ---------- */
+.hp-set-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: .02em;
+	padding: 2px 9px;
+	border-radius: 999px;
+	white-space: nowrap;
+}
+.hp-set-badge .hp-set-svg {
+	width: 11px;
+	height: 11px;
+}
+.hp-set-badge.is-free {
+	background: var(--vakanssi-surface-2, #f4faf8);
+	color: var(--vakanssi-muted-strong, #29524c);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+}
+.hp-set-badge.is-ok {
+	background: color-mix(in srgb, var(--vakanssi-success, #1a7f37) 14%, transparent);
+	color: var(--vakanssi-success, #1a7f37);
+}
+.hp-set-badge.is-warn {
+	background: var(--vakanssi-warning-subtle, #fbf1dc);
+	color: color-mix(in srgb, var(--vakanssi-warning, #b45309) 82%, #000);
+	border: 1px solid color-mix(in srgb, var(--vakanssi-warning, #b45309) 40%, transparent);
+}
+/* Neutral count badge (e.g. "2 of 4 done" on the Status tab's setup card). */
+.hp-set-badge.is-neutral {
+	background: var(--vakanssi-surface-2, #f4faf8);
+	color: var(--vakanssi-muted-strong, #29524c);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+}
+
+/* The Status-tab cards reuse the dashboard checklist markup, which is denser
+   than the Settings field rows. The `is-status` card modifier restores the
+   roomier card padding + row rhythm the other tabs use, so the content is not
+   cramped against the card edges. (The compact board panel keeps its own
+   density.) The timeline itself lives in cards.css: Hiring HQ renders the same
+   checklist through the same render_getting_started_body(), and only this
+   card's framing of it belongs to the Settings screen. */
+.hp-set-card.is-status .hp-set-card__body {
+	padding: 10px 20px 16px;
+}
+.hp-set-card.is-status .vakanssi-checklist {
+	margin: 0;
+}
+
+/* Compatibility test nested inside the System status card, set off from the
+   status tiles above it by a hairline. */
+.vakanssi-status-subsection {
+	margin-block-start: 16px;
+	padding-block-start: 16px;
+	border-block-start: 1px solid var(--vakanssi-border, #d5e5e1);
+}
+.vakanssi-status-subhead {
+	margin: 0 0 6px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+/* Email test card: recipient field + send button sit on one row. */
+.vakanssi-email-test {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.vakanssi-email-test input[type="email"] {
+	flex: 1 1 220px;
+	max-width: 340px;
+}
+
+/* ---------- Informational card body text ---------- */
+.hp-set-card__body > p.hp-set-text {
+	margin: 12px 2px 14px;
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+/* The table branding that used to live here now sits in cards.css, next to the
+   card block it dresses. Hiring HQ draws the same `.widefat` in the same card
+   and does not load this sheet, so a rule scoped to the Settings body could
+   never reach it. cards.css is the one base all three screens load. */
+
+/* ---------- Reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+	.hp-set-frow.is-toggle input[type="checkbox"],
+	.hp-set-frow.is-toggle input[type="checkbox"]::before,
+	.hp-set-tpl__chev,
+	.vakanssi-settings-tabs .hp-set-tab {
+		transition: none;
+	}
+	/* No fade, but keep the 80ms hold so brushing past a padlock on the way
+	   somewhere else does not flash a bubble. */
+	.vakanssi-stage-row__why {
+		transition: opacity 0s linear .08s, visibility 0s linear .08s;
+	}
+	.vakanssi-stage-row__locked:hover .vakanssi-stage-row__why,
+	.vakanssi-stage-row__locked:focus-visible .vakanssi-stage-row__why {
+		transition: opacity 0s linear .08s, visibility 0s linear .08s;
+	}
+}
+
+/* ---------- System status: stat tiles (Status tab) ---------- */
+.vakanssi-stat-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 10px;
+	margin: 4px 0 0;
+	/* Cap so six tiles settle into an even 3-across, 2-row grid (health checks
+	   on top, build info below) rather than stretching to 5 + 1. */
+	max-width: 720px;
+}
+/* Data summary (Tools ▸ Data) holds exactly four tiles. The shared 720px cap
+   fits only three across, so the fourth dropped onto a line of its own and the
+   card read as two unrelated groups. Pin those four to a single row instead.
+   Explicit tracks, not auto-fit: auto-fit counts columns against the container
+   width, so it lands on 3 + 1 again at any width where a fourth 200px track
+   doesn't fit. The cap stops the tiles stretching absurdly wide if this grid
+   ever lands in a full-width card. */
+.vakanssi-stat-grid.is-quad {
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	max-width: 960px;
+}
+/* Below this the Data card is narrow enough that four tracks squeeze each tile
+   under ~120px and the uppercase labels ("APPLICATIONS") overflow their box.
+   Fall back to an even 2 x 2 rather than the 3 + 1 this rule exists to kill. */
+@media (max-width: 1280px) {
+	.vakanssi-stat-grid.is-quad {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+.vakanssi-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 7px;
+	padding: 12px 14px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-sm, 8px);
+}
+.vakanssi-stat__label {
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-stat__value {
+	display: flex;
+	align-items: center;
+	min-height: 22px;
+	font-size: 13px;
+	color: var(--vakanssi-ink, #134e48);
+}
+.vakanssi-stat__value code {
+	font-family: var(--vak-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	background: transparent;
+	padding: 0;
+	color: var(--vakanssi-ink, #134e48);
+}
+.vakanssi-status-note {
+	display: flex;
+	gap: 8px;
+	align-items: flex-start;
+	margin: 10px 0 0;
+	padding: 10px 12px;
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: color-mix(in srgb, var(--vakanssi-warning, #b45309) 82%, #000);
+	background: var(--vakanssi-warning-subtle, #fbf1dc);
+	border: 1px solid color-mix(in srgb, var(--vakanssi-warning, #b45309) 30%, transparent);
+	border-radius: var(--vakanssi-radius-sm, 8px);
+}
+.vakanssi-status-note .hp-set-svg {
+	flex: 0 0 auto;
+	inline-size: 16px;
+	block-size: 16px;
+	margin-block-start: 1px;
+}
+/* Sits directly under the storage note it re-runs, so it reads as that note's
+   action rather than as a second, unrelated control. */
+.vakanssi-status-recheck {
+	margin-block-start: 8px;
+}
+
+/* ---------- Compatibility test result rows (Status tab) ---------- */
+.vakanssi-check-list {
+	list-style: none;
+	margin: 12px 0 0;
+	padding: 0;
+	display: grid;
+	gap: 8px;
+	max-width: 760px;
+}
+.vakanssi-check-row {
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+	padding: 10px 12px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-sm, 8px);
+}
+.vakanssi-check-row .hp-set-svg {
+	flex: 0 0 auto;
+	inline-size: 18px;
+	block-size: 18px;
+	margin-block-start: 1px;
+}
+.vakanssi-check-row.is-ok .hp-set-svg {
+	color: var(--vakanssi-success, #1a7f37);
+}
+.vakanssi-check-row.is-warn .hp-set-svg {
+	color: color-mix(in srgb, var(--vakanssi-warning, #b45309) 82%, #000);
+}
+.vakanssi-check-row__body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+}
+.vakanssi-check-row__body strong {
+	font-size: 13px;
+	color: var(--vakanssi-ink, #134e48);
+}
+.vakanssi-check-row__body span {
+	font-size: 12.5px;
+	line-height: 1.5;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-check-row__body code {
+	font-size: 12px;
+	word-break: break-word;
+}
+
+/* ---------- Support report console (Status tab) ---------- */
+.vakanssi-report {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	margin-top: 4px;
+}
+.vakanssi-report__bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px 16px;
+	align-items: center;
+	justify-content: space-between;
+}
+.vakanssi-report__meta {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	align-items: center;
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-report__meta code {
+	font-family: var(--vak-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	color: var(--vakanssi-ink, #134e48);
+	padding: 2px 8px;
+	border-radius: 999px;
+}
+.vakanssi-report__actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.vakanssi-report__feedback {
+	font-size: 12.5px;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-report__console {
+	max-height: 440px;
+	overflow: auto;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius, 6px);
+	padding: 4px 4px;
+}
+.vakanssi-report__section {
+	padding: 12px 14px;
+}
+.vakanssi-report__section + .vakanssi-report__section {
+	border-block-start: 1px solid var(--vakanssi-surface-subtle, #eaf4f1);
+}
+.vakanssi-report__eyebrow {
+	margin: 0 0 8px;
+	font-size: 11px;
+	font-weight: 800;
+	letter-spacing: .06em;
+	text-transform: uppercase;
+	color: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-report__rows {
+	margin: 0;
+	display: grid;
+	gap: 1px;
+}
+.vakanssi-report__row {
+	display: grid;
+	grid-template-columns: minmax(140px, 230px) 1fr;
+	gap: 4px 16px;
+	padding: 3px 6px;
+	border-radius: 5px;
+}
+.vakanssi-report__row:hover {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+}
+.vakanssi-report__row dt {
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-report__row dd {
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--vakanssi-ink, #134e48);
+	font-family: var(--vak-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+	font-variant-numeric: tabular-nums;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.vakanssi-report__note {
+	margin: 0;
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+@media (max-width: 600px) {
+	.vakanssi-report__row {
+		grid-template-columns: 1fr;
+		gap: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.vakanssi-report__row {
+		transition: none;
+	}
+}
+
+/* --------------------------------------------------------------------------
+ * Anti-spam: provider status + key test.
+ * ----------------------------------------------------------------------- */
+.vakanssi-antispam-state {
+	margin: 0 0 8px;
+	font-weight: 600;
+}
+.vakanssi-antispam-state::before {
+	margin-inline-end: 6px;
+	content: "";
+}
+.vakanssi-antispam-state.is-ok {
+	color: #1a7f5a;
+}
+.vakanssi-antispam-state.is-ok::before {
+	content: "\2713";
+}
+.vakanssi-antispam-state.is-warn {
+	color: #8a6100;
+}
+.vakanssi-antispam-state.is-warn::before {
+	content: "\26A0";
+}
+.vakanssi-antispam-state.is-bad {
+	color: #9b2226;
+}
+.vakanssi-antispam-state.is-bad::before {
+	content: "\2715";
+}
+.vakanssi-antispam-state.is-off,
+.vakanssi-antispam-state.is-idle {
+	color: #55736e;
+	color: var(--vakanssi-muted, #55736e);
+	font-weight: 400;
+}
+.vakanssi-antispam-test {
+	position: relative;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.vakanssi-antispam-test-hint {
+	flex-basis: 100%;
+	margin: 0;
+}
+/* A secondary action inside a card, so it does not need the full-size
+   admin button. Only the metrics are touched: colour, border and focus stay
+   WordPress's, which is what keeps it correct under admin colour schemes.
+   `min-height` is the one that matters: core sets 40px, so overriding height
+   alone did nothing. The width is pinned in JS before the label swaps, rather
+   than guessed here, because a min-width in em cannot know how long
+   "Testing…" is once translated. */
+.vakanssi-antispam-test .button {
+	min-height: 30px;
+	padding: 0 11px;
+	font-size: 12px;
+	line-height: 2.3;
+	text-align: center;
+}
+/* The challenge is taken OUT of flow. Reserving space for it only traded the
+   iframe's late arrival for a jump at click time; overlaying it means the card
+   never resizes at all. It is transient, and presented as a popover rather than
+   a bare iframe: with no surface of its own a challenge checkbox simply landed
+   on top of the words underneath.
+
+   It opens UPWARD. The status row is the last row in the card, so anchoring
+   below the button put the panel past the card's own bottom edge, and whether
+   it visibly escaped came down to how much slack the grid happened to give the
+   card that render: it fitted when a taller sibling stretched this one, and
+   hung outside when it did not. Above the button there is the rest of the card
+   (both key rows and the status line, ~280px) whatever the grid does, and the
+   inline widget is a fixed ~78px. Providers render a full image challenge as
+   their own fixed overlay on <body>, so that is not bounded by this box. */
+.vakanssi-antispam-widget {
+	position: absolute;
+	bottom: calc(100% + 8px);
+	inset-inline-start: 0;
+	z-index: 5;
+}
+.vakanssi-antispam-widget:not(:empty) {
+	padding: 10px;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 10px;
+	background: #fff;
+	box-shadow: 0 10px 28px rgba(11, 46, 41, 0.16);
+	line-height: 0;
+}
+.vakanssi-antispam-widget:empty {
+	display: none;
+}
+/* No escape hatch on the card's `overflow: hidden` any more. Releasing the clip
+   is what let the panel be drawn outside the card at all; keeping it means the
+   card's own edge is the guarantee, not the arithmetic above. */
+.vakanssi-antispam-result {
+	margin: 0 0 10px;
+}
+.hp-set-card.is-active-provider {
+	/* The plain hex is the no-custom-properties fallback for the line below it,
+	   so it has to be the same colour. It kept a pre-brand green the var() line
+	   no longer resolves to, which the fallback gate cannot see because it only
+	   reads inside var(). */
+	border-color: #0f766e;
+	border-color: var(--vakanssi-accent, #0f766e);
+}
+

@@ -1,0 +1,35 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "vakanssi/jobs",
+	"version": "1.0.0",
+	"title": "Job Listings",
+	"category": "vakanssi",
+	"icon": "businessperson",
+	"description": "A filterable list of your open positions, the same output as the [vakanssi_jobs] shortcode.",
+	"keywords": [ "jobs", "careers", "positions", "hiring", "vacancies" ],
+	"textdomain": "vakanssi",
+	"supports": {
+		"align": [ "wide", "full" ],
+		"html": false
+	},
+	"attributes": {
+		"layout": { "type": "string", "default": "list" },
+		"limit": { "type": "number", "default": 20 },
+		"paginate": { "type": "boolean", "default": true },
+		"filters": { "type": "boolean", "default": true },
+		"filterControls": {
+			"type": "array",
+			"default": [ "search", "department", "remote", "sort" ],
+			"items": { "type": "string" }
+		},
+		"showLocation": { "type": "boolean", "default": true },
+		"showType": { "type": "boolean", "default": true },
+		"orderby": { "type": "string", "default": "date" },
+		"order": { "type": "string", "default": "DESC" },
+		"includeExpired": { "type": "boolean", "default": false },
+		"department": { "type": "array", "default": [], "items": { "type": "string" } },
+		"location": { "type": "array", "default": [], "items": { "type": "string" } }
+	},
+	"editorScript": "vakanssi-jobs-block"
+}

@@ -1,0 +1,278 @@
+/**
+ * Vakanssi admin styles (foundation).
+ *
+ * Uses logical properties (margin-inline, etc.) so layout flips correctly in RTL
+ * locales without a separate stylesheet.
+ */
+
+/*
+ * Admin design tokens (source of truth for the plugin's admin surfaces).
+ * Since the brand-token migration these roles re-point onto the `--vak-*`
+ * roles in tokens.css (the `vakanssi-tokens` handle, a dependency of this
+ * sheet), so wp-admin surfaces share the wizard's palette: teal primary,
+ * ink-cast neutrals, amber reserved for dot/badge moments. Every alias
+ * carries the brand hex as a static fallback so surfaces stay branded even
+ * if the token sheet is dequeued. Token NAMES intentionally match
+ * careers.css, but the two load in separate contexts. A future dark theme
+ * overrides THIS block only (the dark-mode seam).
+ */
+:root {
+	--vakanssi-badge-bg: var(--vak-mist, #eaf4f1);
+	--vakanssi-badge-fg: var(--vak-text, #29524c);
+	--vakanssi-stage-bg: var(--vak-text, #29524c);
+
+	/* Surfaces + text. */
+	--vakanssi-surface: var(--vak-panel, #ffffff);
+	--vakanssi-surface-subtle: var(--vak-mist, #eaf4f1);
+	--vakanssi-surface-2: var(--vak-paper, #f4faf8);
+	--vakanssi-ink: var(--vak-heading, #134e48);
+	--vakanssi-muted: var(--vak-text-muted, #55736e);
+	--vakanssi-muted-strong: var(--vak-text, #29524c);
+	/* Below the AA text floor — decorative glyphs and placeholders only;
+	   text de-emphasis uses --vakanssi-muted. */
+	--vakanssi-faint: var(--vak-ink-faint, #7c948f);
+
+	/* Lines. */
+	--vakanssi-border: var(--vak-border, #d5e5e1);
+	--vakanssi-border-strong: var(--vak-border-strong, #b8d0ca);
+	--vakanssi-divider: var(--vak-line-soft, #e2eeea);
+
+	/* Accent (brand teal) + states. The role value is teal-700 — the step
+	   that stays AA both as text on light surfaces and under white text —
+	   because sheets use this one token for links, borders, and fills. */
+	--vakanssi-accent: var(--vak-primary-strong, #0f766e);
+	--vakanssi-accent-strong: var(--vak-teal-800, #115e59);
+	--vakanssi-accent-subtle: var(--vak-primary-tint, #e4f5f2);
+	--vakanssi-accent-subtle-border: var(--vak-primary-tint-border, #b5e0d9);
+	--vakanssi-focus-ring: var(--vak-focus-ring, rgba(13, 148, 136, 0.5));
+
+	/* Semantic. Rating stars and warning text take the text-safe amber-700
+	   step — raw amber-500 fails the 3:1 glyph floor on light surfaces. */
+	--vakanssi-rating: var(--vak-amber-700, #b45309);
+	--vakanssi-success: var(--vak-ok, #1a7f37);
+	--vakanssi-danger: var(--vak-bad, #b42318);
+	--vakanssi-warning: var(--vak-warn, #b45309);
+	--vakanssi-warning-subtle: var(--vak-warn-tint, #fbf1dc);
+
+	/* Radius + elevation (ink-hued shadows, from the brand scale). */
+	--vakanssi-radius: var(--vak-radius-sm, 6px);
+	--vakanssi-radius-lg: var(--vak-radius, 10px);
+	--vakanssi-shadow-sm: var(--vak-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+	--vakanssi-shadow-md: var(--vak-shadow, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+}
+
+.vakanssi-wrap h2 {
+	margin-block-start: 1.5em;
+}
+
+.vakanssi-wrap h3 {
+	margin-block-start: 1.5em;
+}
+
+.vakanssi-wrap .widefat td {
+	vertical-align: middle;
+}
+
+.vakanssi-stage-badge {
+	display: inline-block;
+	padding: 2px 10px;
+	border-radius: 10px;
+	font-size: 11px;
+	font-weight: 600;
+	color: #fff;
+	background: var(--vakanssi-stage-bg);
+	white-space: nowrap;
+}
+
+.vakanssi-screen .column-stage,
+.vakanssi-screen .column-rating,
+.vakanssi-screen .column-cv {
+	width: 12%;
+}
+
+.vakanssi-email-tags {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+	gap: 4px 16px;
+	max-width: 960px;
+	margin: 0 0 1em;
+	padding: 0;
+	list-style: none;
+}
+
+.vakanssi-email-tags li {
+	margin-inline-end: 0;
+}
+
+.vakanssi-email-tags code {
+	margin-inline-end: 4px;
+}
+
+/* Unviewed ("new") applications in the candidates list: teal-tinted row,
+   amber dot marker — the logo's "head" dot as the attention accent, at the
+   amber-700 step so the dot itself clears 3:1 on the tinted row. */
+.vakanssi-row--new,
+.striped > tbody > tr.vakanssi-row--new {
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+}
+
+.vakanssi-row--new .column-candidate strong::before {
+	color: var(--vak-amber-700, #b45309);
+	content: "\2022";
+	font-size: 18px;
+	line-height: 1;
+	margin-inline-end: 6px;
+	vertical-align: middle;
+}
+
+/*
+ * Branded canvas — scoped to the plugin's own screens.
+ *
+ * `vakanssi-screen` is added from Admin::enqueue_assets() behind the same
+ * guard that enqueues this file, so the class appears exactly where these
+ * rules load; shared WP surfaces (post editors, media, other plugins) keep
+ * the stock chrome. Paper sits within a couple of lightness points of
+ * wp-admin's #f0f0f1, so the surrounding chrome doesn't fight it.
+ *
+ * Everything else rides the seam WP core itself exposes: since WP 7.0 the
+ * admin chrome — links, buttons, focus rings, checked inputs, list tables,
+ * and the wp-components islands (candidate drawer, modals) — resolves from
+ * the --wp-admin-theme-color custom properties, so re-pointing those (plus
+ * their --rgb triplets, used inside rgba()) re-brands every native control
+ * at once. Do NOT restyle .button/.button-primary/a/:focus here by hand:
+ * hand rules at override specificity clobber the plugin's own component
+ * buttons (the amber call to action, toggle switches, segmented controls),
+ * which core's variable-driven rules can never do.
+ *
+ * Contrast: the theme color is teal-700 (the white-text-safe step), so
+ * core's white-glyph-on-fill checked inputs and primary buttons stay AA.
+ */
+body.vakanssi-screen {
+	background: var(--vak-canvas, #f4faf8);
+
+	--wp-admin-theme-color: var(--vak-primary-strong, #0f766e);
+	--wp-admin-theme-color--rgb: 15, 118, 110;
+	--wp-admin-theme-color-darker-10: var(--vak-teal-800, #115e59);
+	--wp-admin-theme-color-darker-10--rgb: 17, 94, 89;
+	--wp-admin-theme-color-darker-20: #0b423d;
+	--wp-admin-theme-color-darker-20--rgb: 11, 66, 61;
+	--wp-components-color-accent: var(--vak-primary-strong, #0f766e);
+	--wp-components-color-accent-darker-10: var(--vak-teal-800, #115e59);
+	--wp-components-color-accent-darker-20: #0b423d;
+}
+
+/* Links: WP 7.0 also still hardcodes bare `a` colors (common.css `a
+   { color: #2271b1 }`) even though the link FOCUS ring is variable-driven,
+   so mirror core's states at core parity — :where() keeps these at
+   (0,0,1)/(0,1,1) so any classed component anchor (view switch, range
+   picker, buttons) always out-specifies them. */
+:where(body.vakanssi-screen) a {
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+:where(body.vakanssi-screen) a:hover,
+:where(body.vakanssi-screen) a:active {
+	color: var(--vakanssi-accent-strong, #115e59);
+}
+
+:where(body.vakanssi-screen) a:focus {
+	color: var(--wp-admin-theme-color-darker-20, #0b423d);
+}
+
+/* The one control WP 7.0 still hardcodes instead of deriving from the theme
+   color: the list-table "Add New" ghost button. Mirror core's state set. */
+.vakanssi-screen .wrap .page-title-action,
+.vakanssi-screen .wrap .page-title-action:active {
+	border-color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-screen .wrap .page-title-action:hover {
+	border-color: var(--vakanssi-accent-strong, #115e59);
+	color: var(--vakanssi-accent-strong, #115e59);
+}
+
+.vakanssi-screen .page-title-action:focus {
+	color: var(--vakanssi-accent-strong, #115e59);
+}
+
+/* ---------- Branded dropdowns ----------------------------------------------
+ * Native <select> has no --wp-admin-theme-color hook, so unlike buttons it
+ * stays raw and off-brand (taller, different border, OS chrome). Give every
+ * dropdown across the plugin's admin screens — and the candidate drawer, which
+ * renders in a portal outside .vakanssi-screen — one consistent look: brand
+ * border/radius, a custom chevron, and the teal focus ring, with
+ * appearance:none so it's identical across browsers. Size still comes from
+ * context (a form row vs. the compact drawer header). Multiple-selects opt out.
+ */
+.vakanssi-screen select:not([multiple]),
+.vakanssi-drawer-modal select:not([multiple]) {
+	appearance: none;
+	-webkit-appearance: none;
+	-moz-appearance: none;
+	min-height: 32px;
+	max-width: 100%;
+	padding: 4px 30px 4px 10px;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--vak-ink, #134e48);
+	background-color: #fff;
+	background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2355736e' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+	background-repeat: no-repeat;
+	background-position: right 10px center;
+	background-size: 15px;
+	border: 1px solid var(--vak-line-strong, #b8d0ca);
+	border-radius: var(--vak-radius-sm, 6px);
+	box-shadow: none;
+	cursor: pointer;
+}
+.vakanssi-screen select:not([multiple]):hover,
+.vakanssi-drawer-modal select:not([multiple]):hover {
+	border-color: var(--vak-teal-600, #0d9488);
+}
+.vakanssi-screen select:not([multiple]):focus,
+.vakanssi-drawer-modal select:not([multiple]):focus {
+	border-color: var(--vak-teal-600, #0d9488);
+	outline: 2px solid transparent;
+	box-shadow: 0 0 0 1px var(--vak-teal-600, #0d9488);
+}
+.vakanssi-screen select:disabled,
+.vakanssi-drawer-modal select:disabled {
+	opacity: .55;
+	cursor: default;
+	background-color: var(--vak-mist, #eaf4f1);
+}
+
+/* ---------- Branded text inputs & textareas --------------------------------
+ * Match the settings-tab fields (e.g. Company name) everywhere: every text
+ * input and textarea across the plugin's admin screens — and the candidate
+ * drawer portal, which renders outside .vakanssi-screen — gets the same brand
+ * border and radius as the branded <select> above, so search bars, filters,
+ * and drawer fields read as one system instead of raw wp-admin grey. Focus
+ * follows the teal --wp-admin-theme-color WordPress already applies. Width and
+ * padding stay context-specific (a settings row vs. the compact search bar). */
+.vakanssi-screen input[type="text"],
+.vakanssi-screen input[type="search"],
+.vakanssi-screen input[type="email"],
+.vakanssi-screen input[type="url"],
+.vakanssi-screen input[type="tel"],
+.vakanssi-screen input[type="number"],
+.vakanssi-screen input[type="password"],
+.vakanssi-screen input[type="date"],
+.vakanssi-screen input[type="time"],
+.vakanssi-screen input[type="datetime-local"],
+.vakanssi-screen textarea,
+.vakanssi-drawer-modal input[type="text"],
+.vakanssi-drawer-modal input[type="search"],
+.vakanssi-drawer-modal input[type="email"],
+.vakanssi-drawer-modal input[type="url"],
+.vakanssi-drawer-modal input[type="tel"],
+.vakanssi-drawer-modal input[type="number"],
+.vakanssi-drawer-modal input[type="password"],
+.vakanssi-drawer-modal input[type="date"],
+.vakanssi-drawer-modal input[type="time"],
+.vakanssi-drawer-modal input[type="datetime-local"],
+.vakanssi-drawer-modal textarea {
+	border: 1px solid var(--vak-line-strong, #b8d0ca);
+	border-radius: var(--vak-radius-sm, 6px);
+}

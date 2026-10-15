@@ -1,0 +1,224 @@
+<?php
+/**
+ * Shared candidate contact + enrichment editing.
+ *
+ * @package Vakanssi
+ */
+
+namespace Vakanssi\Modules\Pipeline;
+
+use Vakanssi\Database\Repositories\CandidateRepository;
+use Vakanssi\Security\Sanitizer;
+use Vakanssi\Support\EmailIdentity;
+use Vakanssi\Support\Iso;
+use Vakanssi\Support\Transaction;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * The single write path for a candidate's person-level fields — contact details
+ * on the `candidates` row (name/email/phone/location/source) and enrichment in
+ * `candidates.meta` (linkedin_url/country/website/headline/note). Every
+ * surface that edits a person calls this, the pipeline drawer included, so the
+ * collision guard, validation, and storage never drift. Email is the dedup identity, so a change
+ * that collides with a DIFFERENT candidate is rejected (409), never merged.
+ *
+ * Returns the list of changed logical field keys (for the caller's audit); the
+ * caller owns which entity ('application' vs 'candidate') the audit records.
+ */
+final class CandidateContactService {
+
+	/**
+	 * Candidate-row text columns this service may write.
+	 *
+	 * @var string[]
+	 */
+	const ROW_FIELDS = array( 'first_name', 'last_name', 'phone', 'location', 'source' );
+
+	/**
+	 * Apply person-field edits to a candidate.
+	 *
+	 * @param int                  $candidate_id Candidate id.
+	 * @param array<string, mixed> $fields       Any subset of the editable fields.
+	 * @return string[]|\WP_Error Changed field keys (possibly empty) or an error.
+	 */
+	public function update( $candidate_id, array $fields ) {
+		$repo      = new CandidateRepository();
+		$candidate = $repo->find( (int) $candidate_id );
+		if ( ! $candidate ) {
+			return new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
+		}
+
+		$row_update = array();
+		$changed    = array();
+
+		foreach ( self::ROW_FIELDS as $key ) {
+			if ( ! array_key_exists( $key, $fields ) ) {
+				continue;
+			}
+			$value = Sanitizer::without_null_bytes( sanitize_text_field( (string) $fields[ $key ] ) );
+			if ( $value !== (string) $candidate[ $key ] ) {
+				$row_update[ $key ] = $value;
+				$changed[]          = $key;
+			}
+		}
+
+		// Email identity (collision guard). Blanking an already-email-less
+		// candidate is a no-op, not an error (sourced candidates may have none);
+		// blanking an EXISTING email is rejected.
+		$skip_email_noop = array_key_exists( 'email', $fields )
+			&& '' === (string) $fields['email']
+			&& '' === (string) $candidate['email'];
+
+		if ( array_key_exists( 'email', $fields ) && ! $skip_email_noop ) {
+			$raw_email = (string) $fields['email'];
+			$email     = sanitize_email( $raw_email );
+			if ( '' === $email || ! is_email( $email ) || trim( $raw_email ) !== $email ) {
+				return new \WP_Error( 'vakanssi_invalid_email', __( 'Please enter a valid email address.', 'vakanssi' ), array( 'status' => 400 ) );
+			}
+
+			$normalized = EmailIdentity::normalize( $email );
+			$existing   = $repo->find_by_identity( $normalized );
+			if ( $existing && (int) $existing['id'] !== (int) $candidate['id'] ) {
+				return $this->email_conflict_error();
+			}
+
+			if ( $email !== (string) $candidate['email'] ) {
+				$row_update['email']            = $email;
+				$row_update['email_normalized'] = $normalized;
+				$changed[]                      = 'email';
+			}
+		}
+
+		// Enrichment meta (validate untrusted input; '' clears a key).
+		$meta_patch   = array();
+		$current_meta = $repo->get_meta( (int) $candidate['id'] );
+
+		if ( array_key_exists( 'linkedin_url', $fields ) ) {
+			$raw  = trim( (string) $fields['linkedin_url'] );
+			$link = '' === $raw ? '' : (string) esc_url_raw( $raw, array( 'http', 'https' ) );
+			if ( '' !== $raw && '' === $link ) {
+				return new \WP_Error( 'vakanssi_invalid_url', __( 'Enter a valid http(s) LinkedIn URL.', 'vakanssi' ), array( 'status' => 400 ) );
+			}
+			$current_link = (string) ( $current_meta['linkedin_url'] ?? '' );
+			if ( $link !== $current_link ) {
+				$meta_patch['linkedin_url'] = $link;
+				$changed[]                  = 'linkedin_url';
+			}
+		}
+
+		if ( array_key_exists( 'website', $fields ) ) {
+			$raw  = trim( (string) $fields['website'] );
+			$link = '' === $raw ? '' : (string) esc_url_raw( $raw, array( 'http', 'https' ) );
+			if ( '' !== $raw && '' === $link ) {
+				return new \WP_Error( 'vakanssi_invalid_url', __( 'Enter a valid http(s) website URL.', 'vakanssi' ), array( 'status' => 400 ) );
+			}
+			$current_link = (string) ( $current_meta['website'] ?? '' );
+			if ( $link !== $current_link ) {
+				$meta_patch['website'] = $link;
+				$changed[]             = 'website';
+			}
+		}
+
+		if ( array_key_exists( 'country', $fields ) ) {
+			$code = strtoupper( sanitize_text_field( (string) $fields['country'] ) );
+			if ( '' !== $code && ! isset( Iso::countries()[ $code ] ) ) {
+				return new \WP_Error( 'vakanssi_invalid_country', __( 'Choose a valid country.', 'vakanssi' ), array( 'status' => 400 ) );
+			}
+			$current_code = (string) ( $current_meta['country'] ?? '' );
+			if ( $code !== $current_code ) {
+				$meta_patch['country'] = $code;
+				$changed[]             = 'country';
+			}
+		}
+
+		if ( array_key_exists( 'headline', $fields ) ) {
+			$value         = sanitize_text_field( (string) $fields['headline'] );
+			$current_value = (string) ( $current_meta['headline'] ?? '' );
+			if ( $value !== $current_value ) {
+				$meta_patch['headline'] = $value;
+				$changed[]              = 'headline';
+			}
+		}
+
+		if ( array_key_exists( 'note', $fields ) ) {
+			$value         = sanitize_textarea_field( (string) $fields['note'] );
+			$current_value = (string) ( $current_meta['note'] ?? '' );
+			if ( $value !== $current_value ) {
+				$meta_patch['note'] = $value;
+				$changed[]          = 'note';
+			}
+		}
+
+		if ( empty( $changed ) ) {
+			return array();
+		}
+
+		$tx = new Transaction( 'candidate_contact' );
+
+		if ( $row_update && false === $repo->update( (int) $candidate['id'], $row_update ) ) {
+			// A concurrent capture can claim this email in the gap between the
+			// find_by_identity() pre-check above and this write, so the write
+			// itself collides with the email_normalized UNIQUE key instead of the
+			// pre-check catching it. Map that specific DB error to the SAME 409 the
+			// pre-check would have returned, rather than an opaque 500 — but only
+			// when this write actually touched email AND the failure is genuinely a
+			// duplicate-key rejection. Read last_error BEFORE the rollback, whose
+			// own (successful) SQL would otherwise overwrite it.
+			global $wpdb;
+			$is_email_duplicate = array_key_exists( 'email', $row_update ) && false !== strpos( (string) $wpdb->last_error, 'Duplicate entry' );
+
+			$tx->rollback();
+
+			if ( $is_email_duplicate ) {
+				return $this->email_conflict_error();
+			}
+
+			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
+		}
+
+		if ( $meta_patch && false === $repo->set_meta( (int) $candidate['id'], $meta_patch ) ) {
+			$tx->rollback();
+			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
+		}
+
+		$tx->commit();
+
+		/**
+		 * Fires after a candidate's person-level fields (contact details and/or
+		 * enrichment) are updated — the single write path every surface that
+		 * edits a person goes through, the pipeline drawer
+		 * ({@see \Vakanssi\Modules\Pipeline\ApplicationDetailsService::update()})
+		 * included. Not fired on a merge (which has its own
+		 * `vakanssi/candidate/merged`) or on candidate creation.
+		 *
+		 * @since 0.32.0
+		 *
+		 * @param int      $candidate_id Candidate id.
+		 * @param string[] $changed      Changed field keys (no old/new values —
+		 *                               contact fields may include PII in a
+		 *                               listener's own lookup, but this array
+		 *                               itself carries only field names).
+		 */
+		do_action( 'vakanssi/candidate/updated', (int) $candidate['id'], $changed );
+
+		return $changed;
+	}
+
+	/**
+	 * The 409 a candidate email collision returns — whether caught by the
+	 * find_by_identity() pre-check (a different candidate already owns this
+	 * identity) or by the database's email_normalized UNIQUE key rejecting the
+	 * write itself (a candidate claimed the email between the pre-check and this
+	 * write). Both paths must return the identical error.
+	 *
+	 * @return \WP_Error
+	 */
+	private function email_conflict_error() {
+		$message = __( 'Another candidate already uses this email.', 'vakanssi' );
+
+		return new \WP_Error( 'vakanssi_email_conflict', $message, array( 'status' => 409 ) );
+	}
+}

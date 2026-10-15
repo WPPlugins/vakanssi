@@ -1,0 +1,66 @@
+/* Vakanssi — Notes drawer panel. */
+.vakanssi-notes {
+	margin-top: 8px;
+}
+.vakanssi-notes-h {
+	margin: 0 0 8px;
+	font-size: 14px;
+}
+.vakanssi-notes-thread {
+	margin: 0 0 14px;
+	padding: 0;
+	list-style: none;
+	max-height: 260px;
+	overflow-y: auto;
+}
+.vakanssi-notes-note {
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 6px;
+	padding: 8px 10px;
+	margin-bottom: 8px;
+	background: var(--vakanssi-surface, #fff);
+}
+.vakanssi-notes-note-head {
+	display: flex;
+	align-items: baseline;
+	gap: 4px;
+	font-size: 12px;
+	color: var(--vakanssi-ink, #134e48);
+}
+/* Edit/Delete sit at the end of the note header, revealed for the author. */
+.vakanssi-notes-note-actions {
+	margin-inline-start: auto;
+	display: inline-flex;
+	gap: 2px;
+	white-space: nowrap;
+}
+.vakanssi-notes-edit {
+	margin-top: 4px;
+}
+.vakanssi-notes-when {
+	color: var(--vakanssi-muted, #55736e);
+	font-weight: 400;
+}
+.vakanssi-notes-note-body {
+	margin-top: 3px;
+	white-space: pre-wrap;
+	font-size: 13px;
+}
+.vakanssi-notes-empty {
+	color: var(--vakanssi-muted, #55736e);
+	margin: 0 0 14px;
+}
+.vakanssi-notes-body {
+	width: 100%;
+	box-sizing: border-box;
+}
+.vakanssi-notes-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.vakanssi-notes-notice {
+	font-size: 12px;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+

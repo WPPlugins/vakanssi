@@ -1,0 +1,181 @@
+<?php
+/**
+ * WordPress personal-data eraser for candidates.
+ *
+ * @package Vakanssi
+ */
+
+namespace Vakanssi\Modules\Privacy;
+
+use Vakanssi\Database\Repositories\ApplicationRepository;
+use Vakanssi\Database\Repositories\CandidateRepository;
+use Vakanssi\Modules\Pipeline\ApplicationService;
+use Vakanssi\Support\EmailIdentity;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Plugs candidate data into the WordPress Tools → Erase Personal Data flow.
+ *
+ * A right-to-erasure request permanently deletes the candidate's applications —
+ * cascading CV bytes, file rows, meta, notes, evaluations, and email logs via
+ * {@see ApplicationService::delete()} — and the candidate record itself. Any
+ * application that cannot be fully removed is reported as retained rather than
+ * silently counted as erased. An anonymised audit entry is kept for accountability.
+ */
+class PrivacyEraser {
+
+	/**
+	 * Applications processed per eraser call.
+	 *
+	 * Each delete cascades CV bytes, file rows, meta, notes, evaluations, and
+	 * email logs, so the per-call batch is kept small enough to never time out;
+	 * WP core keeps calling the eraser until it reports done.
+	 */
+	const BATCH_SIZE = 25;
+
+	/**
+	 * Hook registration.
+	 *
+	 * @return void
+	 */
+	public function register() {
+		add_filter( 'wp_privacy_personal_data_erasers', array( $this, 'add_eraser' ) );
+	}
+
+	/**
+	 * Register the eraser.
+	 *
+	 * @param array<string, mixed> $erasers Erasers.
+	 * @return array<string, mixed>
+	 */
+	public function add_eraser( $erasers ) {
+		$erasers['vakanssi-candidate'] = array(
+			'eraser_friendly_name' => __( 'Hiring: candidate data', 'vakanssi' ),
+			'callback'             => array( $this, 'erase' ),
+		);
+
+		return $erasers;
+	}
+
+	/**
+	 * Erase a candidate's data by email, one bounded batch per call.
+	 *
+	 * Deleting an application removes it from the id list, so each call takes
+	 * the first batch of whatever REMAINS (ordered by application id) rather
+	 * than offsetting by $page — offsetting over a shrinking list would skip
+	 * rows. The candidate row itself is only removed on the final page, after
+	 * every application is gone.
+	 *
+	 * @param string $email Email address.
+	 * @param int    $page  Page (part of the eraser callback signature; progress is derived from the shrinking id list, see above).
+	 * @return array{items_removed: int, items_retained: int, messages: array<int, string>, done: bool}
+	 */
+	public function erase( $email, $page = 1 ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- $page is part of the eraser callback signature.
+		$candidates = new CandidateRepository();
+		$candidate  = $candidates->find_by_identity( EmailIdentity::normalize( $email ) );
+
+		$removed  = 0;
+		$retained = 0;
+		$messages = array();
+		$done     = true;
+
+		if ( $candidate ) {
+			// Clear the person-level enrichment (linkedin_url/country/website/
+			// headline/note, stored in `candidates.meta`) up front, on every page —
+			// not only on the final page that deletes the candidate row. Erasure
+			// is only guaranteed to finish across repeated WP-core calls; if it is
+			// interrupted after an early page, this PII-adjacent data must already
+			// be gone rather than surviving on an otherwise-scrubbed candidate.
+			// Idempotent, so re-running it on later pages is harmless.
+			$candidates->set_meta( (int) $candidate['id'], array_fill_keys( CandidateRepository::META_KEYS, '' ) );
+
+			/**
+			 * Filters how many applications the privacy eraser processes per call.
+			 *
+			 * @param int $batch Batch size. Default 25.
+			 */
+			$batch = max( 1, (int) apply_filters( 'vakanssi/privacy/eraser_batch', self::BATCH_SIZE ) );
+
+			$ids       = ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] );
+			$chunk     = array_slice( $ids, 0, $batch );
+			$lifecycle = new ApplicationService();
+
+			$batch_removed = 0;
+			foreach ( $chunk as $application_id ) {
+				if ( $lifecycle->delete( $application_id ) ) {
+					++$removed;
+					++$batch_removed;
+				} else {
+					++$retained;
+					$messages[] = sprintf(
+						/* translators: %d: application id. */
+						esc_html__( 'Application #%d could not be fully erased and was retained for manual review.', 'vakanssi' ),
+						(int) $application_id
+					);
+				}
+			}
+
+			// Failed deletes stay in the id list and are re-attempted at the head
+			// of the next batch. Only promise another page while that makes
+			// progress: if this whole batch failed, stop (done) and report the
+			// rows as retained instead of looping forever.
+			if ( count( $ids ) > count( $chunk ) && $batch_removed > 0 ) {
+				$done = false;
+			} else {
+				// This is as far as this run can take the candidate: either the
+				// chunk covered every remaining application id, or the whole
+				// batch failed and looping forever isn't acceptable. Re-query
+				// rather than trust this call's own counters — an earlier page
+				// could have left retained rows further down the (freshly
+				// queried) id list — and only remove the candidate row once
+				// truly NOTHING is left. Deleting it while any application
+				// survives would orphan that application from its email
+				// identity, so a later privacy request could never find the
+				// candidate again to retry.
+				$remaining = ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] );
+
+				if ( array() === $remaining ) {
+					if ( false !== $candidates->delete( (int) $candidate['id'] ) ) {
+						++$removed;
+					} else {
+						++$retained;
+					}
+
+					$messages[] = esc_html__( 'An anonymised audit-log entry (no name, email, or CV; IP anonymised) is retained for accountability.', 'vakanssi' );
+				} elseif ( $batch_removed > 0 ) {
+					$messages[] = esc_html__( 'Some application data could not be fully erased and was retained; the candidate record was kept so this request can be re-run once the cause is fixed.', 'vakanssi' );
+				} else {
+					$messages[] = esc_html__( 'This request could not remove any data and needs manual review before it can be completed.', 'vakanssi' );
+				}
+			}
+		}
+
+		$summary = array(
+			'items_removed'  => $removed,
+			'items_retained' => $retained,
+			'messages'       => $messages,
+			'done'           => $done,
+		);
+
+		if ( $candidate && $done ) {
+			/**
+			 * Fires once after a right-to-erasure request for a candidate
+			 * (identified by email) completes — the final call whose result
+			 * reports `done === true`, never on an intermediate batch. Not
+			 * fired when the email matched no candidate (nothing to erase).
+			 *
+			 * @since 0.32.0
+			 *
+			 * @param string $email   Email address the erasure was requested for.
+			 * @param array{items_removed:int, items_retained:int, messages:string[], done:bool} $summary
+			 *                        Counts of items removed/retained as the eraser tracked them.
+			 */
+			do_action( 'vakanssi/privacy/erased', $email, $summary );
+		}
+
+		return $summary;
+	}
+}

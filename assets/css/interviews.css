@@ -1,0 +1,147 @@
+/* Vakanssi — Interviews drawer panel. */
+.vakanssi-iv {
+	margin-top: 8px;
+}
+.vakanssi-iv-h {
+	margin: 0 0 8px;
+	font-size: 14px;
+}
+.vakanssi-iv-empty {
+	color: var(--vakanssi-muted, #55736e);
+	margin: 0 0 12px;
+}
+.vakanssi-iv-list {
+	margin: 0 0 16px;
+	padding: 0;
+	list-style: none;
+}
+.vakanssi-iv-item {
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-inline-start-width: 3px;
+	border-radius: 6px;
+	padding: 8px 10px;
+	margin-bottom: 8px;
+}
+.vakanssi-iv-scheduled {
+	border-inline-start-color: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-iv-canceled {
+	border-inline-start-color: var(--vakanssi-danger, #b42318);
+	opacity: 0.65;
+}
+/* The fourth status had no rule at all, so a completed interview rendered with
+   a plain border while the other three carried a colour: the one state that
+   means "this actually happened" was the one you could not pick out of the
+   list. Muted rather than dimmed, because it is a good outcome, not a dead row. */
+.vakanssi-iv-completed {
+	border-inline-start-color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-iv-title {
+	font-weight: 600;
+}
+.vakanssi-iv-meta {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	margin-top: 2px;
+}
+.vakanssi-iv-form {
+	border-top: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-top: 12px;
+}
+.vakanssi-iv-row {
+	margin-bottom: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.vakanssi-iv-row > label {
+	font-weight: 600;
+	font-size: 12px;
+}
+.vakanssi-iv-row input,
+.vakanssi-iv-row select,
+.vakanssi-iv-row textarea {
+	max-width: 100%;
+}
+.vakanssi-iv-row textarea {
+	width: 100%;
+	font-size: 13px;
+	line-height: 1.5;
+	resize: vertical;
+}
+/* The help line under the internal-notes field. `.description` is a core admin
+   class, but it carries a top margin that leaves the hint floating away from
+   the control it describes. */
+.vakanssi-iv-row .description {
+	margin-block: 4px 0;
+	font-size: 12px;
+}
+.vakanssi-iv-2col {
+	flex-direction: row;
+	gap: 12px;
+}
+.vakanssi-iv-2col > span {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	flex: 1;
+}
+.vakanssi-iv-people {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 14px;
+}
+.vakanssi-iv-person {
+	font-size: 13px;
+	white-space: nowrap;
+}
+.vakanssi-iv-actions {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.vakanssi-iv-notice {
+	font-size: 12px;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+/* Panel-level feedback rendered under the schedule-form toggle. */
+p.vakanssi-iv-notice {
+	margin-block: 8px 4px;
+	margin-inline: 0;
+}
+.vakanssi-iv-toggle {
+	margin-block-start: 4px;
+}
+/* The row's action zone: separated from the metadata above it, wrapping
+   cleanly, with the destructive action pushed to the far end so it never sits
+   between two routine ones. */
+.vakanssi-iv-row-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 2px 10px;
+	margin-block-start: 6px;
+	padding-block-start: 6px;
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+.vakanssi-iv-row-actions:empty {
+	display: none;
+}
+/* Scoped to the row so it out-specifies `.components-button`, which sets its own
+   margin and won at equal specificity: measured, the auto margin computed to 0px
+   and the destructive action stayed jammed against "Mark completed". */
+.vakanssi-iv-row-actions .vakanssi-iv-cancel {
+	margin-inline-start: auto;
+}
+.vakanssi-iv-reschedule {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.vakanssi-iv-move-stage {
+	/* Sits inline before the "Schedule interview" toggle; the inline-end gap
+	   keeps the two buttons from touching (and stacks cleanly if they wrap). */
+	margin-block: 4px 12px;
+	margin-inline: 0 8px;
+}

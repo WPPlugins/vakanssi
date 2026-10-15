@@ -1,0 +1,884 @@
+<?php
+/**
+ * Application capture service.
+ *
+ * @package Vakanssi
+ */
+
+namespace Vakanssi\Modules\Intake;
+
+use Vakanssi\Audit\AuditLogger;
+use Vakanssi\Database\Repositories\ApplicationMetaRepository;
+use Vakanssi\Database\Repositories\ApplicationRepository;
+use Vakanssi\Database\Repositories\CandidateRepository;
+use Vakanssi\Database\Repositories\FileRepository;
+use Vakanssi\Modules\Jobs\JobEligibility;
+use Vakanssi\Modules\Jobs\JobFields;
+use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Security\ProtectedStorage;
+use Vakanssi\Security\Sanitizer;
+use Vakanssi\Support\Iso;
+use Vakanssi\Support\Transaction;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Turns a validated application submission into persisted records.
+ *
+ * Owns the transactional shape of a capture: deduplicate the candidate, write the
+ * application (with a job-title snapshot, consent, and a retention deadline),
+ * store the CV in protected storage, record custom fields, audit, and fire the
+ * extension hook. CV validation runs BEFORE any database write, so a rejected
+ * upload never leaves an orphaned application behind; the database writes then run
+ * in a single transaction, and any failure rolls them back AND deletes the stored
+ * CV bytes (see {@see fail()}) so no untracked file or half-written row survives.
+ */
+class CaptureService {
+
+	/**
+	 * How many times the transactional half of a capture is re-attempted when
+	 * the database rolls it back through no fault of the submission.
+	 */
+	const PERSIST_ATTEMPTS = 6;
+
+	/**
+	 * @var CandidateRepository
+	 */
+	private $candidates;
+
+	/**
+	 * @var ApplicationRepository
+	 */
+	private $applications;
+
+	/**
+	 * @var FileRepository
+	 */
+	private $files;
+
+	/**
+	 * @var ApplicationMetaRepository
+	 */
+	private $meta;
+
+	/**
+	 * @var ProtectedStorage
+	 */
+	private $storage;
+
+	/**
+	 * @var AuditLogger
+	 */
+	private $audit;
+
+	/**
+	 * Constructor (collaborators are injectable for tests).
+	 *
+	 * @param CandidateRepository|null       $candidates   Candidate repo.
+	 * @param ApplicationRepository|null     $applications Application repo.
+	 * @param FileRepository|null            $files        File repo.
+	 * @param ApplicationMetaRepository|null $meta         Meta repo.
+	 * @param ProtectedStorage|null          $storage      Storage.
+	 * @param AuditLogger|null               $audit        Audit logger.
+	 */
+	public function __construct(
+		?CandidateRepository $candidates = null,
+		?ApplicationRepository $applications = null,
+		?FileRepository $files = null,
+		?ApplicationMetaRepository $meta = null,
+		?ProtectedStorage $storage = null,
+		?AuditLogger $audit = null
+	) {
+		$this->candidates   = $candidates ? $candidates : new CandidateRepository();
+		$this->applications = $applications ? $applications : new ApplicationRepository();
+		$this->files        = $files ? $files : new FileRepository();
+		$this->meta         = $meta ? $meta : new ApplicationMetaRepository();
+		$this->storage      = $storage ? $storage : new ProtectedStorage();
+		$this->audit        = $audit ? $audit : new AuditLogger();
+	}
+
+	/**
+	 * Whether a job is closed to the application this caller is making, as a
+	 * ready-to-return error.
+	 *
+	 * A job accepts applications only while it is a published `vakanssi_job`
+	 * that has not passed its closing date. The public listing and the apply CTA
+	 * already hide anything else, so this is the enforcement that a crafted
+	 * direct POST cannot bypass.
+	 *
+	 * Two further gates apply to the NATIVE intake endpoint only, and they are
+	 * the reason `$native` exists. Both used to live in the renderer alone,
+	 * which hid the form while leaving the write endpoint wide open: a crafted
+	 * POST carrying a harvested time token still created applications, stored
+	 * CVs and mailed confirmations.
+	 *
+	 *   - `vakanssi/intake/enabled` is documented as the master switch for the
+	 *     native intake form ({@see ApplicationForm::render()}). A master switch
+	 *     that only hides a form is not a switch.
+	 *   - A job routed to an external ATS ({@see JobFields::META_APPLY_URL})
+	 *     never renders the native form at all ({@see
+	 *     \Vakanssi\Modules\Jobs\JobEligibility::apply_state()} returns
+	 *     `APPLY_EXTERNAL`), so a POST at this endpoint for such a job did not
+	 *     come from a form this plugin rendered.
+	 *
+	 * The two candidate-facing messages differ on purpose: a job with an
+	 * external apply URL is not closed, it accepts applications somewhere else,
+	 * and telling an applicant otherwise costs the employer a real candidate.
+	 * Each message says only what the job page already says out loud, so
+	 * nothing about the site's configuration leaks to an anonymous submitter.
+	 *
+	 * `$native` defaults to true, so the strict public reading is what a caller
+	 * that forgets to think about it gets. wp-admin's "Add application" screen
+	 * ({@see \Vakanssi\Modules\Pipeline\AddApplicationPage}) is the one caller
+	 * that opts out: a recruiter logging a CV that arrived by email must still
+	 * be able to do so for a job whose candidates apply through an external ATS,
+	 * or on a site that has turned the public form off entirely. Expiry and the
+	 * published-job check still apply to it, exactly as before.
+	 *
+	 * Deliberately side-effect free and public: {@see SubmissionHandler} calls it
+	 * during the validation phase — BEFORE the abuse counters increment — so a
+	 * POST to a closed listing is rejected without consuming a submission slot
+	 * that a real applicant to some other job needs. `capture()` still calls it
+	 * as the authoritative gate, so the check cannot be skipped by a caller that
+	 * forgets it.
+	 *
+	 * @param int  $job_id Job id.
+	 * @param bool $native Whether the caller is the native, candidate-facing
+	 *                     intake endpoint. Default true (the strict reading).
+	 * @return \WP_Error|null Error when closed, null when open.
+	 */
+	public static function job_closed( $job_id, $native = true ) {
+		$job_id = absint( $job_id );
+		$post   = $job_id ? get_post( $job_id ) : null;
+
+		if ( ! $post instanceof \WP_Post || JobPostType::POST_TYPE !== $post->post_type || 'publish' !== $post->post_status ) {
+			return new \WP_Error( 'vakanssi_invalid_job', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
+		}
+
+		// A password is per visitor. Staff adding an application ($native false)
+		// are past this point only after the status check above; the public form
+		// is hidden until the password cookie is present, and this is the same
+		// predicate, so a forged POST cannot write a candidate the visitor was
+		// not allowed to read about.
+		if ( $native && post_password_required( $post ) ) {
+			return new \WP_Error( 'vakanssi_job_password', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
+		}
+
+		$valid_through = (string) get_post_meta( $job_id, JobFields::META_VALID_THROUGH, true );
+		if ( JobEligibility::is_expired( $valid_through ) && apply_filters( 'vakanssi/intake/block_expired_jobs', true, $job_id ) ) {
+			return new \WP_Error( 'vakanssi_job_closed', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
+		}
+
+		if ( ! $native ) {
+			return null;
+		}
+
+		// Branch order mirrors JobEligibility::apply_state() exactly (expired,
+		// then external, then "no native path"), so the endpoint and the page a
+		// candidate is looking at can never disagree about which of the three
+		// answers applies.
+		if ( '' !== (string) get_post_meta( $job_id, JobFields::META_APPLY_URL, true ) ) {
+			return new \WP_Error(
+				'vakanssi_apply_external',
+				__( 'Applications for this position are accepted on another site. Please use the Apply button on the job page.', 'vakanssi' )
+			);
+		}
+
+		/** This filter is documented in {@see ApplicationForm::render()}. */
+		if ( ! apply_filters( 'vakanssi/intake/enabled', true, $job_id ) ) {
+			// Deliberately the same sentence the job page prints for this state
+			// ({@see \Vakanssi\Modules\Jobs\JobDetails::apply_html()}).
+			return new \WP_Error( 'vakanssi_intake_disabled', __( 'Online applications for this position open soon.', 'vakanssi' ) );
+		}
+
+		return null;
+	}
+
+	/**
+	 * Whether an uploaded CV would be rejected, without storing it.
+	 *
+	 * Same gates `capture()` applies via the storage layer, run early and with
+	 * no side effects, so {@see SubmissionHandler} can reject the wrong file
+	 * type or an oversized file during the validation phase — ahead of the
+	 * abuse counters. Delegates to this instance's storage so an injected
+	 * storage double is honoured, exactly as `capture()` does.
+	 *
+	 * @param array<string, mixed>|null $cv A single $_FILES entry, or null.
+	 * @return \WP_Error|null Error when the file is unusable, null otherwise.
+	 */
+	public function invalid_upload( $cv ) {
+		if ( ! is_array( $cv ) || empty( $cv['name'] ) ) {
+			return null;
+		}
+
+		$check = $this->storage->validate_upload( $cv );
+
+		return is_wp_error( $check ) ? $check : null;
+	}
+
+	/**
+	 * Capture an application.
+	 *
+	 * The CV bytes are stored ONCE, up front, and then the transactional half
+	 * ({@see persist()}) may run more than once against them. That retry is
+	 * not defensive padding: several people applying to the same job in the
+	 * same instant deadlock inside the duplicate-active guard's `INSERT ...
+	 * WHERE NOT EXISTS` (they contend for one index gap even though their rows
+	 * do not collide), InnoDB rolls one transaction back, and the previous
+	 * shape reported that to a real applicant as "We could not save your
+	 * application" — the submission was simply lost. A rolled-back transaction
+	 * has written nothing, so replaying it is safe, and the duplicate-active
+	 * guard still makes a replay that races a genuine double-submit converge on
+	 * one application rather than two.
+	 *
+	 * @param array<string, mixed>      $data   Sanitised submission data.
+	 * @param array<string, mixed>|null $cv     A single $_FILES entry, or null.
+	 * @param bool                      $native Whether this capture comes from
+	 *                                          the native, candidate-facing
+	 *                                          intake endpoint. Default true;
+	 *                                          see {@see job_closed()} for what
+	 *                                          the two readings differ on and
+	 *                                          why the strict one is the
+	 *                                          default.
+	 * @return int|\WP_Error Application id, or an error.
+	 */
+	public function capture( array $data, $cv = null, $native = true ) {
+		$job_id = isset( $data['job_id'] ) ? absint( $data['job_id'] ) : 0;
+		$post   = $job_id ? get_post( $job_id ) : null;
+
+		$closed = self::job_closed( $job_id, $native );
+		if ( $closed ) {
+			return $closed;
+		}
+
+		// Field lengths, checked here rather than left to the column widths.
+		// Both writers reach this method (the public form and the staff "Add
+		// application" screen) and neither capped anything, so a value longer
+		// than its varchar failed the INSERT and came back as the generic
+		// "We could not save your details. Please try again." — a dead end that
+		// retrying never clears and that names no field. Ahead of the CV store
+		// on purpose: a submission that cannot be saved should not put bytes on
+		// disk first.
+		$too_long = $this->over_length( $data );
+		if ( $too_long ) {
+			return $too_long;
+		}
+
+		// 1. Validate + store the CV first, so a bad file fails before any DB write.
+		$stored_cv = null;
+		if ( is_array( $cv ) && ! empty( $cv['name'] ) ) {
+			$stored_cv = $this->storage->store_upload( $cv );
+			if ( is_wp_error( $stored_cv ) ) {
+				return $stored_cv;
+			}
+		}
+
+		for ( $attempt = 1; $attempt <= self::PERSIST_ATTEMPTS; $attempt++ ) {
+			$result = $this->persist( $post, $job_id, $data, $stored_cv );
+
+			if ( ! is_wp_error( $result ) || 'vakanssi_persist_retry' !== $result->get_error_code() ) {
+				return $result;
+			}
+
+			// The transaction was rolled back by the database, so nothing it
+			// wrote survives and the stored CV bytes are still ours to reuse.
+			// Back off a little between attempts so two deadlocked writers do
+			// not simply re-collide in lockstep.
+			if ( $attempt < self::PERSIST_ATTEMPTS ) {
+				// Randomised, so a set of writers that deadlocked together do
+				// not wake together and re-collide in lockstep.
+				usleep( ( 10000 * $attempt ) + wp_rand( 0, 15000 ) );
+			}
+		}
+
+		// Out of attempts: fail the way a genuine persistence failure always
+		// has, including deleting the stored CV bytes.
+		$this->delete_stored_cv( $stored_cv );
+
+		return new \WP_Error( 'vakanssi_application', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+	}
+
+	/**
+	 * How long a cover letter may be, in characters.
+	 *
+	 * Unlike the other capped fields this is a policy limit, not a column width:
+	 * the cover letter lands in `application_meta.meta_value`, a `LONGTEXT`, so
+	 * nothing downstream ever refused one. A QA pass pushed 60,000 characters
+	 * through the public form anonymously and watched every one store and come
+	 * back whole in the drawer payload; the only remaining ceilings were the
+	 * per-IP throttle and PHP's `post_max_size`, neither of which is a field
+	 * limit and neither of which produces an error an applicant can act on.
+	 *
+	 * 20,000 characters is roughly 3,000 words. No genuine cover letter is
+	 * anywhere near it, and a candidate who pastes their whole CV in still fits.
+	 * The point is that the field has a stated end, and that going past it is
+	 * refused by name like every other field rather than silently accepted.
+	 */
+	const COVER_LETTER_MAX = 20000;
+
+	/**
+	 * The first field that is longer than we are willing to store.
+	 *
+	 * For most fields "willing" means the column width. The cover letter has no
+	 * column width worth the name ({@see COVER_LETTER_MAX}), so its limit is a
+	 * stated policy instead; it is enforced here, with the others, because this
+	 * is the one place BOTH writers pass through.
+	 *
+	 * Lengths are counted in CHARACTERS, which is how `varchar(n)` counts under
+	 * utf8mb4, so a Hebrew or emoji name is measured the way MySQL measures it
+	 * rather than in bytes. `mb_strlen()` is guarded because it is not compiled
+	 * in everywhere; `strlen()` is the conservative fallback, refusing slightly
+	 * earlier on multi-byte input rather than letting the INSERT fail.
+	 *
+	 * @param array<string, mixed> $data Sanitised submission data.
+	 * @return \WP_Error|null Error naming the field, or null when every field
+	 *                        fits. Its data is `array( 'field' => <key> )`.
+	 */
+	private function over_length( array $data ) {
+		foreach ( self::length_limits() as $field => $limit ) {
+			$value  = isset( $data[ $field ] ) ? (string) $data[ $field ] : '';
+			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
+
+			if ( $length > $limit[0] ) {
+				return new \WP_Error( 'vakanssi_field_too_long', self::too_long_message( $field ), array( 'field' => $field ) );
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * The message for a field that is longer than we are willing to store.
+	 *
+	 * Public so a caller that shows the error on a later request (the staff
+	 * Add Application screen carries only the field key in its redirect) can
+	 * rebuild the same sentence from that key.
+	 *
+	 * @param string $field Field key, e.g. `first_name`.
+	 * @return string The message, or '' for a field without a length limit.
+	 */
+	public static function too_long_message( $field ) {
+		$limits = self::length_limits();
+		if ( ! isset( $limits[ $field ] ) ) {
+			return '';
+		}
+
+		return sprintf(
+			/* translators: %s: the name of a field on the application form, e.g. "first name". */
+			__( 'Your %s is too long. Please shorten it and try again.', 'vakanssi' ),
+			$limits[ $field ][1]
+		);
+	}
+
+	/**
+	 * Each capped field's limit in characters and its name in a sentence.
+	 *
+	 * @return array<string, array{0: int, 1: string}>
+	 */
+	private static function length_limits() {
+		return array(
+			'first_name'   => array( 191, __( 'first name', 'vakanssi' ) ),
+			'last_name'    => array( 191, __( 'last name', 'vakanssi' ) ),
+			'email'        => array( 191, __( 'email address', 'vakanssi' ) ),
+			'phone'        => array( 64, __( 'phone number', 'vakanssi' ) ),
+			'location'     => array( 191, __( 'location', 'vakanssi' ) ),
+			// Not a column width; see COVER_LETTER_MAX.
+			'cover_letter' => array( self::COVER_LETTER_MAX, __( 'cover letter', 'vakanssi' ) ),
+		);
+	}
+
+	/**
+	 * The transactional half of {@see capture()} — everything from the
+	 * candidate upsert to the commit and the `created` hook.
+	 *
+	 * Returns a `vakanssi_persist_retry` error when the database rolled the
+	 * transaction back for a reason the submission cannot fix (a deadlock on
+	 * the duplicate-active guard's insert). That error is internal: capture()
+	 * either replays this method or converts it into the user-facing message,
+	 * and it never reaches a caller.
+	 *
+	 * @param \WP_Post|null             $post      The job post.
+	 * @param int                       $job_id    Job id.
+	 * @param array<string, mixed>      $data      Sanitised submission data.
+	 * @param array<string, mixed>|null $stored_cv Already-stored CV metadata, or null.
+	 * @return int|\WP_Error Application id, or an error.
+	 */
+	private function persist( $post, $job_id, array $data, $stored_cv ) {
+		// The remaining writes are wrapped in a transaction; on any failure we roll
+		// back AND delete the already-stored CV bytes so nothing is left orphaned.
+		$tx = new Transaction( 'capture' );
+
+		// 2. Deduplicate / create the candidate.
+		$candidate_id = $this->candidates->upsert_by_identity(
+			array(
+				'email'      => isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '',
+				'first_name' => isset( $data['first_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['first_name'] ) ) : '',
+				'last_name'  => isset( $data['last_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['last_name'] ) ) : '',
+				'phone'      => isset( $data['phone'] ) ? Sanitizer::without_null_bytes( $this->normalize_phone( $data['phone'] ) ) : '',
+				'source'     => isset( $data['source'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['source'] ) ) : '',
+			)
+		);
+
+		if ( ! $candidate_id ) {
+			return $this->fail( $tx, $stored_cv, 'vakanssi_candidate', __( 'We could not save your details. Please try again.', 'vakanssi' ) );
+		}
+
+		// 2b. Duplicate-active-application guard: a double-click or an anxious
+		// resubmit must not create a second ACTIVE application, CV, or pipeline
+		// card for the same candidate + job. A prior application that already
+		// reached a terminal status — the real status set is active, rejected,
+		// withdrawn, or hired; `anonymized` is NOT a status value, see {@see
+		// ApplicationRepository::find_active_for_job_candidate()} — does NOT
+		// block a legitimate re-application, and neither does a prior
+		// application that was anonymized IN PLACE (status still 'active', but
+		// excluded via `anonymized_at IS NULL` — see the same docblock) — only
+		// a genuinely live ACTIVE one does. Treated as idempotent success: the
+		// candidate upsert above still commits (their contact details stay
+		// fresh), but no second application/file row is written and the
+		// "created" hook does not fire again (no duplicate confirmation email,
+		// and nothing hooked to it runs twice). Not an enumeration oracle: the
+		// submitter supplied their own email, so nothing here reveals
+		// information they didn't already know.
+		//
+		// This is a cheap early exit for the common (non-concurrent) case
+		// only — correctness does NOT depend on it. The atomic guarded insert
+		// in step 3 below is the real guard: this same capture() is also the
+		// shared write path for the admin "manually add application" screen
+		// (see AddApplicationPage.php), so the guard governs both flows.
+		//
+		// The filter is resolved ONCE, here, and reused below to pick step 3's
+		// insert method too — so `add_filter( '...', '__return_false' )`
+		// disables the guard consistently everywhere, rather than only
+		// skipping this fast-path check while the atomic insert still enforces
+		// it underneath.
+		$block_duplicate_active = (bool) apply_filters( 'vakanssi/intake/block_duplicate_active_application', true, $candidate_id, $job_id );
+
+		if ( $block_duplicate_active ) {
+			$existing_application_id = $this->applications->find_active_for_job_candidate( $job_id, $candidate_id );
+			if ( $existing_application_id ) {
+				$tx->commit();
+
+				// The CV is the one thing a re-applying candidate is usually
+				// here to fix. This branch used to delete it and answer
+				// "Thank you", so someone who noticed they had attached the
+				// wrong file could resubmit, be told it worked, and leave the
+				// recruiter reading the wrong document. Everything else about
+				// the resubmission was already being kept — the candidate
+				// upsert above commits their corrected name and phone — so
+				// dropping only the attachment was the odd one out.
+				//
+				// Attaching it to the SAME application preserves every property
+				// this guard exists for: one application, one pipeline card, no
+				// second `created` hook, so no duplicate confirmation email, and
+				// nothing hooked to it runs twice.
+				if ( ! empty( $data['attach_cv_on_reapply'] ) ) {
+					$this->attach_reapplied_cv( (int) $existing_application_id, $candidate_id, $stored_cv );
+				} else {
+					$this->delete_stored_cv( $stored_cv );
+				}
+
+				return $existing_application_id;
+			}
+		}
+
+		// 3. Create the application with a job snapshot, consent, and retention.
+		// When the guard is active, the insert itself re-checks — atomically,
+		// as part of the SAME statement — that no live (active,
+		// not-anonymized) application exists yet for this (job, candidate)
+		// pair, via {@see
+		// ApplicationRepository::insert_if_no_active_application_for_job_candidate()}.
+		// The pre-check above is only a cheap early exit for the ordinary
+		// sequential double-click; under REPEATABLE READ a plain "SELECT then
+		// unconditional INSERT" lets two truly concurrent submissions both pass
+		// that check and both insert an active application (the double-click
+		// race). The guarded insert closes that: its NOT EXISTS predicate is
+		// evaluated as part of the same INSERT, so nothing can land between
+		// "check" and "write".
+		$consent     = ! empty( $data['consent'] );
+		$now         = current_time( 'mysql', true );
+		$insert_data = array(
+			'job_id'          => $job_id,
+			'job_title'       => get_the_title( $post ),
+			'candidate_id'    => $candidate_id,
+			'stage_id'        => 0,
+			'status'          => 'active',
+			'source'          => isset( $data['source'] ) ? sanitize_text_field( $data['source'] ) : 'native',
+			'payload'         => wp_json_encode( $this->payload( $data ) ),
+			'consent_given'   => $consent ? 1 : 0,
+			'consent_basis'   => $consent ? sanitize_text_field( isset( $data['consent_basis'] ) ? $data['consent_basis'] : 'consent' ) : '',
+			'consent_at'      => $consent ? $now : null,
+			'retention_until' => $this->retention_deadline( $consent ),
+		);
+
+		if ( ! $block_duplicate_active ) {
+			// The guard is filtered off: restore the pre-guard behavior of
+			// always creating a fresh row, with no existence check at all.
+			$application_id = $this->applications->insert( $insert_data );
+
+			if ( ! $application_id ) {
+				return $this->fail( $tx, $stored_cv, 'vakanssi_application', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+			}
+		} else {
+			$application_id = $this->applications->insert_if_no_active_application_for_job_candidate( $insert_data );
+
+			if ( ApplicationRepository::WRITE_FAILED === $application_id ) {
+				// The STATEMENT failed rather than the guard matching — in
+				// practice an InnoDB deadlock, which has already rolled this
+				// transaction back. There is no winner to adopt (the requests
+				// racing us are OTHER candidates contending for the same index
+				// gap, not a double-submit of this one), so polling for one
+				// would only manufacture the "could not save" error that lost
+				// real applications. Hand it back to capture() to replay.
+				//
+				// The rollback below is bookkeeping for Transaction's depth
+				// counter; the database has already discarded the work. The
+				// stored CV bytes are deliberately NOT deleted — the replay
+				// reuses them.
+				$tx->rollback();
+
+				return new \WP_Error( 'vakanssi_persist_retry', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+			}
+
+			if ( 0 === $application_id ) {
+				// Either a concurrent request won the race (its active
+				// application now exists) or the guarded insert genuinely
+				// failed. A short bounded poll tells the two apart: the winner's commit can
+				// still be momentarily invisible to this request's own read
+				// the instant after the guarded insert reports 0 rows
+				// affected.
+				//
+				// This poll runs INSIDE this
+				// method's still-open transaction (opened above, before the
+				// candidate upsert). Under MySQL's default REPEATABLE READ
+				// isolation a PLAIN re-SELECT here would keep reusing the
+				// consistent-read snapshot pinned at this transaction's FIRST
+				// read — the candidate upsert's own find_by_identity() call,
+				// taken before a concurrent winner's row existed — and could
+				// never see the winner no matter how many times it polls,
+				// falling through to a spurious "could not save" error on a
+				// genuine (and otherwise harmless) double-click race. `true`
+				// forces each poll to take a current, locking read instead
+				// (mirrors {@see CandidateRepository::find_by_identity()}'s
+				// identical `$for_update` seam and rationale for the
+				// candidate-identity race).
+				$existing_application_id = null;
+				for ( $attempt = 0; $attempt < 3; $attempt++ ) {
+					$existing_application_id = $this->applications->find_active_for_job_candidate( $job_id, $candidate_id, true );
+					if ( $existing_application_id ) {
+						break;
+					}
+					if ( $attempt < 2 ) {
+						usleep( 20000 ); // 20ms; three attempts span at most ~40ms.
+					}
+				}
+
+				if ( $existing_application_id ) {
+					// Idempotent success — same shape as the fast-path check
+					// above: the candidate upsert already committed, but no
+					// second application/file row is written and the
+					// "created" hook does not fire again.
+					$tx->commit();
+					$this->delete_stored_cv( $stored_cv );
+
+					return $existing_application_id;
+				}
+
+				return $this->fail( $tx, $stored_cv, 'vakanssi_application', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+			}
+		}
+
+		// 4. Link the stored CV. A failed pointer row must not leave orphaned bytes.
+		if ( $stored_cv ) {
+			$file_id = $this->files->insert(
+				array(
+					'application_id' => $application_id,
+					'candidate_id'   => $candidate_id,
+					'path'           => $stored_cv['path'],
+					'filename'       => $stored_cv['filename'],
+					'mime'           => $stored_cv['mime'],
+					'size'           => $stored_cv['size'],
+					'hash'           => $stored_cv['hash'],
+				)
+			);
+
+			if ( ! $file_id ) {
+				return $this->fail( $tx, $stored_cv, 'vakanssi_file', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+			}
+		}
+
+		// 5. Store optional custom fields.
+		if ( ! empty( $data['cover_letter'] ) ) {
+			$this->meta->add( $application_id, 'cover_letter', Sanitizer::without_null_bytes( sanitize_textarea_field( $data['cover_letter'] ) ) );
+		}
+
+		// Self-declared country (remote roles only) — validated against the ISO
+		// list so only a real country code is ever stored.
+		if ( ! empty( $data['applicant_country'] ) ) {
+			$code = strtoupper( sanitize_text_field( $data['applicant_country'] ) );
+			if ( isset( Iso::countries()[ $code ] ) ) {
+				$this->meta->add( $application_id, 'country', $code );
+
+				// Person attributes also seed the candidate (canonical), not just the
+				// application, so the profile + drawer read one value. Only-if-empty:
+				// an applicant can't overwrite a recruiter-curated country. Legacy
+				// rows still resolve via PersonEnrichment's application_meta fallback.
+				$existing_meta = $this->candidates->get_meta( $candidate_id );
+				if ( empty( $existing_meta['country'] ) ) {
+					$this->candidates->set_meta( $candidate_id, array( 'country' => $code ) );
+				}
+			}
+		}
+
+		// LinkedIn profile URL — kept only while the field is enabled and the
+		// value survives http(s)-only sanitisation, so junk and forged posts
+		// store nothing. The gate lives here so every capture path honours it.
+		if ( ! empty( $data['linkedin_url'] ) && is_string( $data['linkedin_url'] ) && vakanssi_setting( 'enable_linkedin', true ) ) {
+			$linkedin = esc_url_raw( $data['linkedin_url'], array( 'http', 'https' ) );
+			if ( '' !== $linkedin && preg_match( '#^https?://#', $linkedin ) && strlen( $linkedin ) <= 255 ) {
+				$this->meta->add( $application_id, 'linkedin_url', $linkedin );
+
+				// Same only-if-empty seed as country, above.
+				$existing_meta = $this->candidates->get_meta( $candidate_id );
+				if ( empty( $existing_meta['linkedin_url'] ) ) {
+					$this->candidates->set_meta( $candidate_id, array( 'linkedin_url' => $linkedin ) );
+				}
+			}
+		}
+
+		$tx->commit();
+
+		// 6. Audit + extension hook (after the commit, so observers see a durable row).
+		$this->audit->log( 'application', $application_id, 'application_created', array( 'job_id' => $job_id ) );
+
+		if ( $stored_cv ) {
+			$this->fire_cv_stored( $stored_cv, $application_id );
+		}
+
+		/**
+		 * Fires after an application has been captured.
+		 *
+		 * The email module hooks this to send confirmations.
+		 *
+		 * @param int                  $application_id Application id.
+		 * @param int                  $candidate_id   Candidate id.
+		 * @param array<string, mixed> $data           Sanitised submission data.
+		 */
+		do_action( 'vakanssi/application/created', $application_id, $candidate_id, $data );
+
+		return $application_id;
+	}
+
+	/**
+	 * Fire `vakanssi/cv/stored` for one already-durably-stored file, once its
+	 * owning application is confirmed to exist (i.e. after commit).
+	 *
+	 * @param array<string, mixed> $stored_cv      Stored CV metadata ({@see ProtectedStorage::store_upload()}).
+	 * @param int                  $application_id Application id.
+	 * @return void
+	 */
+	private function fire_cv_stored( array $stored_cv, $application_id ) {
+		/**
+		 * Fires after a file is durably stored AND its owning application
+		 * exists — once per stored file. Covers every ingress into
+		 * protected storage: a public applicant's initial CV, a CV kept from
+		 * a re-application (see {@see attach_reapplied_cv()}), and a file a
+		 * staff member attaches to an existing application from wp-admin
+		 * (see {@see \Vakanssi\Modules\Pipeline\ApplicationService::attach_file()}).
+		 * The intended use is virus scanning / content DLP that needs to act
+		 * on the bytes once they are safely linked to a record (see also the
+		 * veto-only `vakanssi/storage/validate_file` filter, which runs
+		 * earlier, before the bytes are written).
+		 *
+		 * @since 0.32.0
+		 *
+		 * @param string               $stored_path    Stored (randomised) relative filename —
+		 *                                              resolve with {@see ProtectedStorage::resolve_path()}.
+		 * @param int                  $application_id Application id.
+		 * @param array<string, mixed> $meta           Original filename, mime, and size:
+		 *                                              `{filename: string, mime: string, size: int}`.
+		 */
+		do_action(
+			'vakanssi/cv/stored',
+			(string) $stored_cv['path'],
+			(int) $application_id,
+			array(
+				'filename' => (string) $stored_cv['filename'],
+				'mime'     => (string) $stored_cv['mime'],
+				'size'     => (int) $stored_cv['size'],
+			)
+		);
+	}
+
+	/**
+	 * Roll back the capture transaction, delete any stored CV bytes, and return
+	 * the error — so a failed persistence never orphans an untracked file.
+	 *
+	 * @param Transaction               $tx        The open transaction.
+	 * @param array<string, mixed>|null $stored_cv Stored CV metadata, or null.
+	 * @param string                    $code      Error code.
+	 * @param string                    $message   Error message.
+	 * @return \WP_Error
+	 */
+	private function fail( Transaction $tx, $stored_cv, $code, $message ) {
+		$tx->rollback();
+		$this->delete_stored_cv( $stored_cv );
+
+		return new \WP_Error( $code, $message );
+	}
+
+	/**
+	 * Keep a re-applied CV by attaching it to the application that already
+	 * exists, rather than discarding it.
+	 *
+	 * Two things it deliberately does NOT do:
+	 *
+	 *   - it never replaces the earlier file. The first CV is what the
+	 *     candidate originally submitted, and overwriting it would destroy the
+	 *     record of that on a path that is already GDPR-relevant;
+	 *   - it never grows without bound. An identical resubmission (the ordinary
+	 *     double-click, which is the most common way to reach this branch at
+	 *     all) is recognised by content hash and skipped, and a hard ceiling
+	 *     stops a determined resubmitter from filling protected storage. Past
+	 *     the ceiling the bytes are deleted exactly as before.
+	 *
+	 * A failed pointer row must not leave orphaned bytes, so a failed insert
+	 * deletes the file — the same contract step 4 keeps for a first application.
+	 *
+	 * @param int                       $application_id Existing application id.
+	 * @param int                       $candidate_id   Candidate id.
+	 * @param array<string, mixed>|null $stored_cv      Freshly stored CV metadata, or null.
+	 * @return void
+	 */
+	private function attach_reapplied_cv( $application_id, $candidate_id, $stored_cv ) {
+		if ( ! is_array( $stored_cv ) || empty( $stored_cv['path'] ) ) {
+			return;
+		}
+
+		$existing = (array) $this->files->for_application( $application_id );
+
+		foreach ( $existing as $file ) {
+			if ( '' !== (string) $stored_cv['hash'] && (string) $file['hash'] === (string) $stored_cv['hash'] ) {
+				// Byte-identical to something already on the application: this
+				// is a resubmit, not a correction. Nothing to keep.
+				$this->delete_stored_cv( $stored_cv );
+				return;
+			}
+		}
+
+		/**
+		 * Filters how many CVs one application may accumulate from repeated
+		 * public applications.
+		 *
+		 * @param int $max            Maximum files per application. Default 10.
+		 * @param int $application_id Application id.
+		 */
+		$max = (int) apply_filters( 'vakanssi/intake/max_files_per_application', 10, $application_id );
+
+		if ( $max > 0 && count( $existing ) >= $max ) {
+			$this->delete_stored_cv( $stored_cv );
+			return;
+		}
+
+		$file_id = $this->files->insert(
+			array(
+				'application_id' => $application_id,
+				'candidate_id'   => (int) $candidate_id,
+				'path'           => $stored_cv['path'],
+				'filename'       => $stored_cv['filename'],
+				'mime'           => $stored_cv['mime'],
+				'size'           => $stored_cv['size'],
+				'hash'           => $stored_cv['hash'],
+			)
+		);
+
+		if ( ! $file_id ) {
+			$this->delete_stored_cv( $stored_cv );
+			return;
+		}
+
+		$this->audit->log( 'application', $application_id, 'cv_reattached', array( 'file_id' => (int) $file_id ) );
+
+		// The application already existed (found via find_active_for_job_candidate()
+		// before this method was ever called), so it is safe to fire immediately.
+		$this->fire_cv_stored( $stored_cv, $application_id );
+	}
+
+	/**
+	 * Delete already-written CV bytes that end up unreferenced by any row —
+	 * shared by {@see fail()} (rollback), the over-ceiling/duplicate-hash exits
+	 * in {@see attach_reapplied_cv()}, and the duplicate-active-application
+	 * return path in {@see capture()} when the caller has not opted into
+	 * keeping it. All of them store the CV BEFORE the check that can decide it
+	 * must not be linked to anything.
+	 *
+	 * @param array<string, mixed>|null $stored_cv Stored CV metadata, or null.
+	 * @return void
+	 */
+	private function delete_stored_cv( $stored_cv ) {
+		if ( is_array( $stored_cv ) && ! empty( $stored_cv['path'] ) ) {
+			$path = $this->storage->resolve_path( $stored_cv['path'] );
+			if ( false !== $path ) {
+				wp_delete_file( $path );
+			}
+		}
+	}
+
+	/**
+	 * Build the stored JSON payload of non-column submission data.
+	 *
+	 * @param array<string, mixed> $data Submission data.
+	 * @return array<string, mixed>
+	 */
+	private function payload( array $data ) {
+		return array(
+			'ip_country' => isset( $data['ip_country'] ) ? sanitize_text_field( $data['ip_country'] ) : '',
+			'referrer'   => isset( $data['referrer'] ) ? esc_url_raw( $data['referrer'] ) : '',
+		);
+	}
+
+	/**
+	 * Normalise a submitted phone number: sanitise, strip anything but digits
+	 * and common phone punctuation, collapse repeated whitespace, and reject
+	 * strings with implausibly few or many digits (keeps original formatting
+	 * otherwise, so legitimate international numbers survive intact).
+	 *
+	 * @param string $raw Raw submitted phone value.
+	 * @return string
+	 */
+	private function normalize_phone( $raw ) {
+		$phone = sanitize_text_field( $raw );
+		$phone = preg_replace( '/[^0-9+ ().\-]/', '', $phone );
+		$phone = preg_replace( '/\s+/', ' ', trim( (string) $phone ) );
+
+		$digits = preg_replace( '/\D/', '', (string) $phone );
+		$count  = strlen( (string) $digits );
+
+		if ( $count < 4 || $count > 20 ) {
+			return '';
+		}
+
+		return (string) $phone;
+	}
+
+	/**
+	 * Compute the retention deadline (GMT mysql datetime).
+	 *
+	 * @param bool $consent Whether the candidate consented to longer storage.
+	 * @return string
+	 */
+	private function retention_deadline( $consent ) {
+		// The admin-configured windows (Settings → General → Data retention)
+		// seed the filter's default; a filter callback still wins, so code
+		// overrides keep working exactly as before the setting existed.
+		$default = $consent
+			? (int) vakanssi_setting( 'retention_months_consent', 24 )
+			: (int) vakanssi_setting( 'retention_months_no_consent', 6 );
+
+		$months = (int) apply_filters( 'vakanssi/retention/months', $default, $consent );
+		$months = max( 1, $months );
+
+		return gmdate( 'Y-m-d H:i:s', strtotime( "+{$months} months" ) );
+	}
+}

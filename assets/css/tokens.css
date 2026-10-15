@@ -1,0 +1,150 @@
+/**
+ * Vakanssi brand design tokens.
+ *
+ * Single source of truth for the Vakanssi identity inside the plugin: brand
+ * palette, tint ramps, type stacks, spacing, radius, elevation, and motion.
+ * Registered as the `vakanssi-tokens` style handle on admin and front-end
+ * requests — list it as a dependency and consume the custom properties;
+ * never hardcode brand hex values in surface stylesheets.
+ *
+ * Two layers:
+ * - Primitives (`--vak-teal-600`, `--vak-ink`, …) are immutable brand facts.
+ *   Never re-point them; a new hue is a branding decision, not a CSS patch.
+ * - Roles (`--vak-primary`, `--vak-canvas`, …) are what surfaces should
+ *   consume. Re-pointing a role (e.g. for a dark scheme) restyles every
+ *   consumer at once.
+ *
+ * This sheet supersedes, for NEW work, the legacy token sets:
+ * - `--hp-*` in setup.css (wizard) and the `--vakanssi-*` admin roles in
+ *   admin.css both alias onto these tokens now — kept only so existing
+ *   component rules didn't churn.
+ * - `--vakanssi-*` in careers.css (theme-neutral steel blue) is the one set
+ *   still independent; whether the candidate-facing accent adopts brand teal
+ *   is an open decision.
+ * Namespaces are disjoint on purpose so this sheet can load alongside all of
+ * them without cascade fights. See docs/design-tokens.md.
+ *
+ * Contrast rules are load-bearing:
+ * - Body Teal `--vak-teal-600` fails 4.5:1 under white text. Fills that
+ *   carry white text use `--vak-primary-strong` (teal-700), never teal-600.
+ * - Head Amber is a dot/badge color. Never large fills, never text on light
+ *   backgrounds; text-safe amber is `--vak-amber-700`.
+ * - All `*-on-light` pairings below meet WCAG AA (4.5:1) on Paper and White.
+ */
+
+/* 1. Primitives ---------------------------------------------------------- */
+
+:root {
+	/* Body Teal — the V stroke of the logo. Brand teal sits on the Tailwind
+	   teal ramp at 600, so the surrounding steps come from the same ramp. */
+	--vak-teal-50: #f0fdfa;
+	--vak-teal-100: #ccfbf1;
+	--vak-teal-200: #99f6e4;
+	--vak-teal-300: #5eead4;
+	--vak-teal-600: #0d9488;
+	--vak-teal-700: #0f766e;
+	--vak-teal-800: #115e59;
+
+	/* Head Amber — the dot of the logo. Tailwind amber ramp at 500. */
+	--vak-amber-50: #fffbeb;
+	--vak-amber-100: #fef3c7;
+	--vak-amber-500: #f59e0b;
+	--vak-amber-700: #b45309;
+
+	/* Ink / Paper / Night — green-cast neutrals, never pure gray. */
+	--vak-ink: #134e48;
+	--vak-ink-soft: #29524c;
+	--vak-ink-muted: #55736e;
+	--vak-paper: #f4faf8;
+	--vak-mist: #eaf4f1;
+	--vak-line: #d5e5e1;
+	--vak-line-strong: #b8d0ca;
+	/* Ink-cast steps below the AA text floor — decorative glyphs, empty-state
+	   icons, and hairline dividers ONLY, never text. */
+	--vak-ink-faint: #7c948f;
+	--vak-line-soft: #e2eeea;
+	--vak-night: #0b2e29;
+	--vak-white: #ffffff;
+
+	/* Feedback. Text colors pass 4.5:1 on their tints and on White/Paper. */
+	--vak-ok: #1a7f37;
+	--vak-ok-tint: #e3f2e6;
+	--vak-warn: #b45309;
+	--vak-warn-tint: #fbf1dc;
+	--vak-bad: #b42318;
+	--vak-bad-tint: #fbe9e7;
+
+	/* Type. Brand faces are not bundled yet (open decision on shipping the
+	   WOFF2 files in the plugin), so these stacks intentionally degrade to
+	   system fonts until they are. Consumers should not add their own. */
+	--vak-font-display: "Bricolage Grotesque", "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+	--vak-font-body: "Figtree", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen-Sans, Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+	--vak-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+	/* Admin type scale (px, predictable inside wp-admin). The candidate-facing
+	   careers surfaces stay em-based so they scale with the active theme. */
+	--vak-text-xs: 12px;
+	--vak-text-sm: 13px;
+	--vak-text-md: 14px;
+	--vak-text-base: 16px;
+	--vak-text-lg: 18px;
+	--vak-text-xl: 22px;
+	--vak-text-2xl: 28px;
+
+	/* Spacing — 4px rhythm. */
+	--vak-space-1: 4px;
+	--vak-space-2: 8px;
+	--vak-space-3: 12px;
+	--vak-space-4: 16px;
+	--vak-space-5: 24px;
+	--vak-space-6: 32px;
+	--vak-space-7: 48px;
+	--vak-space-8: 64px;
+
+	/* Shape and elevation. Shadows carry the ink hue, not neutral black. */
+	--vak-radius-sm: 6px;
+	--vak-radius: 10px;
+	--vak-radius-lg: 14px;
+	--vak-radius-pill: 999px;
+	--vak-shadow-sm: 0 1px 2px rgba(19, 78, 72, 0.06);
+	--vak-shadow: 0 1px 2px rgba(19, 78, 72, 0.06), 0 8px 24px -12px rgba(19, 78, 72, 0.18);
+
+	/* Motion. Components must still honor prefers-reduced-motion locally. */
+	--vak-transition: 200ms ease;
+}
+
+/* 2. Roles ---------------------------------------------------------------- */
+
+:root {
+	/* Primary actions and brand moments. `--vak-primary` is for borders,
+	   icons, focus rings, and large text; fills under white text take
+	   `--vak-primary-strong` (the 4.5:1-safe step). */
+	--vak-primary: var(--vak-teal-600);
+	--vak-primary-strong: var(--vak-teal-700);
+	--vak-on-primary: var(--vak-white);
+	--vak-primary-tint: #e4f5f2;
+	--vak-primary-tint-border: #b5e0d9;
+
+	/* The amber dot — step markers, badges, the "head" of the V-person. */
+	--vak-dot: var(--vak-amber-500);
+	--vak-dot-tint: var(--vak-amber-100);
+
+	/* Surfaces. */
+	--vak-canvas: var(--vak-paper);
+	--vak-panel: var(--vak-white);
+	--vak-panel-subtle: var(--vak-mist);
+
+	/* Text and lines. */
+	--vak-heading: var(--vak-ink);
+	--vak-text: var(--vak-ink-soft);
+	--vak-text-muted: var(--vak-ink-muted);
+	--vak-link: var(--vak-teal-700);
+	--vak-border: var(--vak-line);
+	--vak-border-strong: var(--vak-line-strong);
+
+	/* Focus — visible teal ring on every interactive element. The translucent
+	   ring is teal-600 at 50% for box-shadow-based focus treatments. */
+	--vak-focus-outline: 2px solid var(--vak-teal-600);
+	--vak-focus-offset: 2px;
+	--vak-focus-ring: rgba(13, 148, 136, 0.5);
+}

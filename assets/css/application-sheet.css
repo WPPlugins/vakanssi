@@ -1,0 +1,27 @@
+/**
+ * Vakanssi: printable application sheet.
+ *
+ * Loaded only by ApplicationSheet, which builds a standalone document for
+ * printing (its own <!DOCTYPE>, its own <head>, then exit). That document never
+ * runs wp_head(), so this is printed with an explicit wp_print_styles() call
+ * against a registered handle rather than picked up from the enqueue queue.
+ */
+
+:root { --vakanssi-ink: #134e48; --vakanssi-muted: #55736e; --vakanssi-border: #d5e5e1; --vakanssi-accent: #0f766e; }
+* { box-sizing: border-box; }
+body.vakanssi-sheet { margin: 0 auto; max-width: 46em; padding: 2em 1.5em; color: #134e48; color: var(--vakanssi-ink); font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif; line-height: 1.5; }
+.vakanssi-sheet-toolbar { text-align: right; text-align: end; margin-bottom: 1em; margin-block-end: 1em; }
+.vakanssi-sheet-toolbar button { cursor: pointer; padding: 0.5em 1em; margin-left: 0.5em; margin-inline-start: 0.5em; border: 1px solid #d5e5e1; border: 1px solid var(--vakanssi-border); border-radius: 4px; background: #fff; font-size: 1em; }
+.vakanssi-sheet-brand { margin: 0; color: #55736e; color: var(--vakanssi-muted); text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.8em; }
+.vakanssi-sheet-head h1 { margin: 0.1em 0 0.6em; font-size: 1.8em; }
+.vakanssi-sheet-facts { margin: 0 0 1.5em; padding: 0; border-top: 1px solid #d5e5e1; border-top: 1px solid var(--vakanssi-border); }
+.vakanssi-sheet-facts div { display: flex; gap: 1em; padding: 0.45em 0; border-bottom: 1px solid #d5e5e1; border-bottom: 1px solid var(--vakanssi-border); }
+.vakanssi-sheet-facts dt { flex: 0 0 9em; margin: 0; color: #55736e; color: var(--vakanssi-muted); text-transform: uppercase; font-size: 0.75em; letter-spacing: 0.05em; padding-top: 0.35em; padding-block-start: 0.35em; }
+.vakanssi-sheet-facts dd { margin: 0; }
+.vakanssi-sheet-cover h2 { font-size: 1.1em; margin-bottom: 0.3em; margin-block-end: 0.3em; }
+.vakanssi-sheet-cv { color: #55736e; color: var(--vakanssi-muted); }
+.vakanssi-sheet-foot { margin-top: 2em; margin-block-start: 2em; border-top: 1px solid #d5e5e1; border-top: 1px solid var(--vakanssi-border); color: #55736e; color: var(--vakanssi-muted); font-size: 0.8em; }
+@media print {
+	.vakanssi-sheet-toolbar { display: none; }
+	body.vakanssi-sheet { padding: 0; max-width: none; }
+}

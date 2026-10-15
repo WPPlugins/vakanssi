@@ -1,0 +1,1539 @@
+/**
+ * Vakanssi — candidate pipeline Kanban styles.
+ *
+ * Logical properties keep the board correct in RTL locales. Colours/radii/shadows
+ * come from the admin design tokens defined in admin.css (loaded alongside this
+ * file on the board); every var() keeps a static fallback so the board still
+ * renders if the token block is ever absent. A future dark theme overrides the
+ * tokens only — no rule here hard-codes a themeable colour.
+ */
+
+/* ── Page header: title, Add button, and view toggle all left-aligned on one
+      row (button matches "Add candidate" on the Candidates screen). ──────── */
+.vakanssi-apphead {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 10px;
+	margin-block: 6px 4px;
+}
+
+.vakanssi-apphead .wp-heading-inline {
+	margin: 0;
+	padding: 0;
+}
+
+/* Neutralize WP's float-era offsets so page-title-action sits flush beside
+   the title (matching "Add candidate" on the Candidates screen). */
+.vakanssi-apphead .page-title-action {
+	top: 0;
+	margin: 0;
+}
+
+.vakanssi-view-hint {
+	margin-block: 4px 0;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 13px;
+}
+
+/* Segmented view toggle: an inset track with a raised active "pill".
+   Sized so the outer track height (2px pad + 1px border + 26px segment
+   both sides = 32px) matches the adjacent .page-title-action button. */
+.vakanssi-viewswitch {
+	display: inline-flex;
+	gap: 2px;
+	margin: 0;
+	padding: 2px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 8px;
+}
+
+.vakanssi-viewswitch__btn {
+	display: inline-flex;
+	align-items: center;
+	padding: 3px 14px;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 20px;
+	color: var(--vakanssi-muted, #55736e);
+	text-decoration: none;
+	border: 0;
+	border-radius: 6px;
+	transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.vakanssi-viewswitch__btn:hover:not( .is-active ) {
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-viewswitch__btn.is-active {
+	background: var(--vakanssi-accent, #0f766e);
+	color: #fff;
+	font-weight: 600;
+	box-shadow: 0 1px 2px rgba( 19, 78, 72, 0.18 );
+}
+
+.vakanssi-viewswitch__btn:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vakanssi-viewswitch__btn {
+		transition: none;
+	}
+}
+
+/* ── Filter bar (sticky, grouped) ────────────────────────────────────────── */
+.vakanssi-filterbar {
+	position: sticky;
+	top: var(--wp-admin--admin-bar--height, 32px);
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px 12px;
+	margin: 12px 0;
+	padding: 8px 10px;
+	background: var(--vakanssi-surface, #fff);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+
+.vakanssi-searchwrap {
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: 1 1 260px;
+	max-inline-size: 380px;
+}
+
+.vakanssi-search-icon {
+	position: absolute;
+	inset-inline-start: 8px;
+	color: var(--vakanssi-faint, #7c948f);
+	pointer-events: none;
+}
+
+/* Scoped to out-specify WordPress's own admin input padding. */
+.vakanssi-searchwrap .vakanssi-search {
+	inline-size: 100%;
+	width: 100%;
+	padding-inline-start: 32px;
+	padding-inline-end: 28px;
+}
+
+/* Our own clear button replaces the browser's inconsistent native one. */
+.vakanssi-search::-webkit-search-cancel-button {
+	display: none;
+}
+
+.vakanssi-search-clear {
+	position: absolute;
+	inset-inline-end: 4px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 20px;
+	block-size: 20px;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: transparent;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+}
+
+.vakanssi-search-clear:hover,
+.vakanssi-search-clear:focus {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-filter-job {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+
+.vakanssi-filter-end {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	margin-inline-start: auto;
+	white-space: nowrap;
+}
+
+.vakanssi-result-count {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.vakanssi-board-empty {
+	padding: 48px 24px;
+	text-align: center;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-board-error {
+	padding: 48px 24px;
+	text-align: center;
+	color: var(--vakanssi-danger, #b42318);
+}
+
+.vakanssi-board-error p {
+	margin-block-end: 12px;
+}
+
+.vakanssi-board {
+	display: flex;
+	gap: 12px;
+	overflow-x: auto;
+	padding-block-end: 12px;
+	align-items: flex-start;
+}
+
+.vakanssi-board-loading {
+	padding: 40px;
+	text-align: center;
+}
+
+.vakanssi-col {
+	flex: 0 0 288px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	min-height: 120px;
+}
+
+.vakanssi-col-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 10px 12px;
+	font-weight: 600;
+	border-block-end: 3px solid var(--vakanssi-muted-strong, #29524c);
+}
+
+.vakanssi-col-count {
+	background: rgba( 19, 78, 72, 0.08 );
+	border-radius: 10px;
+	padding: 0 8px;
+	font-size: 12px;
+	font-weight: 600;
+}
+
+/* Collapsed closed stage — a narrow strip that keeps the stage name and count
+   visible (click / Enter / drag-over to expand). Replaces hiding the column, so
+   an application can never silently disappear from the board. */
+.vakanssi-col--collapsed {
+	flex: 0 0 auto;
+	inline-size: 46px;
+	min-block-size: 120px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 10px;
+	padding-block: 14px;
+	cursor: pointer;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border: 1px dashed var(--vakanssi-border-strong, #b8d0ca);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	transition: background 150ms ease, border-color 150ms ease;
+}
+
+.vakanssi-col--collapsed:hover {
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	border-color: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-col--collapsed:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 2px;
+}
+
+.vakanssi-col-collapsed-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: 24px;
+	block-size: 24px;
+	padding: 0 7px;
+	border-radius: 999px;
+	color: #fff;
+	font-size: 12px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+}
+
+.vakanssi-col-collapsed-name {
+	writing-mode: vertical-rl;
+	text-orientation: mixed;
+	white-space: nowrap;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-col-body {
+	padding: 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	min-height: 60px;
+}
+
+/* Drop-zone affordance: the column you're dragging a card over lights up. */
+.vakanssi-col.is-dragover .vakanssi-col-body {
+	outline: 2px dashed var(--vakanssi-accent, #0f766e);
+	outline-offset: -3px;
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	background: color-mix( in srgb, var(--vakanssi-accent, #0f766e) 7%, transparent );
+}
+
+/* ── Card ───────────────────────────────────────────────────────────────── */
+.vakanssi-card {
+	display: flex;
+	gap: 12px;
+	align-items: flex-start;
+	background: var(--vakanssi-surface, #fff);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	padding: 12px 14px;
+	cursor: pointer;
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+	transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.vakanssi-card:hover {
+	transform: translateY( -1px );
+	border-color: var(--vakanssi-border-strong, #b8d0ca);
+	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+}
+
+.vakanssi-card:active {
+	transform: translateY( 0 );
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+
+.vakanssi-card:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 1px;
+}
+
+/* A draggable card signals it can be picked up (only for users who can move). */
+.vakanssi-card--draggable {
+	cursor: grab;
+}
+
+.vakanssi-card--draggable:active {
+	cursor: grabbing;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vakanssi-card {
+		transition: none;
+	}
+
+	.vakanssi-card:hover,
+	.vakanssi-card:active {
+		transform: none;
+	}
+
+	/* Keep the static success ring/tint, drop the pulse. */
+	.vakanssi-card--moved {
+		animation: none;
+	}
+}
+
+.vakanssi-card-main {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+/* The name is whatever the applicant typed, and the apply form sets no maximum
+   length, so it can be up to the column's 191 characters with no spaces in it.
+   Without a break opportunity `overflow-wrap: normal` refuses to wrap: a 190
+   character name rendered 1878px wide inside a 1400px viewport and pushed the
+   whole admin page to 2833px of horizontal scroll. Same treatment as
+   .vakanssi-ov-file-name and .vakanssi-timeline-subject, the other two places
+   that render text this side does not control. The parent .vakanssi-card-main
+   already carries the min-inline-size: 0 that lets a flex item shrink at all. */
+.vakanssi-card-name {
+	font-weight: 600;
+	font-size: 14px;
+	line-height: 1.3;
+	color: var(--vakanssi-ink, #134e48);
+	overflow-wrap: anywhere;
+}
+
+/* Same reasoning: the job title is staff-authored rather than applicant-typed,
+   but it is equally unbounded and sits in the same unbreakable position. */
+.vakanssi-card-meta {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	margin-block-start: 1px;
+	overflow-wrap: anywhere;
+}
+
+.vakanssi-card-facts {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	margin-block-start: 8px;
+}
+
+.vakanssi-card-signals {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+/* Rating: filled (amber) + empty (faint); the shape carries the meaning. */
+.vakanssi-stars {
+	display: inline-flex;
+	letter-spacing: 0.5px;
+}
+
+.vakanssi-stars-on {
+	color: var(--vakanssi-rating, #b45309);
+}
+
+.vakanssi-stars-off {
+	color: var(--vakanssi-faint, #7c948f);
+}
+
+.vakanssi-icon {
+	inline-size: 14px;
+	block-size: 14px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-card-cv {
+	display: inline-flex;
+	align-items: center;
+	color: var(--vakanssi-muted, #55736e);
+	cursor: default;
+}
+
+/* Candidate↔application bridge: "+N other applications" pill on the card. */
+.vakanssi-card-related {
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border-radius: 9px;
+	color: var(--vakanssi-muted-strong, #29524c);
+	font-weight: 600;
+	padding: 0 6px;
+	cursor: default;
+}
+
+/* Unviewed ("new") applications: a soft "unread" treatment — tinted surface +
+   a heavier accent edge — instead of a separate NEW pill. */
+.vakanssi-card--new {
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	border-color: var(--vakanssi-accent-subtle-border, #b5e0d9);
+	border-inline-start: 3px solid var(--vakanssi-accent, #0f766e);
+	/* Square the accented edge so the 3px bar doesn't fight the rounded corner;
+	   the opposite edge keeps the card radius. Logical props stay RTL-correct. */
+	border-start-start-radius: 0;
+	border-end-start-radius: 0;
+}
+
+/* Withdrawn applications: dim the card and badge it, so a withdrawn candidate
+   is distinguishable at a glance in the board and list (not just the drawer). */
+.vakanssi-card--withdrawn {
+	opacity: 0.72;
+}
+
+.vakanssi-card-withdrawn,
+.vakanssi-row-withdrawn {
+	display: inline-block;
+	margin-inline-start: 6px;
+	padding: 0 6px;
+	border-radius: 3px;
+	background: var(--vakanssi-badge-bg, #eaf4f1);
+	color: var(--vakanssi-danger, #b42318);
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.03em;
+	vertical-align: middle;
+}
+
+.vakanssi-card-withdrawn {
+	margin-block-start: 2px;
+}
+
+.vakanssi-card--new:hover {
+	border-color: var(--vakanssi-accent, #0f766e);
+}
+
+/* "Just moved" — a transient success highlight so the card is easy to spot in
+   its new column after the drawer is closed. Uses the success hue (not the
+   teal --new "unviewed" tint) so the two never read the same. JS removes the
+   class when the user opens another application or leaves the board. */
+.vakanssi-card--moved {
+	border-color: var(--vakanssi-success, #1a7f37);
+	background: #eef7f0;
+	background: color-mix( in srgb, var(--vakanssi-success, #1a7f37) 8%, var(--vakanssi-surface, #fff) );
+	box-shadow: 0 0 0 2px rgba( 26, 127, 55, 0.5 );
+	animation: hp-card-moved 700ms ease-out 2;
+}
+
+.vakanssi-card--moved:hover {
+	border-color: var(--vakanssi-success, #1a7f37);
+}
+
+@keyframes hp-card-moved {
+	0%,
+	100% { box-shadow: 0 0 0 2px rgba( 26, 127, 55, 0.5 ); }
+	50% { box-shadow: 0 0 0 5px rgba( 26, 127, 55, 0.28 ); }
+}
+
+/* Inline "Moved to <stage>" confirmation in the drawer (role=status). */
+.vakanssi-drawer-moved {
+	margin-block-start: 8px;
+	padding: 6px 10px;
+	border-radius: var(--vakanssi-radius, 6px);
+	background: #eef7f0;
+	background: color-mix( in srgb, var(--vakanssi-success, #1a7f37) 10%, var(--vakanssi-surface, #fff) );
+	color: var(--vakanssi-success, #1a7f37);
+	font-weight: 600;
+	font-size: 13px;
+}
+
+/* Candidate initials monogram (avatar fallback) — shared by cards + list rows.
+   Its bg/fg come inline from the server (per-candidate colour). */
+.vakanssi-monogram {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 32px;
+	block-size: 32px;
+	width: 32px;
+	height: 32px;
+	border-radius: 50%;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	user-select: none;
+}
+
+/* List-view candidate cell: monogram beside the name/email/actions block. */
+.vakanssi-cand-cell {
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+}
+
+.vakanssi-cand-cell .vakanssi-monogram {
+	inline-size: 28px;
+	block-size: 28px;
+	width: 28px;
+	height: 28px;
+	margin-block-start: 2px;
+}
+
+.vakanssi-cand-text {
+	min-inline-size: 0;
+}
+
+/* Group-by-person: toggle + per-person count + application chips. */
+.vakanssi-grouptoggle {
+	margin-block: 6px 8px;
+}
+
+.vakanssi-person-count {
+	margin-block-start: 2px;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+}
+
+.vakanssi-appchips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.vakanssi-appchip {
+	display: inline-flex;
+	flex-direction: column;
+	gap: 1px;
+	padding: 4px 8px;
+	border: 1px solid var(--vakanssi-divider, #e2eeea);
+	/* Logical only — no physical fallback. A `border-left` companion does not
+	   fall back for a border: in RTL it survives *alongside* border-inline-start
+	   (which resolves to border-right), striping both edges of every chip. */
+	border-inline-start: 3px solid var(--vakanssi-muted-strong, #29524c);
+	border-radius: 4px;
+	background: var(--vakanssi-surface, #fff);
+	line-height: 1.3;
+	color: inherit;
+	text-decoration: none;
+}
+
+.vakanssi-appchip:hover,
+.vakanssi-appchip:focus {
+	background: var(--vakanssi-surface-2, #f4faf8);
+	outline: none;
+}
+
+.vakanssi-appchip-job {
+	font-weight: 600;
+	font-size: 12px;
+}
+
+.vakanssi-appchip-stage {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 11px;
+}
+
+.vakanssi-appchip-more {
+	align-self: center;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+}
+
+/* List view: quiet "+N" marker in the Candidate cell. */
+.vakanssi-row-related {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.vakanssi-show-closed {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	white-space: nowrap;
+}
+
+/* Confirm-dialog action row (the "Email the candidate?" modal). */
+.vakanssi-drawer-actions {
+	margin-block-start: 16px;
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-block-start: 12px;
+}
+
+/*
+ * Candidate drawer: wide two-column modal.
+ *
+ * The frame gets a fixed inline size; the modal content becomes a non-scrolling
+ * flex column so the header zone and stage bar stay visible while the two grid
+ * columns below scroll independently. Below 960px everything reverts to one
+ * naturally-scrolling column. Mobile (<600px) keeps core's full-width sheet.
+ */
+@media (min-width: 600px) {
+	.vakanssi-drawer-modal {
+		inline-size: min(1160px, 92vw);
+		/* A stable window height so the modal doesn't grow/shrink (and jump,
+		   being centre-anchored) when switching between a tall tab like
+		   Overview and a short one like an empty Interviews tab. The active
+		   tab scrolls within instead — the rail/tabpanel already carry the
+		   `overflow-y: auto` + min-block-size:0 chain for this. */
+		block-size: min(760px, 82vh);
+	}
+}
+
+.vakanssi-drawer-modal .components-modal__content {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.vakanssi-drawer-modal .components-modal__children-container {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-block-size: 0;
+}
+
+/* Candidate stepper. Lives in the modal's own header, on the title line, beside
+   the close control: it answers "which record am I on", which is dialog-level
+   navigation, not one more line of metadata under the heading. It is outside the
+   drawer body either way, so it survives the spinner swap while the next
+   candidate loads and keeps focus on the button. */
+.vakanssi-drawer-nav {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+/* In the header it is a compact cluster, set off from the close control by a
+   hairline so a rapid-fire Next never reads as part of "dismiss this". */
+.vakanssi-drawer-nav.is-in-header {
+	margin-inline-end: 10px;
+	padding-inline-end: 12px;
+	border-inline-end: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+/* The fallback row above the body, used only when the modal header did not
+   take the nav row (see navInHeader in pipeline.js). */
+.vakanssi-drawer-nav:not( .is-in-header ) {
+	margin-block-end: 6px;
+}
+.vakanssi-drawer-nav-pos {
+	/* Fixed width so the chevrons hold still as the number changes width: a
+	   control that shifts under the cursor while you step is unusable. */
+	min-inline-size: 4.5em;
+	text-align: center;
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+.vakanssi-drawer-nav-btn.components-button {
+	min-inline-size: 28px;
+	block-size: 28px;
+	padding: 0;
+	justify-content: center;
+	color: var(--vakanssi-ink, #134e48);
+}
+/* Never the `disabled` attribute: disabling the focused button blurs it to
+   <body> exactly when you reach the last candidate. aria-disabled keeps focus. */
+.vakanssi-drawer-nav-btn.is-disabled {
+	opacity: 0.4;
+	cursor: default;
+	pointer-events: none;
+}
+.vakanssi-drawer-nav-chev {
+	font-size: 18px;
+	line-height: 1;
+}
+/* The chevron glyphs do not mirror on their own. DOM order [prev, next] already
+   reverses with the flex row under RTL, so only the arrowheads need flipping. */
+body.rtl .vakanssi-drawer-nav-chev {
+	transform: scaleX( -1 );
+}
+
+.vakanssi-drawer-header {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	padding-block-end: 10px;
+	border-block-end: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+
+.vakanssi-drawer-subtitle {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 13px;
+}
+
+.vakanssi-drawer-actionsrow {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* Header controls sit at the start of the actions row and push the record
+   actions to the right. Compact and inline: a control may be built as a rail
+   widget, so neutralise the rail block spacing here. */
+.vakanssi-drawer-headctl {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-inline-end: auto;
+}
+.vakanssi-header-control {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+}
+.vakanssi-header-control > * {
+	margin: 0;
+}
+/* The header dropdown matches the small record buttons beside it (24px tall,
+   11px). Out-specifies the global branded-select rule (admin.css) so the
+   compact size wins here. */
+.vakanssi-drawer-modal .vakanssi-header-control select:not([multiple]) {
+	min-height: 24px;
+	height: 24px;
+	font-size: 11px;
+	font-weight: 500;
+	padding: 0 24px 0 8px;
+	/* Match the small record buttons beside it: they use WP's 2px radius, not
+	   the softer 6px our form-field selects use. */
+	border-radius: 2px;
+	background-position: right 6px center;
+	background-size: 13px;
+}
+
+/* The Details tab reuses the Overview section rhythm; its contributed sections
+   get the same card spacing as the rest of the workspace. */
+.vakanssi-details-section {
+	margin: 0;
+}
+
+.vakanssi-drawer-stagebar {
+	flex: none;
+	padding-block: 6px 12px;
+	border-block-end: 1px solid var(--vakanssi-divider, #e2eeea);
+}
+
+/* The current stage is a disabled primary button ("you are here", not a dead
+   control). WP fades its label to grey, which is illegible on the blue fill —
+   keep it white. */
+.vakanssi-drawer-stagebar .components-button.is-primary:disabled,
+.vakanssi-drawer-stagebar .components-button.is-primary[disabled] {
+	color: #fff;
+}
+
+/* A stale-move conflict banner (vakanssi.ui.Banner) sits right under the
+   stage bar — the same top gap as the "Moved to <stage>" confirmation below,
+   scoped to this exact placement so the shared, placement-agnostic
+   .vakanssi-banner rule in ui.css stays margin-free for its other call sites
+   (e.g. the details-form conflict banner). */
+.vakanssi-drawer-stagebar + .vakanssi-banner {
+	margin-block-start: 8px;
+}
+
+/* Two-pane drawer body: a fixed identity rail + a tabbed workspace. Both panes
+   scroll independently; the rail is always populated, so the drawer never
+   collapses to a few stray lines when a candidate is sparse. */
+.vakanssi-drawer-layout {
+	display: grid;
+	grid-template-columns: 264px minmax(0, 1fr);
+	gap: 24px;
+	flex: 1;
+	min-block-size: 0;
+	padding-block-start: 12px;
+}
+
+/* ---- Identity rail ---- */
+.vakanssi-drawer-rail {
+	overflow-y: auto;
+	min-block-size: 0;
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 14px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-divider, #e2eeea);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+}
+
+.vakanssi-rail-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+}
+
+.vakanssi-drawer-avatar {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 46px;
+	block-size: 46px;
+	border-radius: 50%;
+	font-size: 16px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+	user-select: none;
+}
+
+.vakanssi-rail-headtext {
+	min-inline-size: 0;
+}
+
+.vakanssi-rail-name {
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-rail-role {
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-rail-badges {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+
+/* Interactive rating: a row of star buttons (drawer, editors only). */
+.vakanssi-rate {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+
+/* Says which number this is. Quiet, because the stars carry the meaning; the
+   label only has to stop them being confused with an average score. */
+.vakanssi-rate-label {
+	font-size: 11px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-rate-star {
+	appearance: none;
+	background: none;
+	border: 0;
+	padding: 0 1px;
+	font-size: 16px;
+	line-height: 1;
+	cursor: pointer;
+	color: var(--vakanssi-border-strong, #b8d0ca);
+}
+
+.vakanssi-rate-star.is-on {
+	color: var(--vakanssi-rating, #b45309);
+}
+
+.vakanssi-rate-star:hover {
+	color: var(--vakanssi-rating, #b45309);
+}
+
+.vakanssi-rate-star:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 1px;
+	border-radius: 3px;
+}
+
+.vakanssi-rail-statusaction {
+	font-size: 12px !important;
+}
+
+.vakanssi-rail-status {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 9px;
+	border-radius: 999px;
+	background: var(--vakanssi-surface, #fff);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.7;
+}
+
+.vakanssi-rail-contact {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-block-start: 12px;
+}
+
+.vakanssi-rail-contact li {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-inline-size: 0;
+	font-size: 13px;
+}
+
+.vakanssi-rail-contact a {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.vakanssi-rail-contact .vakanssi-icon {
+	flex: 0 0 auto;
+}
+
+.vakanssi-rail-muted {
+	color: var(--vakanssi-muted, #55736e);
+	font-style: italic;
+}
+
+.vakanssi-rail-flag {
+	color: var(--vakanssi-danger, #b42318);
+	font-weight: 600;
+}
+
+.vakanssi-rail-error {
+	margin: 4px 0 0;
+	font-size: 12px;
+	color: var(--vakanssi-danger, #b42318);
+}
+
+/* Confirm dialog (wp.components.Modal) shared by drawer/notes/interviews. */
+.vakanssi-confirm-msg {
+	margin: 0 0 16px;
+}
+
+.vakanssi-confirm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.vakanssi-rail-meta {
+	margin: 0;
+	display: grid;
+	grid-template-columns: auto 1fr;
+	gap: 4px 12px;
+	font-size: 12.5px;
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-block-start: 12px;
+}
+
+.vakanssi-rail-meta dt {
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-rail-meta dd {
+	margin: 0;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+/* Rail extension sections: quiet sidebar
+   widgets separated by a divider; their headings shrink to rail scale. */
+.vakanssi-rail-section {
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-block-start: 12px;
+}
+
+.vakanssi-rail-section h3 {
+	margin: 0 0 8px;
+	font-size: 11.5px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: .04em;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+/* ---- Tabbed workspace: tab strip is fixed, the active panel scrolls ---- */
+.vakanssi-drawer-workspace {
+	display: flex;
+	flex-direction: column;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.vakanssi-drawer-tabs {
+	flex: none;
+	display: flex;
+	gap: 2px;
+	/* Fallback only: with the consolidated tab set the strip fits the modal;
+	   scrolling (kept thin) appears only when the window is genuinely narrow. */
+	overflow-x: auto;
+	/* overflow-x:auto coerces overflow-y from visible to auto, so the tabs' 1px
+	   border/margin overshoot triggered a phantom vertical scrollbar. Pin it
+	   hidden: this is a single horizontal row, it never scrolls vertically. */
+	overflow-y: hidden;
+	scrollbar-width: thin;
+	border-block-end: 1px solid var(--vakanssi-border, #d5e5e1);
+}
+
+.vakanssi-tab {
+	appearance: none;
+	background: none;
+	border: none;
+	border-block-end: 2px solid transparent;
+	margin-block-end: -1px;
+	padding: 8px 12px;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+	color: var(--vakanssi-muted, #55736e);
+	cursor: pointer;
+}
+
+.vakanssi-tab:hover {
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-tab.is-active {
+	color: var(--vakanssi-accent-strong, #115e59);
+	border-block-end-color: var(--vakanssi-accent, #0f766e);
+	font-weight: 600;
+}
+
+.vakanssi-tab:focus-visible {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: -2px;
+	border-radius: 3px;
+}
+
+.vakanssi-tab-count {
+	padding-inline: 6px;
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.6;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+
+/* Solid fill: the old tint-on-tint pair was indistinguishable from the
+   resting mist pill once both neutrals went green-cast. */
+.vakanssi-tab.is-active .vakanssi-tab-count {
+	background: var(--vakanssi-accent, #0f766e);
+	color: #fff;
+}
+
+.vakanssi-tabpanel {
+	flex: 1;
+	overflow-y: auto;
+	min-block-size: 0;
+	min-inline-size: 0;
+	/* Inline breathing room so focus outlines aren't clipped by the scroll box. */
+	padding: 16px 2px 4px;
+}
+
+.vakanssi-tabpanel[hidden] {
+	display: none;
+}
+
+/* ---- Overview tab sections ---- */
+.vakanssi-ov-section + .vakanssi-ov-section {
+	margin-block-start: 20px;
+}
+
+.vakanssi-ov-section h3 {
+	margin: 0 0 8px;
+	margin-block-end: 8px;
+	font-size: 12px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+.vakanssi-ov-cover {
+	margin: 0;
+	white-space: pre-wrap;
+	font-size: 13px;
+	color: var(--vakanssi-muted-strong, #29524c);
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-divider, #e2eeea);
+	border-radius: var(--vakanssi-radius, 6px);
+	padding: 12px 14px;
+}
+
+.vakanssi-ov-files {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* One file per row: name grows, actions (preview / remove) sit at the end. */
+.vakanssi-ov-file {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding-block: 2px;
+}
+
+.vakanssi-ov-file-name {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+/* An application can hold more than one CV once a candidate re-applies to
+   correct their attachment. The newest is what should be read, so it carries a
+   badge and the older ones are dimmed — the ordering alone is too easy to miss,
+   and reading the stale CV is exactly the failure this is here to prevent.
+   Colour is not the only signal: the badge text carries it too. */
+.vakanssi-ov-file-badge {
+	flex: 0 0 auto;
+	padding: 1px 6px;
+	border-radius: 9px;
+	background: var(--vakanssi-accent-tint, #e7f1f1);
+	color: var(--vakanssi-accent-strong, #115e59);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 1.6;
+	white-space: nowrap;
+}
+
+.vakanssi-ov-file-date {
+	flex: 0 0 auto;
+	color: #646970;
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.vakanssi-ov-file.is-superseded .vakanssi-ov-file-name {
+	opacity: 0.7;
+}
+
+/* Upload control: the file input itself is visually hidden (screen-reader-text);
+   its label is the button, so a click opens the picker and it stays keyboard- and
+   AT-accessible. */
+.vakanssi-ov-upload {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 10px;
+	margin-block-start: 10px;
+}
+
+.vakanssi-ov-upload-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding-block: 4px;
+	padding-inline: 12px;
+	border: 1px solid var(--vakanssi-accent, #0f766e);
+	border-radius: var(--vakanssi-radius, 6px);
+	color: var(--vakanssi-accent, #0f766e);
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.vakanssi-ov-upload-btn:hover {
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+}
+
+.vakanssi-ov-upload-btn:focus-within {
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 1px;
+}
+
+.vakanssi-ov-upload-hint {
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+/* ---- Empty-state card: a dashed placeholder that holds the space instead of
+   the section vanishing. Admin-toned echo of the front-end jobs-empty card. ---- */
+.vakanssi-empty {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	text-align: center;
+	padding: 20px 16px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border: 1px dashed var(--vakanssi-border-strong, #b8d0ca);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+}
+
+.vakanssi-empty-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+
+.vakanssi-empty-sub {
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+@media (max-width: 960px) {
+	.vakanssi-drawer-modal .components-modal__content {
+		display: block;
+		overflow: auto;
+	}
+
+	.vakanssi-drawer-modal .components-modal__children-container {
+		display: block;
+		flex: none;
+		min-block-size: auto;
+	}
+
+	.vakanssi-drawer-layout {
+		grid-template-columns: 1fr;
+	}
+
+	.vakanssi-drawer-rail,
+	.vakanssi-tabpanel {
+		overflow-y: visible;
+	}
+}
+
+.vakanssi-drawer-nocv {
+	color: var(--vakanssi-muted, #55736e);
+	font-style: italic;
+}
+
+.vakanssi-cv-preview {
+	width: 100%;
+	height: 480px;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius, 6px);
+	margin-block-start: 8px;
+}
+
+/* The timeline is the sole content of the Activity tab, so it needs no leading
+   divider or offset (it used to sit stacked under other left-column blocks). */
+.vakanssi-timeline-item {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	padding-block: 4px;
+	border-block-end: 1px solid var(--vakanssi-surface-subtle, #eaf4f1);
+}
+
+.vakanssi-timeline-item:last-child {
+	border-block-end: none;
+}
+
+.vakanssi-timeline-main {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-inline-size: 0;
+}
+
+/* Ad-hoc message composer (Activity tab). */
+.vakanssi-compose-open {
+	margin-block-end: 12px;
+}
+
+.vakanssi-compose {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin-block-end: 14px;
+	padding: 12px;
+	background: var(--vakanssi-surface-subtle, #eaf4f1);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vakanssi-radius-lg, 10px);
+}
+
+.vakanssi-compose-subject,
+.vakanssi-compose-body {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.vakanssi-compose-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.vakanssi-timeline-label {
+	font-size: 13px;
+}
+
+/* The sent subject line, shown under an email row. */
+.vakanssi-timeline-subject {
+	font-size: 12px;
+	color: var(--vakanssi-muted, #55736e);
+	overflow-wrap: anywhere;
+}
+
+.vakanssi-timeline-resend {
+	align-self: flex-start;
+	font-size: 12px !important;
+}
+
+.vakanssi-timeline-date {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+/* Drawer edit mode: two-column field grid on desktop, one column on mobile. */
+.vakanssi-edit-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px 16px;
+}
+.vakanssi-edit-grid .vakanssi-edit-field {
+	margin: 0;
+}
+.vakanssi-edit-grid .vakanssi-edit-field--full {
+	grid-column: 1 / -1;
+}
+
+/* A stale-details conflict banner (vakanssi.ui.Banner) sits above the edit
+   grid it's warning about — same top-gap idiom as the stage-move conflict
+   banner's own placement rule above, scoped to this exact placement for the
+   same reason: the shared, placement-agnostic .vakanssi-banner rule in
+   ui.css stays margin-free for its other call sites. Declared after
+   .vakanssi-edit-grid's own base rule (not before) so this compound
+   selector's higher specificity doesn't trip stylelint's
+   no-descending-specificity check against it. */
+.vakanssi-banner + .vakanssi-edit-grid {
+	margin-block-start: 8px;
+}
+@media (max-width: 782px) {
+	.vakanssi-edit-grid {
+		grid-template-columns: 1fr;
+	}
+}
+.vakanssi-drawer-editform .vakanssi-edit-field label {
+	display: block;
+	font-weight: 600;
+	margin-bottom: 2px;
+	margin-block-end: 2px;
+}
+.vakanssi-drawer-editform .vakanssi-edit-field input {
+	width: 100%;
+}
+.vakanssi-drawer-editform .vakanssi-edit-hint {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+}
+.vakanssi-edit-error {
+	display: block;
+	color: var(--vakanssi-danger, #b42318);
+	font-size: 12px;
+}
+
+/* Re-applicant callout: this person applied to this job before. */
+.vakanssi-drawer-reapplied {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-block-start: 10px;
+	padding: 8px 12px;
+	background: var(--vakanssi-warning-subtle, #fbf1dc);
+	/* Logical only — see .vakanssi-appchip: a physical border companion double-
+	   stripes the callout in RTL instead of falling back. */
+	border-inline-start: 3px solid var(--vakanssi-warning, #b45309);
+	border-radius: 3px;
+	color: var(--vakanssi-muted-strong, #29524c);
+	font-size: 13px;
+}
+
+.vakanssi-reapplied-icon {
+	color: var(--vakanssi-warning, #b45309);
+}
+
+/* Person-first drawer header: person summary above, current app demoted. */
+.vakanssi-drawer-headmain {
+	min-inline-size: 0;
+}
+
+.vakanssi-drawer-personline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 4px 10px;
+	margin-block-end: 3px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--vakanssi-ink, #134e48);
+}
+
+.vakanssi-person-seeall {
+	font-size: 12px;
+	font-weight: 400;
+}
+
+.vakanssi-thisapp-label {
+	font-weight: 600;
+	color: var(--vakanssi-muted-strong, #29524c);
+}
+
+/* Candidate history: the person's other applications across jobs. */
+.vakanssi-drawer-history {
+	margin-block-start: 16px;
+	border-block-start: 1px solid var(--vakanssi-divider, #e2eeea);
+	padding-block-start: 12px;
+}
+
+.vakanssi-drawer-history h3 {
+	margin: 0 0 8px;
+	margin-block-end: 8px;
+	font-size: 13px;
+}
+
+.vakanssi-history-list {
+	margin: 0;
+	list-style: none;
+}
+
+.vakanssi-history-item {
+	margin-block-end: 4px;
+}
+
+.vakanssi-history-item:last-child {
+	margin-block-end: 0;
+}
+
+.vakanssi-history-link {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	padding: 6px 8px;
+	background: var(--vakanssi-surface-2, #f4faf8);
+	border: 1px solid var(--vakanssi-divider, #e2eeea);
+	border-radius: 4px;
+	cursor: pointer;
+	text-align: start;
+	color: inherit;
+	font: inherit;
+}
+
+.vakanssi-history-link:hover,
+.vakanssi-history-link:focus {
+	border-color: var(--vakanssi-accent, #0f766e);
+	background: var(--vakanssi-surface, #fff);
+	outline: none;
+}
+
+.vakanssi-history-job {
+	font-weight: 600;
+	font-size: 13px;
+}
+
+.vakanssi-history-tag {
+	margin-inline-start: 6px;
+	padding: 0 6px;
+	border-radius: 9px;
+	background: var(--vakanssi-warning, #b45309);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.02em;
+	text-transform: uppercase;
+}
+
+.vakanssi-history-metaline {
+	color: var(--vakanssi-muted, #55736e);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.vakanssi-status {
+	font-weight: 600;
+}
+
+.vakanssi-status--active {
+	color: var(--vakanssi-accent, #0f766e);
+}
+
+.vakanssi-status--hired {
+	color: var(--vakanssi-success, #1a7f37);
+}
+
+.vakanssi-status--rejected {
+	color: var(--vakanssi-danger, #b42318);
+}
+
+.vakanssi-status--withdrawn {
+	color: var(--vakanssi-muted, #55736e);
+}

@@ -1,0 +1,157 @@
+/**
+ * Vakanssi — shared UI primitives (`window.vakanssi.ui`): toast region +
+ * inline conflict/notice Banner.
+ *
+ * Logical properties throughout so RTL (he_IL) locales mirror correctly
+ * without a separate stylesheet. Depends on `vakanssi-tokens` (tokens.css)
+ * for the `--vak-*` custom properties and on `wp-components` for the base
+ * Snackbar/Button/Modal chrome this file only accents, never replaces.
+ */
+
+/* ── Toast region ─────────────────────────────────────────────────────────
+ * Lazily created by assets/js/ui.js on document.body. Fixed to the
+ * block-end/inline-end corner so it flips to the visually-correct corner
+ * under RTL automatically; stacks toasts oldest-on-top, newest-on-bottom.
+ * `pointer-events: none` on the host keeps the empty space around the
+ * stack from swallowing clicks — each toast (a direct child) re-enables it.
+ */
+.vakanssi-toast-region {
+	position: fixed;
+	inset-block-end: 16px;
+	inset-inline-end: 16px;
+	z-index: 100000; /* above the admin bar (99999) and any open Modal. */
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: var(--vak-space-3, 12px);
+	max-inline-size: min(420px, calc(100vw - 32px));
+	pointer-events: none;
+}
+
+.vakanssi-toast-region > * {
+	pointer-events: auto;
+	inline-size: 100%;
+	animation: vakanssi-toast-in 180ms ease-out;
+}
+
+@keyframes vakanssi-toast-in {
+
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+/* Tone accent — a thin leading edge on top of wp-components' own Snackbar
+ * chrome, matching the Banner accent language below. */
+.vakanssi-toast {
+	border-inline-start: 3px solid var(--vak-primary, #0d9488);
+}
+
+.vakanssi-toast--success {
+	border-inline-start-color: var(--vak-ok, #1a7f37);
+}
+
+.vakanssi-toast--warning {
+	border-inline-start-color: var(--vak-warn, #b45309);
+}
+
+.vakanssi-toast--error {
+	border-inline-start-color: var(--vak-bad, #b42318);
+}
+
+/* ── Banner ───────────────────────────────────────────────────────────────
+ * An inline warning/error/info notice (e.g. a stale-conflict callout in a
+ * drawer) — NOT a toast: it stays in normal document flow for as long as
+ * the caller renders it.
+ */
+.vakanssi-banner {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--vak-space-3, 12px);
+	padding: var(--vak-space-3, 12px) var(--vak-space-4, 16px);
+	border: 1px solid var(--vak-border, #d5e5e1);
+	border-inline-start: 3px solid var(--vak-primary, #0d9488);
+	border-radius: var(--vak-radius, 10px);
+
+	/* Square the accented edge so the 3px bar doesn't fight the rounded
+	 * corner; the opposite edge keeps the full radius. */
+	border-start-start-radius: 0;
+	border-end-start-radius: 0;
+	background: var(--vak-panel, #fff);
+	color: var(--vak-text, #29524c);
+	font-size: var(--vak-text-sm, 13px);
+	line-height: 1.5;
+	animation: vakanssi-banner-in 180ms ease-out;
+}
+
+/* An alert banner reports something the operator has to act on, and both its
+   buttons are the only way out. It renders inside cards that sit under sticky
+   headers (the candidate profile's header is z-index 20, pinned below the admin
+   bar), and a static banner is painted *underneath* that header: invisible, and
+   with every click landing on the header instead. Lift it above, and give
+   scrollIntoView room to clear the same chrome. */
+.vakanssi-banner[role="alert"] {
+	position: relative;
+	z-index: 21;
+	scroll-margin-top: calc(var(--wp-admin--admin-bar--height, 32px) + 24px);
+}
+
+.vakanssi-banner--info {
+	border-inline-start-color: var(--vak-primary, #0d9488);
+	background: var(--vak-primary-tint, #e4f5f2);
+}
+
+.vakanssi-banner--warning {
+	border-inline-start-color: var(--vak-warn, #b45309);
+	background: var(--vak-warn-tint, #fbf1dc);
+}
+
+.vakanssi-banner--error {
+	border-inline-start-color: var(--vak-bad, #b42318);
+	background: var(--vak-bad-tint, #fbe9e7);
+}
+
+.vakanssi-banner__content {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+}
+
+.vakanssi-banner__content bdi {
+	font-weight: 600;
+}
+
+.vakanssi-banner__actions {
+	display: flex;
+	flex: 0 0 auto;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vak-space-2, 8px);
+}
+
+@keyframes vakanssi-banner-in {
+
+	from {
+		opacity: 0;
+		transform: translateY(-4px);
+	}
+
+	to {
+		opacity: 1;
+		transform: translateY(0);
+	}
+}
+
+@media ( prefers-reduced-motion: reduce ) {
+
+	.vakanssi-toast-region > *,
+	.vakanssi-banner {
+		animation: none;
+	}
+}

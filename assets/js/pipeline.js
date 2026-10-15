@@ -1,0 +1,3683 @@
+/**
+ * Vakanssi — Candidate pipeline Kanban (build-free React island).
+ *
+ * Uses WordPress's bundled packages (wp.element / wp.apiFetch / wp.components /
+ * wp.i18n) so it ships from source with no webpack build. Mounts on the
+ * `vakanssi/v1` applications/stages/move REST endpoints. Drag a card to a column to
+ * move a candidate; click a card to open the profile drawer.
+ *
+ * @package Vakanssi
+ */
+( function ( wp, settings ) {
+	'use strict';
+
+	var shared = window.vakanssi || {};
+
+	if ( ! wp || ! wp.element || ! settings || ! shared.api || ! shared.ui ) {
+		return;
+	}
+
+	var el = wp.element.createElement;
+	var useState = wp.element.useState;
+	var useEffect = wp.element.useEffect;
+	var useRef = wp.element.useRef;
+	var useLayoutEffect = wp.element.useLayoutEffect;
+	var Fragment = wp.element.Fragment;
+	var __ = wp.i18n.__;
+	var sprintf = wp.i18n.sprintf;
+	var Components = wp.components || {};
+	var Spinner = Components.Spinner || function () { return el( 'span', null, '…' ); };
+	var Button = Components.Button || 'button';
+	var Modal = Components.Modal;
+
+	// Shared admin modules (assets/js/api.js + ui.js, declared as the
+	// `vakanssi-api` / `vakanssi-ui` script dependencies). The api client adds
+	// the REST nonce + `vakanssi/v1/` prefix and decorates 409 conflicts as
+	// `err.conflict`; the ui kit owns the branded confirm dialog and toasts.
+	// `apiRaw` resolves to the raw Response (headers intact) for pagination.
+	var api = shared.api.request;
+	var apiRaw = shared.api.raw;
+	var confirmDialog = shared.ui.confirmDialog;
+	var requestConfirm = shared.ui.requestConfirm;
+	// sprintfBdi/sessionExpiredToast originated here (Task B3) but moved to
+	// ui.js (Task B5) once other islands (interviews.js) needed them too —
+	// aliased under their original names so none of this file's existing
+	// call sites (handleMoveConflict, detailsConflictMessage, Board/List/
+	// EditForm's onError) needed to change.
+	var sprintfBdi = shared.ui.sprintfBdi;
+	var sessionExpiredToast = shared.ui.sessionExpiredToast;
+
+	// Hard safety cap on how many pages load() will hydrate beyond the first
+	// (10 pages * 100/page = 1000 applications). A board that large needs a
+	// job filter — load() shows a dismissible notice when it hits this cap.
+	var MAX_LOAD_PAGES = 10;
+
+	/**
+	 * Back/forward-cache staleness guard (list view only): a move or edit made
+	 * from the Board also stales any List page already frozen in the browser's
+	 * bfcache. `markDirty()` arms a per-tab flag; the list mount (bottom of this
+	 * file) reloads once when it's restored from bfcache with the flag set, then
+	 * clears it. The flag is also cleared unconditionally on every real load, so
+	 * it only ever fires the one reload it's meant for and never loops.
+	 */
+	var DIRTY_FLAG = 'vakanssiPipelineDirty';
+
+	function markDirty() {
+		try {
+			window.sessionStorage.setItem( DIRTY_FLAG, '1' );
+		} catch ( e ) {
+			// Ignore: nothing to persist to (private mode / storage disabled).
+		}
+	}
+
+	try {
+		window.sessionStorage.removeItem( DIRTY_FLAG );
+	} catch ( e ) {
+		// Ignore: nothing to clear.
+	}
+
+	/**
+	 * The candidate profile drawer (rendered as a modal).
+	 */
+	/**
+	 * Extension slot: extra drawer panels contributed via wp.hooks (the Notes
+	 * and Interviews modules use it, and so can an add-on). Each becomes its
+	 * own tab in the drawer workspace.
+	 *
+	 * Returns an array of `{ id, title, node }` descriptors (empty when nothing
+	 * contributes). Modules may contribute either a titled descriptor — the first-party
+	 * shape — or, for backward compatibility, a bare React element, which is
+	 * wrapped under a generic "Details" tab.
+	 *
+	 * Helpers carry `reload` and `setDirty( id, dirty )`. A panel that holds
+	 * unsaved work MUST report it through `setDirty`, or closing the drawer and
+	 * stepping to the next candidate will discard it without asking: the drawer
+	 * cannot see inside a panel's own state, so silence reads as "nothing to lose".
+	 *
+	 * @param {Object} data    Drawer payload.
+	 * @param {Object} helpers Helpers passed to panels (`{ reload, setDirty }`).
+	 * @return {Array} Panel descriptors.
+	 */
+	/**
+	 * Extension slot: compact sections contributed to the identity rail via
+	 * wp.hooks. Rail sections are for small,
+	 * always-relevant metadata widgets — anything with real depth belongs in a
+	 * drawer panel (tab) instead.
+	 *
+	 * @param {Object} data    Drawer payload.
+	 * @param {Object} helpers Helpers passed to sections (e.g. reload).
+	 * @return {Array} `{ id, node }` descriptors (empty when nothing contributes).
+	 */
+	function railSections( data, helpers ) {
+		if ( ! wp.hooks || ! wp.hooks.applyFilters ) {
+			return [];
+		}
+		var sections = wp.hooks.applyFilters( 'vakanssi.pipeline.rail_sections', [], data, helpers );
+		return ( sections || [] ).filter( function ( s ) {
+			return s && s.node;
+		} );
+	}
+
+	/**
+	 * Extension slot: compact controls in the drawer HEADER state strip, for
+	 * always-glanceable application-state widgets that belong beside
+	 * status/rating, never behind a tab. Same `{ id, node }` shape as rail
+	 * sections.
+	 *
+	 * @param {Object} data    Drawer payload.
+	 * @param {Object} helpers Helpers passed to controls (e.g. reload).
+	 * @return {Array} `{ id, node }` descriptors.
+	 */
+	function headerControls( data, helpers ) {
+		if ( ! wp.hooks || ! wp.hooks.applyFilters ) {
+			return [];
+		}
+		var controls = wp.hooks.applyFilters( 'vakanssi.pipeline.header_controls', [], data, helpers );
+		return ( controls || [] ).filter( function ( c ) {
+			return c && c.node;
+		} );
+	}
+
+	/**
+	 * Extension slot: sections in the Details tab. For
+	 * person-level metadata shown alongside the candidate's profile fields. Same
+	 * `{ id, node }` shape as rail sections.
+	 *
+	 * @param {Object} data    Drawer payload.
+	 * @param {Object} helpers Helpers passed to sections (e.g. reload).
+	 * @return {Array} `{ id, node }` descriptors.
+	 */
+	function detailsSections( data, helpers ) {
+		if ( ! wp.hooks || ! wp.hooks.applyFilters ) {
+			return [];
+		}
+		var sections = wp.hooks.applyFilters( 'vakanssi.pipeline.details_sections', [], data, helpers );
+		return ( sections || [] ).filter( function ( s ) {
+			return s && s.node;
+		} );
+	}
+
+	function drawerPanels( data, helpers ) {
+		if ( ! wp.hooks || ! wp.hooks.applyFilters ) {
+			return [];
+		}
+		var panels = wp.hooks.applyFilters( 'vakanssi.pipeline.drawer_panels', [], data, helpers );
+		if ( ! panels || ! panels.length ) {
+			return [];
+		}
+		return panels.map( function ( p, i ) {
+			// Titled descriptor { id, title, node } (first-party) vs. a bare
+			// element (legacy / third-party) — the presence of `.node` tells
+			// them apart since a React element never carries that key.
+			if ( p && p.node ) {
+				// `count` is optional: a panel that reports one gets the same badge
+				// the Activity tab uses. Absent or 0 renders nothing.
+				return { id: p.id || ( 'panel-' + i ), title: p.title || __( 'Details', 'vakanssi' ), count: p.count || null, node: p.node };
+			}
+			return { id: ( p && p.key ) || ( 'panel-' + i ), title: __( 'Details', 'vakanssi' ), node: p };
+		} );
+	}
+
+	/**
+	 * Minimal tab strip for the drawer workspace. Every panel stays mounted —
+	 * inactive ones get the `hidden` attribute — so a panel's in-progress state
+	 * (a half-typed note, an open scheduling form) survives tab switches, which
+	 * a render-prop TabPanel would discard. Keyboard: ←/→ move between tabs.
+	 *
+	 * @param {Object} props { tabs: [{ id, title, count, content }], initial }
+	 * @return {Object} Element.
+	 */
+	/**
+	 * Index of the tab with this id, or 0 when it is absent from this tab set.
+	 *
+	 * @param {Array}  tabs Tab descriptors.
+	 * @param {string} id   Tab id to look for.
+	 * @return {number} Index to open at.
+	 */
+	/**
+	 * Whether wp-admin is rendering right to left.
+	 *
+	 * Used to flip which arrow key means "forward": in RTL the visually-next
+	 * candidate sits to the LEFT, so mapping ArrowRight to next unconditionally
+	 * would step backwards for every he_IL operator.
+	 *
+	 * @return {boolean} True under an RTL locale.
+	 */
+	function isRtlAdmin() {
+		return 'rtl' === ( document.documentElement.getAttribute( 'dir' ) || '' )
+			|| ( document.body && document.body.classList.contains( 'rtl' ) );
+	}
+
+	function tabIndexById( tabs, id ) {
+		if ( ! id ) { return 0; }
+		for ( var i = 0; i < tabs.length; i++ ) {
+			if ( tabs[ i ].id === id ) { return i; }
+		}
+		return 0;
+	}
+
+	function Tabs( props ) {
+		var tabs = props.tabs;
+		var activeState = useState( props.initial || 0 );
+		var active = activeState[ 0 ] < tabs.length ? activeState[ 0 ] : 0;
+		var setActive = activeState[ 1 ];
+
+		// Report by id, never by index: the tab set differs per candidate (Details
+		// appears only when a module contributes a section, optional panels vary
+		// by installed modules and by payload), so an index means nothing to the caller.
+		function goTo( next ) {
+			setActive( next );
+			if ( props.onActiveChange && tabs[ next ] ) {
+				props.onActiveChange( tabs[ next ].id );
+			}
+		}
+
+		function onKeyDown( e ) {
+			var dir = 'ArrowRight' === e.key ? 1 : ( 'ArrowLeft' === e.key ? -1 : 0 );
+			if ( ! dir ) { return; }
+			e.preventDefault();
+			var next = ( active + dir + tabs.length ) % tabs.length;
+			goTo( next );
+			var btn = e.currentTarget.querySelectorAll( '.vakanssi-tab' )[ next ];
+			if ( btn ) { btn.focus(); }
+		}
+
+		return el( 'div', { className: 'vakanssi-drawer-workspace' },
+			el( 'div', { className: 'vakanssi-drawer-tabs', role: 'tablist', 'aria-label': __( 'Candidate detail sections', 'vakanssi' ), onKeyDown: onKeyDown },
+				tabs.map( function ( t, i ) {
+					return el( 'button', {
+						key: t.id,
+						type: 'button',
+						role: 'tab',
+						id: 'vakanssi-tab-' + t.id,
+						className: 'vakanssi-tab' + ( i === active ? ' is-active' : '' ),
+						'aria-selected': i === active ? 'true' : 'false',
+						'aria-controls': 'vakanssi-tabpanel-' + t.id,
+						tabIndex: i === active ? 0 : -1,
+						onClick: function () { goTo( i ); },
+					},
+						t.title,
+						t.count ? el( 'span', { className: 'vakanssi-tab-count' }, t.count ) : null
+					);
+				} )
+			),
+			tabs.map( function ( t, i ) {
+				return el( 'div', {
+					key: t.id,
+					role: 'tabpanel',
+					id: 'vakanssi-tabpanel-' + t.id,
+					className: 'vakanssi-tabpanel',
+					'aria-labelledby': 'vakanssi-tab-' + t.id,
+					hidden: i !== active,
+				}, t.content );
+			} )
+		);
+	}
+
+	/**
+	 * A drawer empty-state card: a dashed placeholder that holds the space when a
+	 * section has no data, instead of the section vanishing. Admin-toned echo of
+	 * the front-end `.vakanssi-jobs-empty` pattern.
+	 *
+	 * @param {string} title Short heading.
+	 * @param {string} sub   One-line explanation.
+	 * @return {Object} Element.
+	 */
+	function emptyState( title, sub ) {
+		return el( 'div', { className: 'vakanssi-empty' },
+			el( 'span', { className: 'vakanssi-empty-title' }, title ),
+			sub ? el( 'span', { className: 'vakanssi-empty-sub' }, sub ) : null
+		);
+	}
+
+	/**
+	 * Small inline stroke icons for the identity rail contact rows (never emoji,
+	 * so they render and theme consistently). Decorative — the adjacent text
+	 * carries the meaning.
+	 *
+	 * @param {string} d Path data.
+	 * @return {Object} SVG element.
+	 */
+	function railIcon( d ) {
+		return el( 'svg', {
+			className: 'vakanssi-icon',
+			viewBox: '0 0 24 24',
+			width: 15,
+			height: 15,
+			fill: 'none',
+			stroke: 'currentColor',
+			strokeWidth: 1.7,
+			strokeLinecap: 'round',
+			strokeLinejoin: 'round',
+			'aria-hidden': 'true',
+			focusable: 'false',
+			// fill on each path, not only the <svg>: a presentation attribute
+			// loses to any stylesheet `svg { fill: … }` rule, which painted
+			// closed paths (mail/phone/pin) as solid shapes.
+		}, d.split( '|' ).map( function ( seg, i ) { return el( 'path', { key: i, d: seg, fill: 'none' } ); } ) );
+	}
+
+	var ICON_MAIL = 'M3 5h18v14H3z|m3 7 9 6 9-6';
+	var ICON_PHONE = 'M4 4h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 2 6a2 2 0 0 1 2-2z';
+	var ICON_PIN = 'M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z|M12 12.4a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8z';
+	var ICON_LINK = 'M11 5.5 12.5 4a4 4 0 0 1 5.7 5.7L16.5 11.2|M13 18.5 11.5 20a4 4 0 0 1-5.7-5.7L7.5 12.8|M9 15l6-6';
+
+	/**
+	 * Inline edit form for contact details + source (drawer edit mode).
+	 *
+	 * Contact fields live on the shared candidate row — the hint below the
+	 * fields says so honestly. Errors from the REST route render next to the
+	 * email field when email-related, else above the buttons.
+	 *
+	 * `save()` only ever POSTs the fields that differ from `props.original`
+	 * (dirtyDetailFields() — the seed values Profile.startEdit() snapshotted
+	 * when this edit session began) plus `expected_details_version`, the
+	 * optimistic-concurrency precondition ApplicationDetailsService::update()
+	 * checks against the live row. A stale write comes back as a 409
+	 * (`err.conflict`) instead of silently reverting whatever a teammate
+	 * changed on a field this form never touched; the resulting banner
+	 * offers a field-scoped last-write-wins override ("Save my changes", no
+	 * precondition — still only the fields THIS form actually changed) or
+	 * discarding this form's edits for the teammate's fresh values
+	 * ("Discard mine and load theirs").
+	 *
+	 * The save is tied to the record it was fired for, through the parent's
+	 * request sequence (`currentSeq()` / `isCurrentRequest()` — Profile's
+	 * `reqSeqRef` idiom). Unmounting is NOT that guard: `resetForApplication()`
+	 * does call `exitEdit()`, so this component is gone by the time a slow save
+	 * answers, but the promise closure still holds the parent's `onSaved`, whose
+	 * `setData()` is a stable setter on a Profile that never remounted. Without
+	 * the sequence check a save fired for one candidate repainted the NEXT
+	 * candidate's open drawer with the first one's title, contact details and CV
+	 * links.
+	 *
+	 * @param {Object} props { id, form, original, detailsVersion, currentSeq(), isCurrentRequest(seq), onChange(key,value), onCancel(), onSaved(payload), onDiscardConflict(current) }
+	 * @return {Object} Element.
+	 */
+	function EditForm( props ) {
+		var savingState = useState( false );
+		var saving = savingState[ 0 ];
+		var setSaving = savingState[ 1 ];
+
+		var errorState = useState( null );
+		var error = errorState[ 0 ];
+		var setError = errorState[ 1 ];
+
+		// A still-open 409 conflict from the last save attempt — { name,
+		// current } or null. `name` is the attributed teammate's display name
+		// (best-effort — see AbstractController::conflict_response() — so may
+		// be null); `current` is the fresh drawer payload the 409 carried,
+		// the same shape Profile.load() consumes.
+		var conflictState = useState( null );
+		var conflict = conflictState[ 0 ];
+		var setConflict = conflictState[ 1 ];
+
+		function field( key, label, type, full ) {
+			var id = 'vakanssi-edit-' + key;
+			return el( 'p', { className: 'vakanssi-edit-field' + ( full ? ' vakanssi-edit-field--full' : '' ) },
+				el( 'label', { htmlFor: id }, label ),
+				el( 'input', {
+					id: id,
+					type: type || 'text',
+					value: props.form[ key ],
+					onChange: function ( e ) { props.onChange( key, e.target.value ); },
+				} ),
+				error && 'email' === key && error.isEmail
+					? el( 'span', { className: 'vakanssi-edit-error', role: 'alert' }, error.message )
+					: null
+			);
+		}
+
+		function countrySelect() {
+			var id = 'vakanssi-edit-country';
+			var countries = settings.countries || {};
+			var options = [ el( 'option', { key: '_none', value: '' }, __( 'No country', 'vakanssi' ) ) ];
+			Object.keys( countries ).forEach( function ( code ) {
+				options.push( el( 'option', { key: code, value: code }, countries[ code ] ) );
+			} );
+			return el( 'p', { className: 'vakanssi-edit-field vakanssi-edit-field--full' },
+				el( 'label', { htmlFor: id }, __( 'Country', 'vakanssi' ) ),
+				el( 'select', {
+					id: id,
+					value: props.form.country || '',
+					onChange: function ( e ) { props.onChange( 'country', e.target.value ); },
+				}, options )
+			);
+		}
+
+		/**
+		 * POST the fields that differ from `props.original` — see
+		 * dirtyDetailFields(). `withPrecondition` false is the conflict
+		 * banner's "Save my changes" last-write-wins override: the user has
+		 * already SEEN a teammate's fresher values (the banner) and chosen to
+		 * overwrite anyway, so this retry omits `expected_details_version` and
+		 * can't 409 again on the same stale token — but it still only ever
+		 * sends the fields THIS form actually changed, so it can't clobber
+		 * some OTHER field the same teammate touched.
+		 *
+		 * @param {boolean} [withPrecondition] Attach expected_details_version. Default true.
+		 * @return {void}
+		 */
+		function doSave( withPrecondition ) {
+			var data = dirtyDetailFields( props.form, props.original );
+			if ( ! Object.keys( data ).length ) {
+				// Frozen behavior: nothing actually changed, so just close the
+				// form — identical to what Cancel does when nothing is dirty
+				// (no request, no confirm).
+				props.onCancel();
+				return;
+			}
+
+			setSaving( true );
+			setError( null );
+			// Clear any stale banner up front: either this retry succeeds (the
+			// banner's job is done) or a genuinely new conflict repopulates it
+			// below — either way the stale one must not linger through the
+			// in-flight request.
+			setConflict( null );
+
+			if ( false !== withPrecondition ) {
+				data.expected_details_version = props.detailsVersion;
+			}
+
+			// Captured before the request, checked in BOTH halves — see the
+			// component docblock and Profile.isCurrentRequest().
+			var seq = props.currentSeq();
+
+			api( 'applications/' + props.id + '/details', { method: 'POST', data: data } )
+				.then( function ( payload ) {
+					// `saving` is this form's OWN state, and this form is torn
+					// down with the record it was opened on, so clearing it can
+					// never reach another candidate's drawer — unlike Profile's
+					// shared fileBusy, which is exactly why uploadFile/removeFile
+					// return BEFORE clearing theirs. Clearing it ahead of the
+					// guard matters because the sequence is also bumped by an
+					// ordinary same-record load() (a rail action's error
+					// recovery, or a banner's Refresh action): the save is
+					// then correctly dropped, but the button must not be left
+					// spinning with nothing to resolve it.
+					setSaving( false );
+					if ( ! props.isCurrentRequest( seq ) ) { return; }
+					props.onSaved( payload );
+				} )
+				.catch( function ( err ) {
+					setSaving( false );
+					if ( ! props.isCurrentRequest( seq ) ) { return; }
+
+					if ( err && err.conflict ) {
+						setConflict( {
+							name: ( err.conflict.changedBy && err.conflict.changedBy.name ) || null,
+							current: err.conflict.current,
+						} );
+						return;
+					}
+
+					if ( err && err.sessionExpired ) {
+						sessionExpiredToast();
+						return;
+					}
+
+					var code = err && err.code ? err.code : '';
+					setError( {
+						message: err && err.message ? err.message : __( 'Could not save the changes.', 'vakanssi' ),
+						isEmail: 'vakanssi_email_conflict' === code || 'vakanssi_invalid_email' === code,
+					} );
+				} );
+		}
+
+		function save() {
+			doSave( true );
+		}
+
+		return el( 'div', { className: 'vakanssi-drawer-editform' },
+			// A stale-details conflict (409): a teammate changed the shared
+			// candidate row while this form was open. Sits above the grid
+			// it's warning about — same idiom as the drawer's move-conflict
+			// banner (handleMoveConflict) under the stage bar.
+			conflict
+				? el( shared.ui.Banner, {
+					tone: 'warning',
+					role: 'alert',
+					actions: [
+						{
+							label: __( 'Save my changes', 'vakanssi' ),
+							variant: 'primary',
+							onClick: function () { doSave( false ); },
+						},
+						{
+							label: __( 'Discard mine and load theirs', 'vakanssi' ),
+							onClick: function () { props.onDiscardConflict( conflict.current ); },
+						},
+					],
+				}, detailsConflictMessage( conflict.name ) )
+				: null,
+			// Two-up field grid (name/contact pairs) that collapses to one column
+			// on narrow screens; Source spans the full width as the odd field.
+			el( 'div', { className: 'vakanssi-edit-grid' },
+				field( 'first_name', __( 'First name', 'vakanssi' ) ),
+				field( 'last_name', __( 'Last name', 'vakanssi' ) ),
+				field( 'email', __( 'Email', 'vakanssi' ), 'email' ),
+				field( 'phone', __( 'Phone', 'vakanssi' ), 'tel' ),
+				field( 'source', __( 'Source', 'vakanssi' ), 'text', true ),
+				settings.enableLinkedin ? field( 'linkedin_url', __( 'LinkedIn URL', 'vakanssi' ), 'url', true ) : null,
+				countrySelect()
+			),
+			el( 'p', { className: 'vakanssi-edit-hint' }, __( 'Contact details apply to this candidate everywhere.', 'vakanssi' ) ),
+			error && ! error.isEmail
+				? el( 'p', { className: 'vakanssi-edit-error', role: 'alert' }, error.message )
+				: null,
+			el( 'p', null,
+				el( Button, { variant: 'primary', isSmall: true, isBusy: saving, disabled: saving, onClick: save }, __( 'Save', 'vakanssi' ) ),
+				el( Button, { variant: 'secondary', isSmall: true, style: { marginInlineStart: '6px' }, onClick: props.onCancel }, __( 'Cancel', 'vakanssi' ) )
+			)
+		);
+	}
+
+	function Profile( props ) {
+		var state = useState( null );
+		var data = state[ 0 ];
+		var setData = state[ 1 ];
+
+		/**
+		 * Invalidates responses belonging to an application this drawer has left.
+		 *
+		 * Profile never remounts across an id change, so a request fired for
+		 * candidate A resolves happily into candidate B's open drawer: a slow GET
+		 * repainted A's rail, CV links and timeline under B's id, and an in-flight
+		 * file, resend or send response spliced A's payload into B. The first is a
+		 * PII disclosure (A's CV download links, shown on B), the rest are writes
+		 * aimed at the wrong record.
+		 *
+		 * Bumped by every load() and by every id change, so anything captured
+		 * before the swap can tell that it is stale. Same idiom as the Board's
+		 * `loadSeqRef`.
+		 */
+		var reqSeqRef = useRef( 0 );
+
+		/**
+		 * The tab this operator was last working in, kept BY ID and deliberately
+		 * excluded from resetForApplication().
+		 *
+		 * Swapping applications unmounts the whole drawer body (data goes null, so
+		 * the Spinner replaces it), which resets the tab strip to Overview. That is
+		 * survivable when jumping to a related application now and then; it is not
+		 * survivable once an operator is stepping through a queue, where it would
+		 * cost two clicks per candidate to get back to the tab they are working in.
+		 * This is a view preference, not application data, so it rides across.
+		 */
+		var lastTabState = useState( '' );
+		var lastTabId = lastTabState[ 0 ];
+		var setLastTabId = lastTabState[ 1 ];
+
+		/**
+		 * True when the caller's captured sequence is still the current one.
+		 *
+		 * @param {number} seq Value of `reqSeqRef.current` when the request began.
+		 * @return {boolean} Whether the response may still be applied.
+		 */
+		function isCurrentRequest( seq ) {
+			return seq === reqSeqRef.current;
+		}
+
+		// Transient "Moved to <stage>" confirmation. The Board sets
+		// props.movedStageId/Name after a *confirmed* move (so the lost/won
+		// email-confirm path can't flash it early); it auto-clears after 4s.
+		var movedNoticeState = useState( '' );
+		var moved = movedNoticeState[ 0 ];
+		var setMoved = movedNoticeState[ 1 ];
+		useEffect( function () {
+			if ( ! props.movedStageId ) {
+				// Includes the swap case: the host zeroes movedStageId the moment
+				// the drawer opens a different application. Returning without
+				// clearing left the PREVIOUS candidate's "Moved to <stage>" banner
+				// pinned over the new one, with no timer left to retire it.
+				setMoved( '' );
+				return undefined;
+			}
+			setMoved( props.movedStageName || '' );
+			var timer = setTimeout( function () { setMoved( '' ); }, 4000 );
+			return function () { clearTimeout( timer ); };
+			// props.id is in the deps for the rare commit where the id changes while
+			// movedStageId happens to hold the same non-zero value.
+		}, [ props.movedStageId, props.id ] );
+
+		// The host's latest server-known stage for THIS app (a confirmed move's
+		// response, or a conflict's fresh GET), adopted into the drawer's own
+		// payload so the stage bar and the next move's CAS precondition read
+		// the same, current value. Keyed on `seq`, not the stage id, so moving
+		// back to a stage it was in before still applies. A later drawer GET
+		// or save simply overwrites it with fresher data.
+		var knownStageSeq = props.knownStage ? props.knownStage.seq : 0;
+		// The latest value, readable from inside an in-flight GET's callback.
+		var knownStageRef = useRef( null );
+		knownStageRef.current = props.knownStage || null;
+
+		/**
+		 * A drawer payload with the host's server-known stage (and status, which
+		 * a move into a won/lost stage changes too) applied, or the payload
+		 * itself when there is nothing newer to apply.
+		 *
+		 * @param {Object|null} payload Drawer payload.
+		 * @param {Object|null} known   { id, stageId, status, seq }.
+		 * @return {Object|null} Payload.
+		 */
+		function withKnownStage( payload, known ) {
+			if ( ! payload || ! payload.application || ! known || payload.application.id !== known.id ) {
+				return payload;
+			}
+			var patch = {};
+			if ( payload.application.stage_id !== known.stageId ) {
+				patch.stage_id = known.stageId;
+			}
+			if ( known.status && payload.application.status !== known.status ) {
+				patch.status = known.status;
+			}
+			if ( ! Object.keys( patch ).length ) {
+				return payload;
+			}
+			return Object.assign( {}, payload, { application: Object.assign( {}, payload.application, patch ) } );
+		}
+
+		useEffect( function () {
+			var known = props.knownStage;
+			if ( ! known || known.id !== props.id ) {
+				return;
+			}
+			setData( function ( cur ) {
+				return withKnownStage( cur, known );
+			} );
+			// eslint-disable-next-line react-hooks/exhaustive-deps
+		}, [ knownStageSeq, props.id ] );
+
+		var previewState = useState( {} );
+		var previews = previewState[ 0 ];
+		var setPreviews = previewState[ 1 ];
+
+		function togglePreview( fileId ) {
+			var next = Object.assign( {}, previews );
+			next[ fileId ] = ! next[ fileId ];
+			setPreviews( next );
+		}
+
+		var editState = useState( null ); // null = viewing; object = edit-form values.
+		var form = editState[ 0 ];
+		var setForm = editState[ 1 ];
+
+		// The seed values startEdit() took when this edit session began — the
+		// dirty-diff baseline EditForm.save() compares the live `form`
+		// against (dirtyDetailFields()), so it posts only genuinely changed
+		// fields and never a field this form never touched (which a teammate
+		// may be concurrently editing). Kept as its own snapshot rather than
+		// re-derived from `data` on demand, so a background `data` refresh
+		// can't move the baseline out from under an in-progress edit either —
+		// same reasoning as `form` living apart from `data` in the first place.
+		var originalState = useState( null );
+		var original = originalState[ 0 ];
+		var setOriginal = originalState[ 1 ];
+
+		function startEdit() {
+			var seed = {
+				first_name: ( data.candidate && data.candidate.first_name ) || '',
+				last_name: ( data.candidate && data.candidate.last_name ) || '',
+				email: ( data.candidate && data.candidate.email ) || '',
+				phone: ( data.candidate && data.candidate.phone ) || '',
+				source: data.application.source || '',
+				linkedin_url: ( data.meta && data.meta.linkedin_url ) || '',
+				country: ( data.meta && data.meta.country ) || '',
+			};
+			setForm( seed );
+			setOriginal( seed );
+		}
+
+		// Leaves edit mode and drops the dirty-diff baseline together — the
+		// only places `form` is ever cleared (here, and EditForm's onSaved
+		// below) go through this, so `form`/`original` can never drift out of
+		// lockstep.
+		function exitEdit() {
+			setForm( null );
+			setOriginal( null );
+		}
+
+		function isDirty() {
+			if ( ! form || ! data ) { return false; }
+			return form.first_name !== ( ( data.candidate && data.candidate.first_name ) || '' )
+				|| form.last_name !== ( ( data.candidate && data.candidate.last_name ) || '' )
+				|| form.email !== ( ( data.candidate && data.candidate.email ) || '' )
+				|| form.phone !== ( ( data.candidate && data.candidate.phone ) || '' )
+				|| form.source !== ( data.application.source || '' )
+				|| form.linkedin_url !== ( ( data.meta && data.meta.linkedin_url ) || '' )
+				|| form.country !== ( ( data.meta && data.meta.country ) || '' );
+		}
+
+		/**
+		 * Whether the composer holds real text. An empty `{subject:'',body:''}` is
+		 * just an opened composer, not a draft: confirming on that would nag
+		 * everyone who clicks "Send email" and changes their mind.
+		 */
+		function composeDirty() {
+			return !! ( compose && ( compose.subject.trim() || compose.body.trim() ) );
+		}
+
+		/**
+		 * Unsaved work living inside extension panels, keyed by panel id.
+		 *
+		 * A panel owns its own state, so the drawer cannot inspect it: the panel
+		 * reports instead, through the `setDirty` helper handed to the
+		 * `drawer_panels` filter. Held in a ref rather than state because it is
+		 * read only at the moment somebody tries to leave, and re-rendering the
+		 * whole drawer on every keystroke inside a panel would be absurd.
+		 *
+		 * Without this, requestLeave() protected only the drawer's OWN edit form
+		 * and composer, so stepping to the next candidate with a half-filled
+		 * panel form threw it away in silence. Cleared by resetForApplication(),
+		 * since panels remount for the new application with no state at all.
+		 */
+		var panelDirtyRef = useRef( {} );
+
+		/**
+		 * Handed to extension panels so they can declare unsaved work.
+		 *
+		 * @param {string}  id    Panel id.
+		 * @param {boolean} dirty Whether the panel holds unsaved changes.
+		 * @return {void}
+		 */
+		function setPanelDirty( id, dirty ) {
+			if ( ! id ) { return; }
+			if ( dirty ) {
+				panelDirtyRef.current[ id ] = true;
+			} else {
+				delete panelDirtyRef.current[ id ];
+			}
+		}
+
+		function panelsDirty() {
+			for ( var id in panelDirtyRef.current ) {
+				if ( panelDirtyRef.current[ id ] ) { return true; }
+			}
+			return false;
+		}
+
+		function hasUnsavedWork() {
+			return ( !! form && isDirty() ) || composeDirty() || panelsDirty();
+		}
+
+		/**
+		 * Gate anything that abandons the application on screen: closing the
+		 * drawer, and jumping to another application from Candidate history.
+		 *
+		 * Both used to bypass this. Closing only ever guarded the contact form, so
+		 * a long unsent message was lost in silence; and the history links guarded
+		 * nothing at all, which is how a half-typed edit or message survived the
+		 * swap and was then written to, or sent to, the NEXT candidate.
+		 *
+		 * @param {Function} next What to do once there is nothing left to lose.
+		 */
+		function requestLeave( next ) {
+			if ( ! hasUnsavedWork() ) {
+				next();
+				return;
+			}
+			var editing = !! form && isDirty();
+			var drafting = composeDirty();
+			var message = __( 'Discard unsaved changes?', 'vakanssi' );
+			if ( editing && drafting ) {
+				message = __( 'Discard your unsaved changes and your unsent message?', 'vakanssi' );
+			} else if ( drafting ) {
+				message = __( 'Discard the message you have not sent yet?', 'vakanssi' );
+			}
+			requestConfirm( setConfirmPending, {
+				message: message,
+				confirmLabel: __( 'Discard', 'vakanssi' ),
+				cancelLabel: __( 'Keep editing', 'vakanssi' ),
+				isDestructive: true,
+				onConfirm: next,
+			} );
+		}
+
+		function requestClose() {
+			requestLeave( function () { props.onClose(); } );
+		}
+
+		function load() {
+			reqSeqRef.current += 1;
+			var mySeq = reqSeqRef.current;
+			// A move that commits while this GET is in flight is pushed by the
+			// host before (or after) the GET lands. Only a push NEWER than this
+			// request is applied on top of its payload: the GET may have read
+			// the row before that move committed. An older push is already
+			// reflected in what the GET read.
+			var startKnownSeq = knownStageRef.current ? knownStageRef.current.seq : 0;
+			api( 'applications/' + props.id )
+				.then( function ( payload ) {
+					if ( ! isCurrentRequest( mySeq ) ) { return; }
+					var known = knownStageRef.current;
+					setData( known && known.seq > startKnownSeq ? withKnownStage( payload, known ) : payload );
+					// D3: the server marks the application "viewed" (clearing
+					// is_new) inside THIS GET (ViewTracker), so this is the point
+					// where the host's own is_new marker should clear too — not
+					// optimistically when the drawer opens, which left the client
+					// dot cleared even if this request then failed.
+					if ( props.onViewed ) {
+						props.onViewed( props.id );
+					}
+				} )
+				.catch( function () {
+					if ( ! isCurrentRequest( mySeq ) ) { return; }
+					setData( false );
+				} );
+		}
+
+		/**
+		 * Drop every scrap of the previous application's session.
+		 *
+		 * Profile is rendered by both hosts with no `key`, so it does NOT remount
+		 * when the open application changes: only `props.id` changes under it.
+		 * Clearing `data` alone left the edit form, its dirty baseline, the message
+		 * draft and any open confirm pointing at the previous candidate while every
+		 * write path behind them (details/, emails/, files/, DELETE) had already
+		 * switched to the new id. Typing into Edit details, jumping to a related
+		 * application and pressing Save wrote one person's contact details onto
+		 * another's record, with no warning and nothing to undo it.
+		 *
+		 * Nothing here legitimately survives an id change. All of it runs inside one
+		 * effect, so React batches it and the drawer never paints a half-reset frame.
+		 */
+		function resetForApplication() {
+			reqSeqRef.current += 1;
+			setData( null );
+			// Panels remount for the new application with no state, so anything
+			// they had declared belongs to the candidate just left.
+			panelDirtyRef.current = {};
+			exitEdit();
+			setCompose( null );
+			setSending( false );
+			setPreviews( {} );
+			setActionErr( '' );
+			setFileErr( '' );
+			setFileBusy( false );
+			setConfirmPending( null );
+		}
+
+		// Error-recovery calls to load() go direct (not through this effect), so
+		// they still revert silently without a spinner flash.
+		useEffect( function () {
+			resetForApplication();
+			load();
+		}, [ props.id ] );
+
+		// ---- Rating + withdraw/reopen -------------------------------------
+		var actionErrState = useState( '' ); // rail-level error for the lightweight rating/status writes.
+		var actionErr = actionErrState[ 0 ];
+		var setActionErr = actionErrState[ 1 ];
+		var confirmPendingState = useState( null ); // Pending Modal confirm, or null.
+		var confirmPending = confirmPendingState[ 0 ];
+		var setConfirmPending = confirmPendingState[ 1 ];
+
+		function patchApplication( fields ) {
+			setData( function ( cur ) {
+				return cur ? Object.assign( {}, cur, { application: Object.assign( {}, cur.application, fields ) } ) : cur;
+			} );
+			markDirty();
+		}
+
+		// Both of the lightweight rail writes recover by calling load() — and
+		// load() bumps reqSeqRef itself. So an UNGUARDED stale recovery is worse
+		// than a stale error message: it invalidates every request legitimately
+		// in flight for the candidate now on screen (stranding their drawer on
+		// its spinner), and then re-fetches the candidate the drawer already
+		// left, straight over the top of them. The guard therefore has to come
+		// before the load(), not just before the setState.
+		function setRating( n ) {
+			var next = ( ( data.application.rating || 0 ) === n ) ? 0 : n; // click the current top star to clear
+			setActionErr( '' );
+			// The optimistic patch runs before the request, so only the failure
+			// path can land on the wrong record.
+			patchApplication( { rating: next } );
+			var seq = reqSeqRef.current;
+			api( 'applications/' + props.id + '/rating', { method: 'POST', data: { rating: next } } )
+				// Revert to server truth AND tell the user, so a failed star-click
+				// doesn't just silently snap back with no explanation.
+				.catch( function ( err ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setActionErr( ( err && err.message ) || __( 'The rating could not be saved.', 'vakanssi' ) );
+					load();
+				} );
+		}
+
+		function setStatus( action ) {
+			setActionErr( '' );
+			var seq = reqSeqRef.current;
+			api( 'applications/' + props.id + '/status', { method: 'POST', data: { action: action } } )
+				.then( function ( res ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					patchApplication( { status: res.status } );
+				} )
+				.catch( function ( err ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setActionErr( ( err && err.message ) || __( 'The status could not be updated.', 'vakanssi' ) );
+					load();
+				} );
+		}
+
+		// `to` is the server's answer for where a resend of THIS row would
+		// actually go (timeline `resend_to`), which for a candidate email is
+		// their address as it stands today, not the address on the row. This
+		// used to promise "the same recipient" while the server deliberately
+		// resolved a different one, which is the whole point of the affordance
+		// after somebody corrects a mistyped address. Falls back to the vaguer
+		// wording only when the server could not resolve a target.
+		function resendEmail( emailId, to ) {
+			requestConfirm( setConfirmPending, {
+				message: to
+					? sprintf( /* translators: %s: recipient email address. */ __( 'Resend this email to %s?', 'vakanssi' ), to )
+					: __( 'Resend this email?', 'vakanssi' ),
+				confirmLabel: __( 'Resend', 'vakanssi' ),
+				onConfirm: function () {
+					setActionErr( '' );
+					var seq = reqSeqRef.current;
+					api( 'applications/' + props.id + '/emails/' + emailId + '/resend', { method: 'POST' } )
+						.then( function ( res ) {
+							if ( ! isCurrentRequest( seq ) ) { return; }
+							if ( res && res.timeline ) {
+								setData( function ( cur ) { return cur ? Object.assign( {}, cur, { timeline: res.timeline } ) : cur; } );
+							}
+							markDirty();
+						} )
+						.catch( function ( err ) {
+							if ( ! isCurrentRequest( seq ) ) { return; }
+							setActionErr( ( err && err.message ) || __( 'Could not resend the email.', 'vakanssi' ) );
+						} );
+				},
+			} );
+		}
+
+		// Ad-hoc message composer (Activity tab).
+		var composeState = useState( null ); // null, or { subject, body }.
+		var compose = composeState[ 0 ];
+		var setCompose = composeState[ 1 ];
+		var sendingState = useState( false );
+		var sending = sendingState[ 0 ];
+		var setSending = sendingState[ 1 ];
+
+		function sendCustomEmail() {
+			if ( ! compose || ! compose.subject.trim() || ! compose.body.trim() ) { return; }
+			setSending( true );
+			var seq = reqSeqRef.current;
+			api( 'applications/' + props.id + '/emails', { method: 'POST', data: { subject: compose.subject, body: compose.body } } )
+				.then( function ( res ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setSending( false );
+					setCompose( null );
+					if ( res && res.timeline ) {
+						setData( function ( cur ) { return cur ? Object.assign( {}, cur, { timeline: res.timeline } ) : cur; } );
+					}
+					markDirty();
+				} )
+				.catch( function ( err ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setSending( false );
+					setActionErr( ( err && err.message ) || __( 'Could not send the message.', 'vakanssi' ) );
+				} );
+		}
+
+		function ratingWidget() {
+			var current = data.application.rating || 0;
+			// `canRate` (EVALUATE_APPLICATION) is what the /rating route
+			// requires; `canEdit` is a different capability that the Hiring
+			// Manager role does not hold.
+			if ( ! settings.canRate ) {
+				return el( 'span', { className: 'vakanssi-rate' },
+					el( 'span', { className: 'vakanssi-rate-label' }, __( 'Team rating', 'vakanssi' ) ),
+					stars( current ) );
+			}
+			var buttons = [];
+			for ( var n = 1; n <= 4; n++ ) {
+				buttons.push( ( function ( v ) {
+					return el( 'button', {
+						key: v,
+						type: 'button',
+						className: 'vakanssi-rate-star' + ( v <= current ? ' is-on' : '' ),
+						'aria-label': sprintf( /* translators: %d: star value. */ __( 'Rate %d of 4', 'vakanssi' ), v ),
+						'aria-pressed': v <= current,
+						onClick: function () { setRating( v ); },
+					}, v <= current ? '★' : '☆' );
+				}( n ) ) );
+			}
+			return el( 'span', { className: 'vakanssi-rate', role: 'group', 'aria-label': __( 'Team rating', 'vakanssi' ) },
+				// Named on screen, not only to a screen reader. This is ONE shared
+				// field anyone with edit rights overwrites; unlabelled, it can be
+				// read as a formal assessment when it is a quick triage marker.
+				el( 'span', { className: 'vakanssi-rate-label' }, __( 'Team rating', 'vakanssi' ) ),
+				buttons );
+		}
+
+		// ---- Backend CV attach / remove -----------------------------------
+		var fileBusyState = useState( false );
+		var fileBusy = fileBusyState[ 0 ];
+		var setFileBusy = fileBusyState[ 1 ];
+		var fileErrState = useState( '' );
+		var fileErr = fileErrState[ 0 ];
+		var setFileErr = fileErrState[ 1 ];
+
+		// Merge a fresh { files } payload into the drawer state without a full
+		// reload; the List row's CV column is now stale, so arm the bfcache guard.
+		function applyFiles( payload ) {
+			setData( function ( cur ) {
+				return cur ? Object.assign( {}, cur, { files: ( payload && payload.files ) || [] } ) : cur;
+			} );
+			markDirty();
+		}
+
+		function uploadFile( e ) {
+			var input = e.target;
+			var chosen = input.files && input.files[ 0 ];
+			if ( ! chosen ) { return; }
+			setFileErr( '' );
+			setFileBusy( true );
+			var body = new FormData();
+			body.append( 'file', chosen );
+			var seq = reqSeqRef.current;
+			api( 'applications/' + props.id + '/files', { method: 'POST', body: body } )
+				.then( function ( payload ) {
+					// A CV list is the worst thing to splice into the wrong drawer:
+					// the response carries per-file download links.
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setFileBusy( false );
+					input.value = '';
+					applyFiles( payload );
+				} )
+				.catch( function ( err ) {
+					if ( ! isCurrentRequest( seq ) ) { return; }
+					setFileBusy( false );
+					input.value = '';
+					setFileErr( ( err && err.message ) || __( 'The file could not be attached.', 'vakanssi' ) );
+				} );
+		}
+
+		function removeFile( fileId, filename ) {
+			requestConfirm( setConfirmPending, {
+				message: sprintf( /* translators: %s: file name. */ __( 'Remove “%s”? This permanently deletes the file.', 'vakanssi' ), filename ),
+				confirmLabel: __( 'Remove file', 'vakanssi' ),
+				isDestructive: true,
+				onConfirm: function () {
+					setFileErr( '' );
+					setFileBusy( true );
+					var seq = reqSeqRef.current;
+					api( 'applications/' + props.id + '/files/' + fileId, { method: 'DELETE' } )
+						.then( function ( payload ) {
+							if ( ! isCurrentRequest( seq ) ) { return; }
+							setFileBusy( false );
+							applyFiles( payload );
+						} )
+						.catch( function ( err ) {
+							if ( ! isCurrentRequest( seq ) ) { return; }
+							setFileBusy( false );
+							setFileErr( ( err && err.message ) || __( 'The file could not be removed.', 'vakanssi' ) );
+						} );
+				},
+			} );
+		}
+
+		// Permanently delete the whole application (destructive, irreversible). The
+		// host (Board or List) removes the card/row and closes the drawer via
+		// onDeleted; the server does the cascade. Gated on canDelete at the button.
+		function deleteApplication() {
+			requestConfirm( setConfirmPending, {
+				message: __( 'Permanently delete this application? This also removes the candidate’s CV, notes, interviews and history for this application, and cannot be undone.', 'vakanssi' ),
+				confirmLabel: __( 'Delete application', 'vakanssi' ),
+				isDestructive: true,
+				onConfirm: function () {
+					setActionErr( '' );
+					// A different shape from the other guarded paths, so it is
+					// guarded differently. The DELETE really did happen, so the
+					// success still has to reach the host or the deleted card
+					// lingers on the board until the next load; what must not
+					// happen is the host acting on whatever id is on screen when
+					// it lands. Hence the id is captured here, next to the
+					// sequence, and the hosts only close the drawer when the id
+					// they are told about is the one they still have open.
+					// The failure has nothing to report about the record on
+					// screen, so it takes the ordinary sequence guard.
+					var seq = reqSeqRef.current;
+					var deletedId = props.id;
+					var onDeleted = props.onDeleted;
+					api( 'applications/' + deletedId, { method: 'DELETE' } )
+						.then( function () {
+							if ( onDeleted ) { onDeleted( deletedId ); }
+						} )
+						.catch( function ( err ) {
+							if ( ! isCurrentRequest( seq ) ) { return; }
+							setActionErr( ( err && err.message ) || __( 'The application could not be deleted.', 'vakanssi' ) );
+						} );
+				},
+			} );
+		}
+
+		// wp.components.Modal takes `headerActions` on every WordPress this plugin
+		// supports (6.6 and later; WordPress 6.4's Modal had no such prop). A Modal
+		// without it drops the prop with no trace. A navigation control cannot
+		// afford that. So render into the header,
+		// then check whether it actually landed, and fall back to a row above the
+		// body if not.
+		var navSlotRef = useRef( null );
+		var navInHeaderState = useState( true );
+		var navInHeader = navInHeaderState[ 0 ];
+		var setNavInHeader = navInHeaderState[ 1 ];
+		useLayoutEffect( function () {
+			if ( ! navInHeader ) { return; }
+			var landed = navSlotRef.current && navSlotRef.current.closest
+				&& navSlotRef.current.closest( '.components-modal__header' );
+			if ( ! landed ) { setNavInHeader( false ); }
+		} );
+
+		// Fresh closures every render, so the document listener reads them through a
+		// ref instead of resubscribing on each one.
+		var navRef = useRef( {} );
+		navRef.current = {
+			onPrev: props.onPrev,
+			onNext: props.onNext,
+			requestLeave: requestLeave,
+			confirmOpen: !! confirmPending,
+		};
+
+		useEffect( function () {
+			function onDocKeyDown( e ) {
+				if ( e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ) { return; }
+				if ( 'ArrowLeft' !== e.key && 'ArrowRight' !== e.key ) { return; }
+
+				// Text entry and the widgets that own the arrows keep them. The tab
+				// strip binds them itself as a standard tablist, so guard on the
+				// element rather than on listener order.
+				var t = e.target;
+				if ( t && t.closest && t.closest( 'input, textarea, select, [contenteditable=""], [contenteditable="true"], [role="tablist"], [role="listbox"], [role="slider"]' ) ) { return; }
+
+				// A stacked dialog owns the keyboard. Counting overlays catches our
+				// own confirm, the move-email confirm (owned by the HOST, so this
+				// component cannot see its state) and any modal a panel opens.
+				if ( navRef.current.confirmOpen ) { return; }
+				if ( document.querySelectorAll( '.components-modal__screen-overlay' ).length > 1 ) { return; }
+
+				var forward = ( 'ArrowRight' === e.key ) !== isRtlAdmin();
+				var go = forward ? navRef.current.onNext : navRef.current.onPrev;
+				if ( ! go ) { return; }
+				e.preventDefault();
+				navRef.current.requestLeave( go );
+			}
+			document.addEventListener( 'keydown', onDocKeyDown );
+			return function () { document.removeEventListener( 'keydown', onDocKeyDown ); };
+		}, [] );
+
+		// Announce the arrival. A Modal title changing while the dialog is already
+		// open is not reliably announced, and the visible "3 of 27" must NOT also be
+		// a live region or it announces twice. Skipped on the first open, which the
+		// dialog itself announces.
+		var announcedRef = useRef( 0 );
+		useEffect( function () {
+			if ( ! data || ! data.application ) { return; }
+			if ( ! announcedRef.current ) { announcedRef.current = props.id; return; }
+			if ( announcedRef.current === props.id ) { return; }
+			announcedRef.current = props.id;
+			if ( ! wp.a11y || ! wp.a11y.speak ) { return; }
+			var name = data.application.candidate_name || __( 'Candidate', 'vakanssi' );
+			wp.a11y.speak(
+				props.navPosition
+					? sprintf( /* translators: 1: candidate name, 2: position, 3: total. */ __( '%1$s, %2$d of %3$d', 'vakanssi' ), name, props.navPosition.index, props.navPosition.total )
+					: name,
+				'polite'
+			);
+		} );
+
+		if ( ! Modal ) {
+			return null;
+		}
+
+		// Extra content for the modal's header, after the stepper.
+		var headerAside = null;
+
+		var body;
+		if ( null === data ) {
+			body = el( Spinner, null );
+		} else if ( false === data ) {
+			body = el( 'div', { className: 'vakanssi-drawer-loaderror' },
+				el( 'p', null, __( 'Could not load this candidate.', 'vakanssi' ) ),
+				el( Button, { variant: 'secondary', isSmall: true, onClick: load }, __( 'Try again', 'vakanssi' ) )
+			);
+		} else {
+			var appliedDate = data.application.created_at
+				? new Date( data.application.created_at.replace( ' ', 'T' ) + 'Z' ).toLocaleDateString()
+				: '—';
+			// Extension slot output computed once: also drives the --single grid
+			// modifier below when no module has anything to add to the right
+			// column.
+			var panels = drawerPanels( data, { reload: load, setDirty: setPanelDirty } );
+			var railExtra = railSections( data, { reload: load } );
+			// Header controls (glanceable application state) go in the header
+			// state strip; details sections go in the Details tab, so the
+			// identity rail stays a compact card and never needs to scroll.
+			var headerExtra = headerControls( data, { reload: load } );
+			var detailsExtra = detailsSections( data, { reload: load } );
+			// Slimmed header line: job title, status and rating now live in the
+			// identity rail, so the subtitle only carries the "when / where".
+			var subtitle = sprintf(
+				/* translators: 1: applied date, 2: source. */
+				__( 'Applied %1$s · via %2$s', 'vakanssi' ),
+				appliedDate,
+				// source_label is the people-facing name ("Careers page" for the
+				// stored `native`); older PHP behind a cached page has only source.
+				data.application.source_label || data.application.source || '—'
+			);
+
+			var pctx = data.related_summary || {};
+			var pTotal = pctx.total || 1;
+			var pCandidateId = ( data.candidate && data.candidate.id ) || data.application.candidate_id || 0;
+			var pBits = [];
+			if ( pTotal > 1 ) {
+				pBits.push( sprintf( /* translators: %d: total applications by this person. */ __( '%d applications', 'vakanssi' ), pTotal ) );
+				if ( pctx.jobs_count > 1 ) {
+					pBits.push( sprintf( /* translators: %d: distinct jobs applied to. */ __( '%d jobs', 'vakanssi' ), pctx.jobs_count ) );
+				}
+				if ( pctx.first_applied ) {
+					pBits.push( sprintf( /* translators: %s: month and year first applied. */ __( 'first applied %s', 'vakanssi' ), monthYear( pctx.first_applied ) ) );
+				}
+			}
+
+			// ---- Identity rail: an always-populated candidate card. Because it
+			// is an identity card rather than a stack of maybe-present blocks, the
+			// left side can never collapse to a couple of stray lines. ----
+			var mono = data.application.monogram;
+			var railEmail = ( data.candidate && data.candidate.email ) || data.application.email || '';
+			var railPhone = ( data.candidate && data.candidate.phone ) || '';
+			var railLinked = ( data.meta && 'string' === typeof data.meta.linkedin_url && /^https?:\/\//.test( data.meta.linkedin_url ) ) ? data.meta.linkedin_url : '';
+			var elig = data.location_eligibility || {};
+			var hasCountry = 'eligible' === elig.status || 'ineligible' === elig.status;
+
+			var rail = el( 'div', { className: 'vakanssi-drawer-rail' },
+				el( 'div', { className: 'vakanssi-rail-head' },
+					( mono && mono.initials )
+						? el( 'span', { className: 'vakanssi-drawer-avatar', 'aria-hidden': 'true', style: { backgroundColor: mono.bg, color: mono.fg } }, mono.initials )
+						: null,
+					el( 'div', { className: 'vakanssi-rail-headtext' },
+						el( 'div', { className: 'vakanssi-rail-name' }, data.application.candidate_name || __( 'Candidate', 'vakanssi' ) ),
+						data.application.job_title ? el( 'div', { className: 'vakanssi-rail-role' },
+							data.application.job_url
+								? el( 'a', { href: data.application.job_url }, data.application.job_title )
+								: data.application.job_title
+						) : null
+					)
+				),
+				el( 'div', { className: 'vakanssi-rail-badges' },
+					el( 'span', { className: 'vakanssi-rail-status vakanssi-status--' + data.application.status }, statusLabel( data.application.status ) ),
+					ratingWidget(),
+					settings.canEdit
+						? ( 'withdrawn' === data.application.status
+							? el( Button, { variant: 'link', isSmall: true, className: 'vakanssi-rail-statusaction', onClick: function () { setStatus( 'reopen' ); } }, __( 'Reopen', 'vakanssi' ) )
+							: el( Button, { variant: 'link', isSmall: true, className: 'vakanssi-rail-statusaction', onClick: function () { setStatus( 'withdraw' ); } }, __( 'Mark withdrawn', 'vakanssi' ) ) )
+						: null
+				),
+				actionErr ? el( 'p', { className: 'vakanssi-rail-error', role: 'alert' }, actionErr ) : null,
+				el( 'ul', { className: 'vakanssi-rail-contact' },
+					el( 'li', null, railIcon( ICON_MAIL ), railEmail
+						? el( 'a', { href: 'mailto:' + railEmail }, railEmail )
+						: el( 'span', { className: 'vakanssi-rail-muted' }, __( 'No email on file', 'vakanssi' ) ) ),
+					railPhone ? el( 'li', null, railIcon( ICON_PHONE ), el( 'a', { href: 'tel:' + railPhone.replace( /[^+\d]/g, '' ) }, railPhone ) ) : null,
+					railLinked ? el( 'li', null, railIcon( ICON_LINK ), el( 'a', { href: railLinked, target: '_blank', rel: 'noopener noreferrer' }, __( 'LinkedIn profile', 'vakanssi' ) ) ) : null,
+					hasCountry ? el( 'li', null, railIcon( ICON_PIN ), el( 'span', null, elig.country_name,
+						'ineligible' === elig.status ? el( 'span', { className: 'vakanssi-rail-flag' }, ' · ' + __( 'outside eligible countries', 'vakanssi' ) ) : null ) ) : null
+				),
+				// Applied date + source live in the header subtitle ("Applied … ·
+				// via …"), so the rail doesn't repeat them — keeping it a compact,
+				// scroll-free identity card.
+				railExtra.map( function ( s, i ) {
+					return el( 'div', { key: s.id || ( 'rail-' + i ), className: 'vakanssi-rail-section' }, s.node );
+				} ),
+				null
+			);
+
+			// ---- Overview tab: cover letter, files (with PDF preview) and the
+			// candidate-history bridge. Each sub-block shows an empty-state card
+			// when it has no data, instead of vanishing. In edit mode the whole
+			// tab becomes the contact edit form. ----
+			var canEditFiles = !! settings.canEdit;
+
+			// Upload control (staff with edit rights): a labelled file input,
+			// shown whether or not a CV is already on file. The accept hint only
+			// filters the dialog — ProtectedStorage validates server-side.
+			var uploadControl = canEditFiles
+				? el( 'div', { className: 'vakanssi-ov-upload' },
+					el( 'label', { className: 'vakanssi-ov-upload-btn' },
+						fileBusy ? el( Spinner, null ) : null,
+						( data.files && data.files.length ) ? __( 'Add file', 'vakanssi' ) : __( 'Upload CV', 'vakanssi' ),
+						el( 'input', {
+							type: 'file',
+							accept: settings.cvAccept || '',
+							disabled: fileBusy,
+							onChange: uploadFile,
+							className: 'screen-reader-text',
+						} )
+					),
+					settings.cvMaxMb
+						? el( 'span', { className: 'vakanssi-ov-upload-hint' }, sprintf( /* translators: %d: max file size in MB. */ __( 'PDF or Word, up to %d MB.', 'vakanssi' ), settings.cvMaxMb ) )
+						: null,
+					fileErr ? el( 'span', { className: 'vakanssi-edit-error', role: 'alert' }, fileErr ) : null
+				)
+				: null;
+
+			var filesNode = ( data.files && data.files.length )
+				? el( Fragment, null,
+					el( 'ul', { className: 'vakanssi-ov-files' },
+						data.files.map( function ( f ) {
+							// Files arrive newest-first. When there is more than one — a
+							// candidate re-applied to correct their attachment — the newest
+							// is the one the recruiter should read, so it is labelled and
+							// the rest are visibly demoted. Two identical-looking rows would
+							// just move the "reviewed the wrong CV" problem, not fix it.
+							var multiple = data.files.length > 1;
+							return el( 'li', {
+								key: f.id,
+								className: 'vakanssi-ov-file' + ( multiple && ! f.is_latest ? ' is-superseded' : '' ),
+							},
+								el( 'a', { href: f.download_url, className: 'vakanssi-ov-file-name' }, f.filename ),
+								multiple && f.is_latest
+									? el( 'span', { className: 'vakanssi-ov-file-badge' }, __( 'Latest', 'vakanssi' ) )
+									: null,
+								( multiple && f.uploaded_at )
+									? el( 'span', { className: 'vakanssi-ov-file-date' }, f.uploaded_at )
+									: null,
+								'application/pdf' === f.mime
+									? el( Button, { variant: 'link', isSmall: true, onClick: function () { togglePreview( f.id ); } }, previews[ f.id ] ? __( 'Hide preview', 'vakanssi' ) : __( 'Preview', 'vakanssi' ) )
+									: null,
+								canEditFiles
+									? el( Button, { variant: 'link', isSmall: true, isDestructive: true, disabled: fileBusy, onClick: function () { removeFile( f.id, f.filename ); } }, __( 'Remove', 'vakanssi' ) )
+									: null
+							);
+						} )
+					),
+					data.files.map( function ( f ) {
+						return 'application/pdf' === f.mime && previews[ f.id ]
+							? el( 'iframe', {
+								key: 'preview-' + f.id,
+								src: f.download_url + '&disposition=inline',
+								className: 'vakanssi-cv-preview',
+								title: f.filename,
+							} )
+							: null;
+					} ),
+					uploadControl
+				)
+				: el( Fragment, null,
+					emptyState(
+						__( 'No CV on file', 'vakanssi' ),
+						canEditFiles ? __( 'Upload one below, or the candidate can attach it when they apply.', 'vakanssi' ) : __( 'This candidate applied without an attachment.', 'vakanssi' )
+					),
+					uploadControl
+				);
+
+			var hasHistory = data.related && data.related.length;
+			var historyHeading = ( hasHistory && data.related_summary )
+				? ( 1 === data.related_summary.count
+					? __( '1 other application', 'vakanssi' )
+					: sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other applications', 'vakanssi' ), data.related_summary.count ) )
+				: __( 'Candidate history', 'vakanssi' );
+			var historyNode = hasHistory
+				? el( 'ul', { className: 'vakanssi-history-list' },
+					data.related.map( function ( r ) {
+						var sameJob = r.job_id === data.application.job_id;
+						return el( 'li', { key: r.id, className: 'vakanssi-history-item' },
+							el( 'button', {
+								type: 'button',
+								className: 'vakanssi-history-link',
+								// Through requestLeave: this abandons the application on
+								// screen exactly as closing does, and used to do it with
+								// no prompt and no reset.
+								onClick: function () {
+									requestLeave( function () {
+										if ( props.onOpenRelated ) { props.onOpenRelated( r.id ); }
+									} );
+								},
+							},
+								el( 'span', { className: 'vakanssi-history-job' },
+									r.job_title || __( '(unspecified)', 'vakanssi' ),
+									sameJob ? el( 'span', { className: 'vakanssi-history-tag' }, __( 'This job', 'vakanssi' ) ) : null
+								),
+								el( 'span', { className: 'vakanssi-history-metaline' },
+									r.stage_name ? r.stage_name + ' · ' : '',
+									el( 'span', { className: 'vakanssi-status vakanssi-status--' + r.status }, statusLabel( r.status ) )
+								)
+							)
+						);
+					} )
+				)
+				: emptyState( __( 'First application', 'vakanssi' ), __( 'No other applications from this person yet.', 'vakanssi' ) );
+
+			var overviewNode = form
+				? el( EditForm, {
+					id: props.id,
+					form: form,
+					original: original,
+					detailsVersion: data.details_version,
+					// EditForm is a sibling, not a child of the request
+					// sequence, so it is handed the two halves of the idiom
+					// rather than the ref: capture at request time, check on
+					// arrival. Both read `reqSeqRef`, which is stable across
+					// renders, so even a closure from a render the drawer has
+					// long left sees the live value.
+					currentSeq: function () { return reqSeqRef.current; },
+					isCurrentRequest: isCurrentRequest,
+					onChange: function ( key, value ) {
+						var next = {};
+						Object.keys( form ).forEach( function ( k ) { next[ k ] = form[ k ]; } );
+						next[ key ] = value;
+						setForm( next );
+					},
+					onCancel: function () {
+						if ( isDirty() ) {
+							requestConfirm( setConfirmPending, {
+								message: __( 'Discard unsaved changes?', 'vakanssi' ),
+								confirmLabel: __( 'Discard', 'vakanssi' ),
+								cancelLabel: __( 'Keep editing', 'vakanssi' ),
+								isDestructive: true,
+								onConfirm: exitEdit,
+							} );
+							return;
+						}
+						exitEdit();
+					},
+					onSaved: function ( payload ) {
+						exitEdit();
+						setData( payload );
+						if ( props.onEdited ) {
+							props.onEdited( payload );
+						}
+					},
+					// The conflict banner's "Discard mine and load theirs": the
+					// 409 already carried the teammate's fresh values (`current`,
+					// the same shape a GET returns) — adopt them and leave edit
+					// mode, same confirm-then-discard shape as Cancel above, just
+					// a distinct message for this specific "whose edits" framing.
+					onDiscardConflict: function ( current ) {
+						requestConfirm( setConfirmPending, {
+							message: __( 'Discard your unsaved changes?', 'vakanssi' ),
+							confirmLabel: __( 'Discard', 'vakanssi' ),
+							cancelLabel: __( 'Keep editing', 'vakanssi' ),
+							isDestructive: true,
+							onConfirm: function () {
+								// A conflict is only ever raised for an application
+								// that still exists, so the server-side re-GET
+								// (AbstractController::conflict_response()) should
+								// always have succeeded — `current` null is the
+								// belt-and-suspenders case where even THAT failed;
+								// fall back to a real reload rather than setting
+								// data to null (which would strand the drawer on
+								// its spinner with no request in flight to resolve it).
+								if ( current ) {
+									setData( current );
+								} else {
+									load();
+								}
+								exitEdit();
+							},
+						} );
+					},
+				} )
+				: el( Fragment, null,
+					el( 'section', { className: 'vakanssi-ov-section' },
+						el( 'h3', null, __( 'Cover letter', 'vakanssi' ) ),
+						( data.meta && data.meta.cover_letter )
+							? el( 'p', { className: 'vakanssi-ov-cover' }, data.meta.cover_letter )
+							: emptyState( __( 'No cover letter', 'vakanssi' ), __( 'This candidate applied without one.', 'vakanssi' ) )
+					),
+					el( 'section', { className: 'vakanssi-ov-section' },
+						el( 'h3', null, __( 'Files', 'vakanssi' ) ),
+						filesNode
+					),
+					el( 'section', { className: 'vakanssi-ov-section' },
+						el( 'h3', null, historyHeading ),
+						historyNode
+					)
+				);
+
+			// ---- Activity tab: the merged audit + email timeline, or an empty
+			// state when there is genuinely nothing logged. ----
+			// "Send email" affordance + inline composer (editors, candidate has an
+			// email, and the Email module is actually on). Without that last
+			// clause the composer was offered on a site that cannot send:
+			// writing a message and pressing Send returned a failure blaming the
+			// mail settings, which were not the problem. The server refuses it
+			// either way; this is what stops it being offered.
+			//
+			// Tested for `false` rather than for truth: an ABSENT flag means
+			// this script is newer than the PHP that localized it (a cached page
+			// mid-upgrade), and hiding a working composer because of that would
+			// be a worse regression than briefly offering one on a site that has
+			// mail switched off, where the server still refuses.
+			var canMessage = settings.canEdit && false !== settings.canEmail
+				&& ( ( data.candidate && data.candidate.email ) || data.application.email );
+			var composeNode = canMessage
+				? ( compose
+					? el( 'div', { className: 'vakanssi-compose' },
+						el( 'input', {
+							type: 'text', className: 'vakanssi-compose-subject',
+							placeholder: __( 'Subject', 'vakanssi' ),
+							'aria-label': __( 'Email subject', 'vakanssi' ),
+							value: compose.subject,
+							onChange: function ( e ) { setCompose( { subject: e.target.value, body: compose.body } ); },
+						} ),
+						el( 'textarea', {
+							className: 'vakanssi-compose-body', rows: 5,
+							placeholder: __( 'Write a message to the candidate…', 'vakanssi' ),
+							'aria-label': __( 'Message to the candidate', 'vakanssi' ),
+							value: compose.body,
+							onChange: function ( e ) { setCompose( { subject: compose.subject, body: e.target.value } ); },
+						} ),
+						el( 'div', { className: 'vakanssi-compose-actions' },
+							el( Button, { variant: 'primary', isSmall: true, isBusy: sending, disabled: sending, onClick: sendCustomEmail }, __( 'Send message', 'vakanssi' ) ),
+							el( Button, { variant: 'tertiary', isSmall: true, onClick: function () { setCompose( null ); } }, __( 'Cancel', 'vakanssi' ) )
+						)
+					)
+					: el( 'div', { className: 'vakanssi-compose-open' },
+						el( Button, { variant: 'secondary', isSmall: true, onClick: function () { setCompose( { subject: '', body: '' } ); } }, __( 'Send email', 'vakanssi' ) )
+					)
+				)
+				: null;
+
+			var timelineNode = ( data.timeline && data.timeline.length )
+				? el( 'div', { className: 'vakanssi-drawer-timeline' },
+					data.timeline.map( function ( t, i ) {
+						var isEmail = 'email' === t.kind;
+						return el( 'div', { key: 'tl-' + i, className: 'vakanssi-timeline-item' + ( isEmail ? ' vakanssi-timeline-item--email' : '' ) },
+							el( 'div', { className: 'vakanssi-timeline-main' },
+								el( 'span', { className: 'vakanssi-timeline-label' }, t.label + ( t.actor ? ' · ' + t.actor : '' ) ),
+								// Show what was actually sent, and offer a resend for emails.
+								// Only where the server says the message can actually be
+								// rebuilt (t.resendable): the email log stores a subject but
+								// never a body, so ad-hoc messages and interview invites
+								// have nothing to rebuild from and the button
+								// only ever produced a 409. Those keep their own resend action
+								// in the Interviews panel.
+								( isEmail && t.subject ) ? el( 'span', { className: 'vakanssi-timeline-subject' }, '“' + t.subject + '”' ) : null,
+								// `canEmail` as well as the row's own `resendable`:
+								// the server already answers false for every row
+								// while the module is off, but a payload cached
+								// from before it was switched off would still
+								// carry true, and offering a button that can only
+								// fail is what this pair exists to stop. Same
+								// `false !==` reasoning as the composer above.
+								( isEmail && t.resendable && settings.canEdit && false !== settings.canEmail )
+									? el( Button, { variant: 'link', isSmall: true, className: 'vakanssi-timeline-resend', onClick: function () { resendEmail( t.id, t.resend_to ); } }, __( 'Resend', 'vakanssi' ) )
+									: null
+							),
+							el( 'span', { className: 'vakanssi-timeline-date' }, t.date ) );
+					} ) )
+				: emptyState( __( 'No activity yet', 'vakanssi' ), __( 'Stage changes and emails will appear here.', 'vakanssi' ) );
+
+			var activityNode = el( Fragment, null, composeNode, timelineNode );
+
+			// Workspace tabs: Overview + Activity are always present; modules
+			// (Notes, Interviews) append their own.
+			// ---- Details tab: person-level metadata (whatever sections
+			// modules contribute). Added to the strip only when a module
+			// contributes a section, so without one the identity rail stays a
+			// compact, scroll-free card. ----
+			var detailsNode = detailsExtra.length
+				? el( Fragment, null,
+					detailsExtra.map( function ( s, i ) {
+						return el( 'section', { key: s.id || ( 'det-' + i ), className: 'vakanssi-ov-section vakanssi-details-section' }, s.node );
+					} )
+				)
+				: null;
+
+			// Workspace tabs: who the candidate is, then the work, then the record.
+			// Overview and Activity are always present; Details (when
+			// populated) follows Overview; the module panels (Notes, Interviews)
+			// land between, in module-registration order.
+			//
+			// Activity is deliberately LAST. It is a read-only audit trail of stage
+			// moves and sent email, consulted occasionally, while Notes is the tab
+			// the team works in every day. Sitting third it pushed the daily surface
+			// behind a log. Nothing addresses a tab by index (Tabs takes
+			// `initial: 0`), so moving it reorders nothing else.
+			var tabs = [ { id: 'overview', title: __( 'Overview', 'vakanssi' ), content: overviewNode } ];
+			if ( detailsNode ) {
+				tabs.push( { id: 'details', title: __( 'Details', 'vakanssi' ), content: detailsNode } );
+			}
+			tabs = tabs.concat( panels.map( function ( p ) {
+				return { id: p.id, title: p.title, count: p.count, content: p.node };
+			} ) );
+			tabs.push( { id: 'activity', title: __( 'Activity', 'vakanssi' ), count: ( data.timeline && data.timeline.length ) || null, content: activityNode } );
+
+			body = el(
+				Fragment,
+				null,
+				el( 'div', { className: 'vakanssi-drawer-header' },
+					el( 'div', { className: 'vakanssi-drawer-headmain' },
+						pTotal > 1
+							? el( 'div', { className: 'vakanssi-drawer-personline' },
+								el( 'span', null, pBits.join( ' \u00b7 ' ) ),
+								( pCandidateId && settings.candidatesUrl )
+									? el( 'a', { className: 'vakanssi-person-seeall', href: settings.candidatesUrl + '&view=list&candidate=' + pCandidateId }, sprintf( /* translators: %d: total applications by this person. */ __( 'See all %d \u2192', 'vakanssi' ), pTotal ) )
+									: null )
+							: null,
+						el( 'div', { className: 'vakanssi-drawer-subtitle' },
+							pTotal > 1 ? el( 'span', { className: 'vakanssi-thisapp-label' }, __( 'This application: ', 'vakanssi' ) ) : null,
+							subtitle ) ),
+					el( 'div', { className: 'vakanssi-drawer-actionsrow' },
+						// Header controls sit on the left, always glanceable; the
+						// record actions stay right-aligned.
+						headerExtra.length
+							? el( 'div', { className: 'vakanssi-drawer-headctl' },
+								headerExtra.map( function ( c, i ) {
+									return el( 'div', { key: c.id || ( 'hc-' + i ), className: 'vakanssi-header-control' }, c.node );
+								} ) )
+							: null,
+						settings.canEdit && ! form
+							? el( Button, { variant: 'secondary', isSmall: true, onClick: startEdit }, __( 'Edit details', 'vakanssi' ) )
+							: null,
+						data.print_url
+							? el( Button, {
+								variant: 'secondary',
+								isSmall: true,
+								href: data.print_url,
+								target: '_blank',
+							}, __( 'Print / PDF', 'vakanssi' ) )
+							: null,
+						( settings.canDelete && ! form )
+							? el( Button, {
+								variant: 'secondary',
+								isSmall: true,
+								isDestructive: true,
+								className: 'vakanssi-drawer-delete',
+								onClick: deleteApplication,
+							}, __( 'Delete', 'vakanssi' ) )
+							: null
+					)
+				),
+				data.related_summary && data.related_summary.has_reapplied
+					? el( 'div', { className: 'vakanssi-drawer-reapplied', role: 'note' },
+						el( 'span', { className: 'vakanssi-reapplied-icon', 'aria-hidden': 'true' }, '⚠' ),
+						el( 'span', null, __( 'This person applied to this job before; see their history in Overview.', 'vakanssi' ) )
+					)
+					: null,
+				settings.canMove
+					? el(
+						'div',
+						{ className: 'vakanssi-drawer-stagebar' },
+						el( 'strong', null, __( 'Move to: ', 'vakanssi' ) ),
+						props.stages.map( function ( s ) {
+							// One value is both what the bar shows as current AND the
+							// move's CAS precondition below: data.application.stage_id.
+							// It is kept current by every server answer for this app:
+							// the drawer's own GETs/saves write it directly, and the
+							// host pushes confirmed moves and conflicts in through
+							// props.knownStage (effect above). Before, the bar showed
+							// props.movedStageId while the move sent the stage the
+							// drawer was OPENED on, so a single user's second move
+							// 409ed as "a teammate moved them".
+							var drawerStageId = data.application.stage_id;
+							var isCurrent = s.id === drawerStageId;
+							return el(
+								Button,
+								{
+									key: s.id,
+									variant: isCurrent ? 'primary' : 'secondary',
+									isSmall: true,
+									// Also disabled while a move of THIS app is in flight: a
+									// second click before the first answer would send the
+									// pre-move stage as its precondition and 409 against
+									// the user's own first move.
+									disabled: isCurrent || !! props.moveInFlight,
+									'aria-pressed': isCurrent,
+									style: { marginInlineEnd: '6px', marginBlockStart: '6px' },
+									// Keep the drawer OPEN on move — the Board reflects the new
+									// stage above + shows the confirmation below.
+									// 3rd arg: the drawer's OWN last-known stage id (its payload,
+									// or the stage it just moved to) — not the host's local
+									// card-array lookup — so the CAS precondition reflects what
+									// THIS drawer actually last saw (the host may not have this
+									// exact card hydrated, e.g. reached via a deep link). A live
+									// mismatch still just 409s; the server is the actual
+									// authority either way.
+									onClick: function () { props.onMove( props.id, s.id, drawerStageId ); },
+								},
+								s.name
+							);
+						} )
+					)
+					: null,
+				// A stale-move conflict (409) on THIS application: set by the host
+				// (Board/ListDrawerHost) from handleMoveConflict() when the drawer
+				// happened to be open on the app a move just failed for. Sits right
+				// under the stage bar, which is what it's explaining.
+				props.drawerConflict
+					? el( shared.ui.Banner, { tone: 'warning', role: 'alert', actions: props.drawerConflict.actions }, props.drawerConflict.message )
+					: null,
+				moved
+					? el( 'div', { className: 'vakanssi-drawer-moved', role: 'status' },
+						sprintf( /* translators: %s: destination pipeline stage name. */ __( 'Moved to %s', 'vakanssi' ), moved )
+					)
+					: null,
+				el( 'div', { className: 'vakanssi-drawer-layout' },
+					rail,
+					// Keying on the edit mode forces the tab set back to Overview
+					// (where the edit form lives) when editing starts, and restores
+					// a fresh workspace when it ends.
+					el( Tabs, {
+						key: form ? 'edit' : 'view',
+						tabs: tabs,
+						// Editing lives in Overview, so the edit remount must land
+						// there. Otherwise resume the tab this operator was last in,
+						// falling back to Overview when this candidate has no such tab
+						// (module off, or no Details sections).
+						initial: form ? 0 : tabIndexById( tabs, lastTabId ),
+						onActiveChange: form ? null : setLastTabId,
+					} )
+				)
+			);
+		}
+
+		/**
+		 * A step button. Deliberately never `disabled`: disabling the focused
+		 * button blurs it to <body>, which is exactly what would happen the moment
+		 * you press Next onto the last candidate. aria-disabled plus an early
+		 * return keeps focus without Button's focusable-disabled prop, which
+		 * WordPress 6.6 names `__experimentalIsFocusable` and later releases
+		 * `accessibleWhenDisabled`.
+		 *
+		 * @param {string}   key   React key and modifier class.
+		 * @param {Function} go    Host thunk, or null at the end of the sequence.
+		 * @param {string}   label Accessible name.
+		 * @return {Object} Element.
+		 */
+		function navButton( key, go, label ) {
+			return el( Button, {
+				key: key,
+				className: 'vakanssi-drawer-nav-btn is-' + key + ( go ? '' : ' is-disabled' ),
+				'aria-disabled': go ? undefined : 'true',
+				'aria-label': label,
+				onClick: function () {
+					if ( ! go ) { return; }
+					requestLeave( go );
+				},
+			}, el( 'span', { className: 'vakanssi-drawer-nav-chev', 'aria-hidden': 'true' }, 'prev' === key ? '\u2039' : '\u203a' ) );
+		}
+
+		/**
+		 * Accessible name for a step button, naming the destination when we know
+		 * it. Paging a queue with a screen reader is far more tolerable when the
+		 * button says who is next, and both hosts have the name already.
+		 *
+		 * @param {boolean} isNext Whether this is the forward button.
+		 * @param {string}  name   Destination candidate name, '' when unknown.
+		 * @return {string} Accessible label.
+		 */
+		function navLabel( isNext, name ) {
+			if ( ! name ) {
+				return isNext ? __( 'Next candidate', 'vakanssi' ) : __( 'Previous candidate', 'vakanssi' );
+			}
+			if ( isNext ) {
+				/* translators: %s: candidate name. */
+				return sprintf( __( 'Next candidate: %s', 'vakanssi' ), name );
+			}
+			/* translators: %s: candidate name. */
+			return sprintf( __( 'Previous candidate: %s', 'vakanssi' ), name );
+		}
+
+		/**
+		 * Accessible name for the whole control group.
+		 *
+		 * @param {Object|null} pos Position descriptor.
+		 * @return {string} Group label.
+		 */
+		function navGroupLabel( pos ) {
+			if ( ! pos ) {
+				return __( 'Candidate navigation', 'vakanssi' );
+			}
+			if ( pos.stage ) {
+				/* translators: 1: position in the column, 2: column total, 3: stage name. */
+				return sprintf( __( 'Candidate %1$d of %2$d in %3$s', 'vakanssi' ), pos.index, pos.total, pos.stage );
+			}
+			/* translators: 1: position on the page, 2: rows on the page. */
+			return sprintf( __( 'Candidate %1$d of %2$d listed on this page', 'vakanssi' ), pos.index, pos.total );
+		}
+
+		// Hidden entirely when there is no sequence (a deep-linked application the
+		// board never loaded, a list with no rows to walk). Its presence means "you
+		// are in a sequence"; a dimmed arrow means "you are at its edge".
+		var navRow = ( props.onPrev || props.onNext || props.navPosition )
+			? el( 'div', {
+				className: 'vakanssi-drawer-nav' + ( navInHeader ? ' is-in-header' : '' ),
+				role: 'group',
+				ref: navSlotRef,
+				'aria-label': navGroupLabel( props.navPosition ),
+			},
+				navButton( 'prev', props.onPrev, navLabel( false, props.navPrevName ) ),
+				props.navPosition
+					? el( 'span', { className: 'vakanssi-drawer-nav-pos' },
+						/* translators: 1: position in the sequence, 2: total. */
+						sprintf( __( '%1$d of %2$d', 'vakanssi' ), props.navPosition.index, props.navPosition.total ) )
+					: null,
+				navButton( 'next', props.onNext, navLabel( true, props.navNextName ) )
+			)
+			: null;
+
+		return el(
+			Modal,
+			{
+				title: ( data && data.application && data.application.candidate_name ) || props.title || __( 'Candidate', 'vakanssi' ),
+				className: 'vakanssi-drawer-modal',
+				onRequestClose: requestClose,
+				// Both live in the modal's own header, which is NOT part of `body`.
+				// That matters: `body` is replaced wholesale by a Spinner while the
+				// next candidate loads, so a control rendered inside it unmounts on
+				// every step and takes keyboard focus to <body> with it. Up here it
+				// survives, which is what lets an operator hold Next.
+				//
+				// Order is deliberate: the stepper sits before any extra header
+				// content, which then puts distance between a rapid-fire Next and
+				// the close button.
+				headerActions: ( navInHeader && navRow )
+					? el( Fragment, null, navRow, headerAside )
+					: headerAside,
+			},
+			// Fallback row, only when the header did not take it: see navInHeader above.
+			navInHeader ? null : navRow,
+			body,
+			confirmDialog( confirmPending, function () { setConfirmPending( null ); } ),
+			// A modal the host opens over this drawer (the stage-move "Email the
+			// candidate?" confirm). It has to be rendered INSIDE this Modal:
+			// @wordpress/components' Modal closes every other open Modal at its
+			// own level when it mounts, so the same confirm rendered as the
+			// drawer's sibling dismissed the drawer the moment it opened.
+			// Nested modals are tracked separately and leave this one open.
+			props.hostModal || null
+		);
+	}
+
+	/**
+	 * Human "time ago" for a UTC 'YYYY-MM-DD HH:MM:SS' timestamp: 'today' for
+	 * same-day, '%dd ago' up to 30 days, then the locale date.
+	 *
+	 * @param {string} utc UTC datetime string.
+	 * @return {string} Formatted string, or '' when unparsable.
+	 */
+	function timeAgo( utc ) {
+		var d = new Date( utc.replace( ' ', 'T' ) + 'Z' );
+		if ( isNaN( d.getTime() ) ) { return ''; }
+		var days = Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
+		if ( days <= 0 ) { return __( 'today', 'vakanssi' ); }
+		if ( days > 30 ) { return d.toLocaleDateString(); }
+		/* translators: %d: days since the application arrived. */
+		return sprintf( __( '%dd ago', 'vakanssi' ), days );
+	}
+
+	/**
+	 * Short "Mon YYYY" for a UTC timestamp (used in the person-summary line).
+	 *
+	 * @param {string} utc UTC datetime string.
+	 * @return {string} Formatted month + year, or '' when unparsable.
+	 */
+	function monthYear( utc ) {
+		var d = new Date( utc.replace( ' ', 'T' ) + 'Z' );
+		if ( isNaN( d.getTime() ) ) { return ''; }
+		return d.toLocaleDateString( undefined, { year: 'numeric', month: 'short' } );
+	}
+
+	/**
+	 * A 0-4 star rating glyph, or null when unrated.
+	 *
+	 * @param {number} rating Rating 0-4.
+	 * @return {Object|null} Element, or null when unrated.
+	 */
+	function stars( rating ) {
+		if ( ! rating ) { return null; }
+		// Filled (amber) + empty (faint) as separate spans so the two read at
+		// different weights; the shape (★ vs ☆) carries the meaning, colour is
+		// secondary. aria-label states the value for assistive tech.
+		return el( 'span', { className: 'vakanssi-stars', 'aria-label': sprintf( /* translators: %d: rating. */ __( 'Rated %d of 4', 'vakanssi' ), rating ) },
+			el( 'span', { className: 'vakanssi-stars-on', 'aria-hidden': 'true' }, '★★★★'.slice( 0, rating ) ),
+			el( 'span', { className: 'vakanssi-stars-off', 'aria-hidden': 'true' }, '☆☆☆☆'.slice( rating ) ) );
+	}
+
+	/**
+	 * The "CV on file" indicator icon (inline SVG paperclip — never an emoji, so
+	 * it renders and themes consistently). Decorative; the wrapping span carries
+	 * the label.
+	 *
+	 * @return {Object} SVG element.
+	 */
+	function cvIcon() {
+		return el( 'svg', {
+			className: 'vakanssi-icon',
+			viewBox: '0 0 24 24',
+			width: 14,
+			height: 14,
+			fill: 'none',
+			stroke: 'currentColor',
+			strokeWidth: 1.7,
+			strokeLinecap: 'round',
+			strokeLinejoin: 'round',
+			'aria-hidden': 'true',
+			focusable: 'false',
+		}, el( 'path', { d: 'M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48', fill: 'none' } ) );
+	}
+
+	/**
+	 * The search field's leading magnifier icon (inline SVG). Decorative.
+	 *
+	 * @return {Object} SVG element.
+	 */
+	function searchIcon() {
+		return el( 'svg', {
+			className: 'vakanssi-icon vakanssi-search-icon',
+			viewBox: '0 0 24 24',
+			width: 16,
+			height: 16,
+			fill: 'none',
+			stroke: 'currentColor',
+			strokeWidth: 1.8,
+			strokeLinecap: 'round',
+			strokeLinejoin: 'round',
+			'aria-hidden': 'true',
+			focusable: 'false',
+		}, el( 'circle', { cx: 11, cy: 11, r: 8, fill: 'none' } ), el( 'path', { d: 'M21 21l-4.3-4.3', fill: 'none' } ) );
+	}
+
+	/**
+	 * Human label for an application status (used in the "Candidate history"
+	 * bridge — the person's other applications across jobs).
+	 *
+	 * @param {string} status Application status.
+	 * @return {string}
+	 */
+	function statusLabel( status ) {
+		switch ( status ) {
+			case 'hired': return __( 'Hired', 'vakanssi' );
+			case 'rejected': return __( 'Rejected', 'vakanssi' );
+			case 'withdrawn': return __( 'Withdrawn', 'vakanssi' );
+			case 'active': return __( 'Active', 'vakanssi' );
+			default: return status ? status.charAt( 0 ).toUpperCase() + status.slice( 1 ) : '';
+		}
+	}
+
+	/**
+	 * The candidate initials monogram chip (avatar fallback), or null. Colour +
+	 * initials are computed server-side (Support\Monogram) so the same person
+	 * always gets the same chip across cards and list rows. Decorative — the
+	 * name is adjacent — so it is aria-hidden.
+	 *
+	 * @param {Object} m Monogram { initials, bg, fg }.
+	 * @return {Object|null}
+	 */
+	function monogram( m ) {
+		if ( ! m || ! m.initials ) { return null; }
+		return el( 'span', {
+			className: 'vakanssi-monogram',
+			'aria-hidden': 'true',
+			style: { backgroundColor: m.bg, color: m.fg },
+		}, m.initials );
+	}
+
+	/**
+	 * A single application card.
+	 */
+	/**
+	 * Extension slot: quiet markers on a board card, beside the built-in
+	 * "Withdrawn" one. For application-level flags a recruiter has to see while
+	 * scanning a column, without opening each card. Keep them to a word or two: a card is
+	 * small, and anything with depth belongs in a drawer panel.
+	 *
+	 * The card data is whatever `vakanssi/rest/applications_payload` left on the
+	 * row, so a module adds its field there and renders it here.
+	 *
+	 * A descriptor's optional `label` is plain text appended to the card's
+	 * accessible name. It is not decoration: the card carries an `aria-label`,
+	 * which REPLACES its inner text for assistive tech, so a marker rendered
+	 * only as a node is invisible to a screen reader however prominent it looks.
+	 *
+	 * @param {Object} app One shaped application row.
+	 * @return {Array} `{ id, node, label }` descriptors.
+	 */
+	function cardMarkers( app ) {
+		if ( ! wp.hooks || ! wp.hooks.applyFilters ) {
+			return [];
+		}
+		var markers = wp.hooks.applyFilters( 'vakanssi.pipeline.card_markers', [], app );
+		return ( markers || [] ).filter( function ( m ) {
+			return m && m.node;
+		} );
+	}
+
+	function Card( props ) {
+		var app = props.app;
+		var markers = cardMarkers( app );
+		var markerLabels = markers
+			.map( function ( m ) { return m.label || ''; } )
+			.filter( Boolean )
+			.join( ', ' );
+		return el(
+			'div',
+			{
+				className: 'vakanssi-card' + ( app.is_new ? ' vakanssi-card--new' : '' ) + ( 'withdrawn' === app.status ? ' vakanssi-card--withdrawn' : '' ) + ( props.movedId && props.movedId === app.id ? ' vakanssi-card--moved' : '' )
+					+ ( settings.canMove ? ' vakanssi-card--draggable' : '' ),
+				// Must be a real boolean: `draggable` is an enumerated attribute that
+				// only honours "true"/"false", and wp_localize_script stringifies
+				// canMove to "1" — which is invalid and leaves the card NOT draggable.
+				draggable: !! settings.canMove,
+				onDragStart: function ( e ) { e.dataTransfer.setData( 'text/plain', String( app.id ) ); },
+				onClick: function () { props.onOpen( app ); },
+				onKeyDown: function ( e ) {
+					// Activate with Enter or Space, like a native button.
+					if ( 'Enter' === e.key || ' ' === e.key || 'Spacebar' === e.key ) {
+						e.preventDefault();
+						props.onOpen( app );
+					}
+				},
+				tabIndex: 0,
+				role: 'button',
+				// An aria-label REPLACES the element's inner text for assistive
+				// tech, so anything a marker renders inside the card has to be
+				// restated here or a screen reader never hears it.
+				'aria-label': ( app.candidate_name || __( '(no name)', 'vakanssi' ) ) + ( app.job_title ? ', ' + app.job_title : '' ) + ( markerLabels ? ', ' + markerLabels : '' ),
+			},
+			monogram( app.monogram ),
+			el( 'div', { className: 'vakanssi-card-main' },
+			el( 'div', { className: 'vakanssi-card-name' }, app.candidate_name || __( '(no name)', 'vakanssi' ) ),
+			el( 'div', { className: 'vakanssi-card-meta' }, app.job_title || '' ),
+			'withdrawn' === app.status ? el( 'span', { className: 'vakanssi-card-withdrawn' }, __( 'Withdrawn', 'vakanssi' ) ) : null,
+			markers.map( function ( m, i ) {
+				// aria-hidden: the text is already in the card's aria-label, and
+				// a screen reader announcing it twice is worse than once.
+				return el( 'span', { key: m.id || ( 'marker-' + i ), className: 'vakanssi-card-marker', 'aria-hidden': m.label ? 'true' : null }, m.node );
+			} ),
+			el(
+				'div',
+				{ className: 'vakanssi-card-facts' },
+				// Unviewed is shown visually via the .vakanssi-card--new tint + accent
+				// edge (see CSS); this stays for screen readers only.
+				app.is_new
+					? el( 'span', { className: 'screen-reader-text' }, __( 'New, not yet viewed', 'vakanssi' ) )
+					: null,
+				el( 'span', { className: 'vakanssi-card-date' }, app.created_at ? timeAgo( app.created_at ) : '' ),
+					el( 'span', { className: 'vakanssi-card-signals' },
+						stars( app.rating ),
+						app.has_cv
+							? el( 'span', { className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
+							: null,
+						app.related_count
+							? el( 'span', {
+								className: 'vakanssi-card-related',
+								title: sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count ),
+								'aria-label': sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count ),
+							}, '+' + app.related_count )
+							: null
+					)
+			)
+			)
+		);
+	}
+
+	/**
+	 * A pipeline column for one stage.
+	 */
+	function Column( props ) {
+		var stage = props.stage;
+		// Drop-zone affordance: highlight the column while a card is dragged over it.
+		var overState = useState( false );
+		var over = overState[ 0 ];
+		var setOver = overState[ 1 ];
+
+		// Collapsed closed stage: a narrow strip that still shows the stage name
+		// and its count (click, Enter/Space, or drag-over to expand). Replaces the
+		// old "remove the column" behavior so a stage's applications can never look
+		// like they went missing from the board.
+		if ( props.collapsed ) {
+			return el(
+				'div',
+				{
+					className: 'vakanssi-col vakanssi-col--collapsed',
+					role: 'button',
+					tabIndex: 0,
+					title: __( 'Expand', 'vakanssi' ),
+					'aria-label': sprintf( /* translators: 1: stage name, 2: number of applications. */ __( 'Expand %1$s, %2$d application(s)', 'vakanssi' ), stage.name, props.apps.length ),
+					onClick: function () { if ( props.onExpand ) { props.onExpand(); } },
+					onKeyDown: function ( e ) {
+						if ( ( 'Enter' === e.key || ' ' === e.key ) && props.onExpand ) { e.preventDefault(); props.onExpand(); }
+					},
+					onDragOver: function ( e ) {
+						// Dragging a card onto a collapsed stage expands the board so it can be dropped.
+						if ( settings.canMove ) { e.preventDefault(); if ( props.onExpand ) { props.onExpand(); } }
+					},
+				},
+				el( 'span', { className: 'vakanssi-col-collapsed-count', style: { background: stage.color || '#29524c' } }, props.apps.length ),
+				el( 'span', { className: 'vakanssi-col-collapsed-name' }, stage.name )
+			);
+		}
+
+		return el(
+			'div',
+			{
+				className: 'vakanssi-col' + ( over ? ' is-dragover' : '' ),
+				onDragOver: function ( e ) { if ( settings.canMove ) { e.preventDefault(); setOver( true ); } },
+				onDragLeave: function ( e ) {
+					// Ignore leaves into a child element (relatedTarget still inside the column).
+					if ( ! ( e.relatedTarget && e.currentTarget.contains( e.relatedTarget ) ) ) { setOver( false ); }
+				},
+				onDrop: function ( e ) {
+					if ( ! settings.canMove ) { return; }
+					e.preventDefault();
+					setOver( false );
+					var id = parseInt( e.dataTransfer.getData( 'text/plain' ), 10 );
+					if ( id ) { props.onMove( id, stage.id ); }
+				},
+			},
+			el(
+				'div',
+				{ className: 'vakanssi-col-head', style: { borderBottomColor: stage.color || '#29524c' } },
+				stage.name,
+				el( 'span', { className: 'vakanssi-col-count' }, props.apps.length )
+			),
+			el(
+				'div',
+				{ className: 'vakanssi-col-body' },
+				props.apps.map( function ( app ) {
+					var cardProps = { key: app.id, app: app, onOpen: props.onOpen, movedId: props.movedId };
+					return el( Card, cardProps );
+				} )
+			)
+		);
+	}
+
+	/**
+	 * Shared move flow: stage-change request → optional reject/offer confirm →
+	 * REST call → callback. Extracted from the Board so the List drawer host
+	 * (below) can reuse the exact same REST semantics and confirm-modal
+	 * markup/strings instead of a second, drifting copy.
+	 *
+	 * The Board wires optimistic update + reconcile + error-restore through
+	 * `onOptimistic`/`onApplied`/`onError`; the List host has no client-side
+	 * apps array to optimistically mutate, so it passes `onOptimistic: null`
+	 * and patches the row DOM from `onApplied` instead (see D4 in the plan).
+	 *
+	 * Every move sends `prevStageId` (when known) as `expected_from_stage_id`
+	 * — the compare-and-swap precondition PipelineService::move() checks
+	 * against the LIVE row. A live mismatch comes back as a 409
+	 * `vakanssi_conflict` instead of silently overwriting a teammate's
+	 * concurrent move; `force:true` (a "Move anyway" retry after such a
+	 * conflict has already been shown to the user) deliberately omits the
+	 * precondition so the retry can't just 409 again on the same stale value.
+	 *
+	 * @param {Array}  stages    Current stage list (id/name/type/color).
+	 * @param {Object} callbacks {
+	 *   onOptimistic: function(appId, stageId)|null,
+	 *   onApplied:    function(res, appId, stageId),
+	 *   onError:      function(err, appId, prevStageId, stageId),
+	 * }
+	 * @return {Object} { requestMove: function(appId, stageId, prevStageId, candidateName, force), confirmModal: Object|null }.
+	 */
+	function useMoveFlow( stages, callbacks ) {
+		var pendingState = useState( null );
+		var pending = pendingState[ 0 ];
+		var setPending = pendingState[ 1 ];
+
+		function stageById( id ) {
+			return stages.filter( function ( s ) { return s.id === id; } )[ 0 ];
+		}
+
+		function move( appId, stageId, notify, prevStageId, force ) {
+			if ( callbacks.onOptimistic ) {
+				callbacks.onOptimistic( appId, stageId );
+			}
+
+			var data = { stage_id: stageId };
+			// Explicit choice only: absent means "automatic" (the template's
+			// enabled flag decides server-side); true forces the send even
+			// when that flag is off; false suppresses it.
+			if ( 'boolean' === typeof notify ) {
+				data.notify = notify;
+			}
+			// Absent/null prevStageId means "no precondition" (legacy
+			// last-write-wins); force:true skips it too, even when a
+			// prevStageId is available — see the docblock above.
+			if ( ! force && null !== prevStageId && undefined !== prevStageId ) {
+				data.expected_from_stage_id = prevStageId;
+			}
+
+			api( 'applications/' + appId + '/move', { method: 'POST', data: data } )
+				.then( function ( res ) {
+					callbacks.onApplied( res, appId, stageId );
+				} )
+				.catch( function ( err ) {
+					callbacks.onError( err, appId, prevStageId, stageId );
+				} );
+		}
+
+		function requestMove( appId, stageId, prevStageId, candidateName, force ) {
+			var stage = stageById( stageId );
+			// Every move into a lost/won stage offers the email choice — the
+			// template's "enabled" flag only governs AUTOMATIC sending (bulk
+			// moves, API), so it must not silently hide the option here. This
+			// still applies to a forced "Move anyway" retry: force only
+			// affects the CAS precondition on the eventual move() call below,
+			// never this prompt.
+			var emails = stage && ( 'lost' === stage.type || 'won' === stage.type );
+			if ( ! emails ) {
+				move( appId, stageId, undefined, prevStageId, force );
+				return;
+			}
+			setPending( {
+				appId: appId,
+				stage: stage,
+				prevStageId: prevStageId,
+				force: force,
+				name: candidateName || __( 'this candidate', 'vakanssi' ),
+				autoEnabled: 'lost' === stage.type ? !! settings.rejectEnabled : !! settings.offerEnabled,
+			} );
+		}
+
+		var confirmModal = pending
+			? el(
+				Modal,
+				{ title: __( 'Email the candidate?', 'vakanssi' ), onRequestClose: function () { setPending( null ); } },
+				el( 'p', null, sprintf(
+					pending.autoEnabled
+						? ( 'lost' === pending.stage.type
+							? /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” sends them the rejection email.', 'vakanssi' )
+							: /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” sends them the offer email.', 'vakanssi' ) )
+						: ( 'lost' === pending.stage.type
+							? /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” can send them the rejection email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' )
+							: /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” can send them the offer email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' ) ),
+					pending.name,
+					pending.stage.name
+				) ),
+				el( 'div', { className: 'vakanssi-drawer-actions' },
+					el( Button, { variant: 'primary', onClick: function () { move( pending.appId, pending.stage.id, true, pending.prevStageId, pending.force ); setPending( null ); } }, __( 'Send email & move', 'vakanssi' ) ),
+					el( Button, { variant: 'secondary', style: { marginInlineStart: '8px' }, onClick: function () { move( pending.appId, pending.stage.id, false, pending.prevStageId, pending.force ); setPending( null ); } }, __( 'Move without emailing', 'vakanssi' ) ),
+					el( Button, { variant: 'tertiary', style: { marginInlineStart: '8px' }, onClick: function () { setPending( null ); } }, __( 'Cancel', 'vakanssi' ) )
+				)
+			)
+			: null;
+
+		return { requestMove: requestMove, confirmModal: confirmModal };
+	}
+
+	/**
+	 * Shared 409 `vakanssi_conflict` handler for a stage move — used by both
+	 * the Board (drag-drop + its drawer) and the List drawer host, since a
+	 * stale `expected_from_stage_id` can happen from either surface.
+	 * `err.conflict.current` (see api.js's decorate()) is a FRESH GET of the
+	 * application, always more trustworthy than whatever the local
+	 * board/row believed, so this reconciles the ONE affected card/row to
+	 * it, then surfaces what happened as either a `drawerConflict` banner
+	 * (the drawer happens to be open on this exact application) or a toast.
+	 *
+	 * Both surfaces offer "Move to X anyway" (retries with `force:true` AND
+	 * the FRESH stage id from the conflict payload — not the possibly
+	 * still-stale value the caller started with — so a second genuine
+	 * conflict still surfaces correctly instead of silently trusting stale
+	 * data twice) and "Refresh" (a full resync, in case other cards/rows
+	 * drifted too). `wp.components.Snackbar` only ever renders its FIRST
+	 * action and silently drops the rest (with a dev warning), so the toast
+	 * path keeps only the higher-value one; the drawer Banner has no such
+	 * limit and gets both.
+	 *
+	 * `ctx` carries everything host-specific: `stages` (the current stage
+	 * list), `reconcile(application|null)` (patch the one card/row from
+	 * fresh data), `isDrawerOpen(appId)`, `setDrawerConflict(nextOrUpdater)`
+	 * (the host's drawerConflict useState setter), `requestMove(appId,
+	 * stageId, prevStageId, candidateName, force)` (moveFlow.requestMove),
+	 * and `refresh()` (resync everything — Board: load(); List: reload the
+	 * page).
+	 *
+	 * @param {Object} err              Decorated rejection from vakanssi.api (`err.conflict` present).
+	 * @param {number} appId            The application the move targeted.
+	 * @param {number} requestedStageId The stage id the user tried to move it to.
+	 * @param {Object} ctx              Host-specific callbacks — see above.
+	 * @return {void}
+	 */
+	function handleMoveConflict( err, appId, requestedStageId, ctx ) {
+		var conflict = err.conflict;
+		var current = ( conflict.current && conflict.current.application ) || null;
+
+		ctx.reconcile( current );
+
+		var candidateName = ( current && current.candidate_name ) || __( 'this candidate', 'vakanssi' );
+		var currentStage = current ? ( ctx.stages || [] ).filter( function ( s ) { return s.id === current.stage_id; } )[ 0 ] : null;
+		var currentStageName = currentStage ? currentStage.name : __( 'another stage', 'vakanssi' );
+		var requestedStage = ( ctx.stages || [] ).filter( function ( s ) { return s.id === requestedStageId; } )[ 0 ];
+		var requestedStageName = requestedStage ? requestedStage.name : '';
+		var changedBy = conflict.changedBy;
+
+		var message = changedBy
+			? sprintfBdi(
+				/* translators: 1: name of the teammate who made the change, 2: candidate name, 3: destination pipeline stage name. */
+				__( '%1$s moved %2$s to “%3$s” while you were dragging; the board has been updated.', 'vakanssi' ),
+				[ changedBy.name, candidateName, currentStageName ],
+				[ true, true, false ]
+			)
+			: sprintfBdi(
+				/* translators: 1: candidate name, 2: destination pipeline stage name. */
+				__( '%1$s was moved to “%2$s” by a teammate; the board has been updated.', 'vakanssi' ),
+				[ candidateName, currentStageName ],
+				[ true, false ]
+			);
+
+		// Clears the banner only if it's still the one THIS conflict raised —
+		// a toast can outlive 8s during which a DIFFERENT app's drawer/banner
+		// may have opened, and this must never clobber that one.
+		function clearIfMine( cur ) {
+			return cur && cur.appId === appId ? null : cur;
+		}
+
+		var actions = [];
+		// Omitted (not just disabled) when the requested stage can't be
+		// resolved (e.g. the stage list is still loading) — a button reading
+		// `Move to “” anyway` would be worse than not offering it.
+		if ( requestedStageName ) {
+			actions.push( {
+				label: sprintf( /* translators: %s: pipeline stage name. */ __( 'Move to “%s” anyway', 'vakanssi' ), requestedStageName ),
+				variant: 'primary',
+				onClick: function () {
+					ctx.setDrawerConflict( clearIfMine );
+					ctx.requestMove( appId, requestedStageId, current ? current.stage_id : undefined, candidateName, true );
+				},
+			} );
+		}
+		actions.push( {
+			label: __( 'Refresh board', 'vakanssi' ),
+			onClick: function () {
+				ctx.setDrawerConflict( clearIfMine );
+				ctx.refresh();
+			},
+		} );
+
+		if ( ctx.isDrawerOpen( appId ) ) {
+			ctx.setDrawerConflict( { appId: appId, message: message, actions: actions } );
+			return;
+		}
+
+		shared.ui.toast( {
+			id: 'vakanssi-move-conflict-' + appId,
+			tone: 'warning',
+			autoDismiss: 8000,
+			message: message,
+			actions: actions.slice( 0, 1 ), // Snackbar renders one action only — see the docblock above.
+		} );
+	}
+
+	// The details-form fields EditForm edits — single source of truth for
+	// dirtyDetailFields() below, so the diffed key set can never drift from
+	// what Profile.startEdit()/EditForm actually read and write.
+	var DETAIL_FIELD_KEYS = [ 'first_name', 'last_name', 'email', 'phone', 'source', 'linkedin_url', 'country' ];
+
+	/**
+	 * Which details-form fields actually changed since editing began — the
+	 * exact partial payload EditForm.save() posts, so a field nobody touched
+	 * (one a teammate might be concurrently editing) is never re-sent.
+	 *
+	 * Both `form` and `original` are always `|| ''`-normalized strings (see
+	 * Profile.startEdit()), never `null`/`undefined`, so a plain strict
+	 * `!==` is a safe, sufficient diff with no separate null-handling: a
+	 * field that started and stayed blank compares `'' !== ''` (false, not
+	 * dirty); a field the user blanked out compares e.g. `'' !== 'Old'`
+	 * (true, dirty) and correctly SENDS the empty string so the clear takes
+	 * effect server-side — that is not the same as omitting the key, which
+	 * means "leave this field alone".
+	 *
+	 * @param {?Object} form     Current (possibly-edited) field values, or null outside an edit session.
+	 * @param {?Object} original Snapshot startEdit() took when editing began, or null outside an edit session.
+	 * @return {Object} Only the keys whose value differs from `original`, `{ [key]: value }`.
+	 */
+	function dirtyDetailFields( form, original ) {
+		var out = {};
+		if ( ! form || ! original ) {
+			return out;
+		}
+		DETAIL_FIELD_KEYS.forEach( function ( key ) {
+			if ( form[ key ] !== original[ key ] ) {
+				out[ key ] = form[ key ];
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The details-form conflict banner's message: attributed when the 409
+	 * payload named the teammate who made the change, a generic fallback
+	 * otherwise (best-effort attribution — see
+	 * AbstractController::conflict_response(), which can return a null
+	 * `changed_by` when no matching activity row exists). Mirrors
+	 * handleMoveConflict's attributed/fallback pairing; kept as its own pure
+	 * function (rather than inlined in EditForm) so it's independently
+	 * Node-smoke-testable.
+	 *
+	 * @param {?string} name Attributed teammate's display name, or null.
+	 * @return {Array} sprintfBdi()-shaped node array — valid `el()` children.
+	 */
+	function detailsConflictMessage( name ) {
+		return name
+			? sprintfBdi(
+				/* translators: %s: name of the teammate who made the change. */
+				__( '%s updated this candidate’s details while you were editing. Nothing was saved yet; your edits are still in the form.', 'vakanssi' ),
+				[ name ],
+				[ true ]
+			)
+			: [ __( 'These details were updated by a teammate while you were editing. Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
+	}
+
+	/**
+	 * The board.
+	 */
+	function Board() {
+		// Default to "All jobs" (0): the board shows every applicant across all jobs,
+		// grouped by the shared default stages. job=0 tells the REST list not to
+		// filter by job.
+		// Filter state lives in the URL (?job=), not per-browser storage: a fresh
+		// visit always shows every job, and a scoped view is explicit, bookmarkable,
+		// and shared with the List view (the view-switch links carry ?job=). This is
+		// what keeps the board from silently hiding applications behind a remembered
+		// filter the List view doesn't share.
+		function readJobFromUrl() {
+			var m = window.location.search.match( /[?&]job=(\d+)/ );
+			return m ? parseInt( m[ 1 ], 10 ) : 0;
+		}
+		var jobState = useState( readJobFromUrl );
+		var jobId = jobState[ 0 ];
+		var setJobIdRaw = jobState[ 1 ];
+		function setJobId( id ) {
+			setJobIdRaw( id );
+			try {
+				var url = new URL( window.location.href );
+				if ( id ) { url.searchParams.set( 'job', String( id ) ); } else { url.searchParams.delete( 'job' ); }
+				window.history.replaceState( {}, '', url.toString() );
+				// Keep the List-view switch link carrying the same job so toggling
+				// views preserves the filter instead of snapping back to All jobs.
+				var listLink = document.querySelector( '.vakanssi-viewswitch__btn:not(.is-active)' );
+				if ( listLink ) {
+					var lurl = new URL( listLink.href, window.location.origin );
+					if ( id ) { lurl.searchParams.set( 'job', String( id ) ); } else { lurl.searchParams.delete( 'job' ); }
+					listLink.href = lurl.toString();
+				}
+			} catch ( e ) {
+				// URL API unavailable: in-memory filtering still works this session.
+			}
+		}
+
+		var stagesState = useState( [] );
+		var stages = stagesState[ 0 ];
+		var setStages = stagesState[ 1 ];
+
+		var appsState = useState( null );
+		var apps = appsState[ 0 ];
+		var setApps = appsState[ 1 ];
+
+		var drawerState = useState( null );
+		var drawer = drawerState[ 0 ];
+		var setDrawer = drawerState[ 1 ];
+
+		// Mirrors `drawer`'s id synchronously (a plain ref, not state) so an
+		// async move-response callback can check "is the drawer STILL open on
+		// this app" against the CURRENT value even when that callback's own
+		// closure was captured back at a now-stale render — see
+		// handleMoveConflict's isDrawerOpen usage below. Kept in lockstep with
+		// every setDrawer call (openCard / onClose).
+		var drawerIdRef = useRef( 0 );
+
+		/**
+		 * Last known position of the open application inside its anchor column.
+		 *
+		 * Moving the open card takes it out of that column, and the board keeps the
+		 * drawer open, so the live index goes to -1. Holding the last one means
+		 * Next still steps to what is now at that index (removing item i leaves its
+		 * successor there) instead of the sequence dying on the first move. Reset
+		 * whenever a different application is opened.
+		 */
+		var navIndexRef = useRef( -1 );
+
+		// A stale-move conflict (409) banner for the CURRENTLY open drawer, or
+		// null — { appId, message, actions }. Set by handleMoveConflict() via
+		// useMoveFlow's onError below; cleared whenever the drawer closes or
+		// switches to a different application, or a fresh move for this same
+		// app resolves (onApplied).
+		var drawerConflictState = useState( null );
+		var drawerConflict = drawerConflictState[ 0 ];
+		var setDrawerConflict = drawerConflictState[ 1 ];
+
+		// D2: distinguishes "the board has no candidates" (apps === []) from
+		// "the board failed to load" (apps stays null and this flips true) so a
+		// REST/auth/network failure never renders as an empty board.
+		var loadErrorState = useState( false );
+		var loadError = loadErrorState[ 0 ];
+		var setLoadError = loadErrorState[ 1 ];
+
+		// D1: informational notice when load() hits MAX_LOAD_PAGES (or a later
+		// page fails) and the board is showing fewer applications than exist.
+		// Separate from the move-failure/conflict toasts (useMoveFlow's onError
+		// below) so the two can never clobber each other.
+		var pageNoticeState = useState( '' );
+		var pageNotice = pageNoticeState[ 0 ];
+		var setPageNotice = pageNoticeState[ 1 ];
+
+		// D1: bumped on every load() call; async page-fetch callbacks compare
+		// their captured sequence number against this ref (not a useState — it
+		// must be readable synchronously inside stale closures without causing
+		// its own re-render) to abandon work from a load() that's no longer
+		// current, e.g. the user switched jobs mid-hydration.
+		var loadSeqRef = useRef( 0 );
+
+		// Focus-revalidation (returning to a background tab; see the
+		// visibilitychange effect below): timestamp of when load()'s first page
+		// last SUCCEEDED. 0 (never loaded) reads as "infinitely stale", which is
+		// the right default - a tab that never finished its first load should
+		// revalidate the moment it becomes visible.
+		var lastLoadRef = useRef( 0 );
+
+		// Whether a card drag is currently in progress - document-level
+		// dragstart/dragend listeners (added below) keep this in sync rather
+		// than threading an onDragStart/onDragEnd prop through Column/Card,
+		// since both events bubble and Card is the only draggable element on
+		// the board. dragend (unlike Column's onDrop) fires on the source
+		// element even when a drag is cancelled or dropped outside any valid
+		// column, so it is the only reliable place to always clear this. B3 did
+		// not add this ref, so this is its first version; a later feature can
+		// reuse it rather than adding a second one.
+		var dragActiveRef = useRef( false );
+
+		// Mirrors `apps` synchronously so load()'s error handling (below) can
+		// read the LIVE "does the board already show real data" fact from
+		// inside a long-lived event-listener closure that only re-subscribes
+		// when `jobId` changes, not on every apps update (see the
+		// visibilitychange effect below) - the same stale-closure problem
+		// drawerIdRef solves for `drawer`.
+		var appsRef = useRef( null );
+		useEffect( function () { appsRef.current = apps; }, [ apps ] );
+
+		// Shared move flow (request → optional reject/offer confirm → REST call →
+		// callback): the Board wires the same optimistic-update / reconcile /
+		// restore behavior it always has, just routed through the extracted hook
+		// so the List drawer host can reuse the confirm modal and REST call
+		// verbatim instead of a second copy.
+		// The just-moved application, kept until the user opens another card or
+		// leaves the board — drives the card highlight + the drawer confirmation.
+		var recentlyMovedState = useState( null ); // null or { id, stageId, stageName }.
+		var recentlyMoved = recentlyMovedState[ 0 ];
+		var setRecentlyMoved = recentlyMovedState[ 1 ];
+
+		// The open drawer's latest server-known stage ({ id, stageId, status,
+		// seq }). The drawer stays open on move, so its next move's CAS
+		// precondition must be the stage the server last confirmed (a move's
+		// response, or a conflict's fresh GET), not the one it was opened on.
+		// The in-flight set below keeps a click during the round trip from
+		// sending the pre-move stage and 409ing against the user's own move.
+		var drawerStageState = useState( null );
+		var drawerKnownStage = drawerStageState[ 0 ];
+		var setDrawerKnownStage = drawerStageState[ 1 ];
+		var drawerStageSeqRef = useRef( 0 );
+		// Applications with a move in flight (app id -> true), not just the
+		// open one: a drawer reopened on an app whose move has not answered yet
+		// must start locked too, and a second app's move must not unlock it.
+		// One flag per app: two overlapping moves of the SAME app (a board drag
+		// while its drawer move is in flight) would clear it on the first
+		// answer; the drawer is a modal over the board, so that overlap is not
+		// reachable from the UI.
+		var movingState = useState( {} );
+		var moving = movingState[ 0 ];
+		var setMoving = movingState[ 1 ];
+		// The same set, readable synchronously: two clicks in one task (a
+		// keyboard repeat, a double click) both run before React re-renders the
+		// bar disabled, so the guard in requestMove() reads this instead.
+		var movingRef = useRef( {} );
+
+		function pushDrawerStage( appId, application, fallbackStageId ) {
+			var stageId = application && application.stage_id ? application.stage_id : fallbackStageId;
+			if ( drawerIdRef.current !== appId || ! stageId ) {
+				return;
+			}
+			drawerStageSeqRef.current += 1;
+			setDrawerKnownStage( {
+				id: appId,
+				stageId: stageId,
+				// A move into a won/lost stage changes the status too.
+				status: application && application.status ? application.status : '',
+				seq: drawerStageSeqRef.current,
+			} );
+		}
+
+		function markMoving( appId, on ) {
+			if ( on ) {
+				movingRef.current[ appId ] = true;
+			} else {
+				delete movingRef.current[ appId ];
+			}
+			setMoving( function ( cur ) {
+				var next = Object.assign( {}, cur );
+				if ( on ) {
+					next[ appId ] = true;
+				} else {
+					delete next[ appId ];
+				}
+				return next;
+			} );
+		}
+
+		// Patches ONE card's status/stage_id from a fresh server payload —
+		// either this tab's own successful move (onApplied below) or a
+		// conflict's fresh GET (handleMoveConflict) — shared so both merge the
+		// same two fields the same way instead of drifting apart.
+		function reconcileApp( application ) {
+			if ( ! application ) { return; }
+			setApps( function ( cur ) {
+				return ( cur || [] ).map( function ( a ) {
+					return a.id === application.id ? Object.assign( {}, a, { status: application.status, stage_id: application.stage_id } ) : a;
+				} );
+			} );
+		}
+
+		var moveFlow = useMoveFlow( stages, {
+			onOptimistic: function ( appId, stageId ) {
+				markMoving( appId, true );
+				// Update the stage AND lift the card to the front of the list so it
+				// lands at the TOP of its new column (columns render in list order).
+				// Transient like the highlight — reverts to date order on reload.
+				setApps( function ( cur ) {
+					var moved = null;
+					var rest = ( cur || [] ).filter( function ( a ) {
+						if ( a.id === appId ) {
+							moved = Object.assign( {}, a, { stage_id: stageId } );
+							return false;
+						}
+						return true;
+					} );
+					return moved ? [ moved ].concat( rest ) : ( cur || [] );
+				} );
+			},
+			onApplied: function ( res, appId, stageId ) {
+				markDirty();
+				reconcileApp( res.application );
+				markMoving( appId, false );
+				pushDrawerStage( appId, res && res.application, stageId );
+				// Mark the confirmed move so the card highlights and the open
+				// drawer (if it's this app) shows the "Moved to <stage>" confirm.
+				var st = ( stages || [] ).filter( function ( s ) { return s.id === stageId; } )[ 0 ];
+				setRecentlyMoved( { id: appId, stageId: stageId, stageName: st ? st.name : '' } );
+				// A fresh confirmed move (e.g. a successful "Move anyway" retry)
+				// supersedes any conflict banner still showing for this app.
+				setDrawerConflict( function ( cur ) { return cur && cur.appId === appId ? null : cur; } );
+			},
+			onError: function ( err, appId, prevStageId, stageId ) {
+				markMoving( appId, false );
+				if ( err && err.conflict ) {
+					// The conflict carries the server's fresh GET of the app: the
+					// open drawer adopts its stage, so the user's next drawer
+					// move (or "Move anyway") starts from the truth, not from
+					// the stage that just 409ed.
+					var conflictCurrent = err.conflict.current && err.conflict.current.application;
+					if ( conflictCurrent ) {
+						pushDrawerStage( appId, conflictCurrent );
+					}
+					handleMoveConflict( err, appId, stageId, {
+						stages: stages,
+						reconcile: reconcileApp,
+						isDrawerOpen: function ( id ) { return drawerIdRef.current === id; },
+						setDrawerConflict: setDrawerConflict,
+						requestMove: moveFlow.requestMove,
+						refresh: load,
+					} );
+					return;
+				}
+
+				setApps( function ( cur ) {
+					return ( cur || [] ).map( function ( a ) {
+						return a.id === appId ? Object.assign( {}, a, { stage_id: prevStageId } ) : a;
+					} );
+				} );
+
+				if ( err && err.sessionExpired ) {
+					sessionExpiredToast();
+					return;
+				}
+
+				shared.ui.toast( {
+					id: 'vakanssi-move-error-' + appId,
+					tone: 'error',
+					message: __( 'Could not move that candidate.', 'vakanssi' ),
+					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { requestMove( appId, stageId ); } } ],
+				} );
+			},
+		} );
+
+		var searchState = useState( '' );
+		var search = searchState[ 0 ];
+		var setSearch = searchState[ 1 ];
+
+		var showClosedState = useState( function () {
+			// Private-mode/storage-disabled browsers throw on access: degrade to
+			// the default (closed stages visible) rather than breaking the board.
+			try {
+				return window.localStorage.getItem( 'vakanssiShowClosed' ) !== '0';
+			} catch ( e ) {
+				return true;
+			}
+		} );
+		var showClosed = showClosedState[ 0 ];
+		var setShowClosed = showClosedState[ 1 ];
+
+		function toggleShowClosed( value ) {
+			setShowClosed( value );
+			try {
+				window.localStorage.setItem( 'vakanssiShowClosed', value ? '1' : '0' );
+			} catch ( e ) {
+				// Ignore: nothing to persist to.
+			}
+		}
+
+		// The Board knows the app's current stage + name from its own `apps`
+		// state; the hook only needs those two facts to run the shared
+		// request/confirm flow (it owns stage-type prompting + the confirm
+		// modal internally). This is also `Profile`'s `onMove` prop, so it
+		// doubles as the drawer stage bar's move handler — that call site
+		// passes its OWN known prevStageId as the 3rd arg (the drawer's last
+		// GET may know the app better than this board's local array does,
+		// e.g. reached via a deep link); drag-drop (Column's onMove) never
+		// passes a 3rd arg, so it keeps using this array lookup as before.
+		function requestMove( appId, stageId, drawerPrevStageId ) {
+			// A drawer move while the previous move of the same app is still in
+			// flight would send the pre-move stage as its precondition and 409
+			// against the user's own first move. The bar is disabled for it
+			// too; this catches clicks that land before that re-render.
+			if ( undefined !== drawerPrevStageId && movingRef.current[ appId ] ) {
+				return;
+			}
+			var app = ( apps || [] ).filter( function ( a ) { return a.id === appId; } )[ 0 ];
+			// The drawer's own value wins when supplied; otherwise fall back to
+			// this board's local array lookup (undefined when the app isn't
+			// hydrated locally either, meaning "no precondition").
+			var prevStageId = app ? app.stage_id : undefined;
+			if ( undefined !== drawerPrevStageId ) {
+				prevStageId = drawerPrevStageId;
+			}
+			moveFlow.requestMove( appId, stageId, prevStageId, app && app.candidate_name ? app.candidate_name : undefined );
+		}
+
+		// D3: clears an app's is_new marker in board state. Called from the
+		// drawer's onViewed callback — fired only after the drawer's own GET
+		// (which is what actually marks the application viewed server-side,
+		// via ViewTracker) succeeds — never optimistically at open-time, so a
+		// failed GET can't leave the client dot cleared while the server still
+		// has it unviewed.
+		function markViewed( id ) {
+			setApps( function ( cur ) {
+				return ( cur || [] ).map( function ( x ) {
+					return x.id === id ? Object.assign( {}, x, { is_new: false } ) : x;
+				} );
+			} );
+		}
+
+		function openCard( a ) {
+			// Opening a *different* application clears the previous "just moved"
+			// highlight (the user's "open another app" clear rule) and any
+			// conflict banner, which likewise only ever applies to the app it
+			// was raised for.
+			if ( recentlyMoved && recentlyMoved.id !== a.id ) {
+				setRecentlyMoved( null );
+			}
+			if ( drawerConflict && drawerConflict.appId !== a.id ) {
+				setDrawerConflict( null );
+			}
+			drawerIdRef.current = a.id;
+			// Anchor the prev/next sequence to the column this was opened from, not
+			// to the application's live stage. The board keeps the drawer open after
+			// a move, so the real loop is open, read, move, next: reading the live
+			// stage would make Next start walking the Rejected column the moment you
+			// reject someone. navIndexRef keeps the place when the card leaves the
+			// anchor column for exactly that reason.
+			navIndexRef.current = -1;
+			setDrawer( Object.assign( {}, a, { navStageId: a.stage_id || 0 } ) );
+		}
+
+		// Deep link: ?open=<id> auto-opens that candidate's drawer once, so a List-view
+		// row can hand off to the board's single drawer implementation.
+		var consumedState = useState( false );
+		var consumed = consumedState[ 0 ];
+		var setConsumed = consumedState[ 1 ];
+
+		var openId = ( function () {
+			var m = window.location.search.match( /[?&]open=(\d+)/ );
+			return m ? parseInt( m[ 1 ], 10 ) : 0;
+		}() );
+
+		useEffect( function () {
+			if ( ! consumed && openId && apps ) {
+				var found = ( apps || [] ).filter( function ( a ) { return a.id === openId; } )[ 0 ];
+				openCard( found || { id: openId, candidate_name: '' } );
+				setConsumed( true );
+			}
+		}, [ apps ] );
+
+		// D1: fetch one page of applications, resolving to the parsed items plus
+		// the totals read off the raw response headers (X-WP-Total /
+		// X-WP-TotalPages — `wp.apiFetch`'s default parsing would discard
+		// these, hence `apiRaw`).
+		function fetchAppsPage( forJobId, page ) {
+			return apiRaw( 'applications?job=' + forJobId + '&per_page=100&page=' + page )
+				.then( function ( response ) {
+					return response.json().then( function ( items ) {
+						return {
+							items: items,
+							total: parseInt( response.headers.get( 'X-WP-Total' ), 10 ) || items.length,
+							totalPages: parseInt( response.headers.get( 'X-WP-TotalPages' ), 10 ) || 1,
+						};
+					} );
+				} );
+		}
+
+		function load( quiet ) {
+			if ( ! quiet ) {
+				setApps( null );
+			}
+			setPageNotice( '' );
+			setLoadError( false );
+			loadSeqRef.current += 1;
+			var mySeq = loadSeqRef.current;
+			var myJobId = jobId;
+
+			// Guards every async continuation below: if the user switches jobs
+			// (or search triggers a fresh load — it doesn't today, but jobId is
+			// the only load() dependency) mid-hydration, loadSeqRef has moved on
+			// and every callback from this call becomes a no-op instead of
+			// clobbering the newer load's state.
+			function stillCurrent() {
+				return mySeq === loadSeqRef.current;
+			}
+
+			function announceTruncation( loaded, total, failed ) {
+				if ( ! stillCurrent() || total <= loaded ) {
+					return;
+				}
+				// A volume cap and a mid-hydration fetch failure are different
+				// situations — say which one actually happened.
+				setPageNotice( failed
+					? sprintf(
+						/* translators: 1: number of applications loaded, 2: total number of applications. */
+						__( 'Loaded %1$s of %2$s applications; the rest could not be fetched. Reload the page to try again.', 'vakanssi' ),
+						loaded,
+						total
+					)
+					: sprintf(
+						/* translators: 1: number of applications loaded, 2: total number of applications. */
+						__( 'Showing the first %1$s of %2$s applications; filter by job to narrow the board.', 'vakanssi' ),
+						loaded,
+						total
+					) );
+			}
+
+			// D2: previously had no .catch at all — an unhandled rejection here
+			// (auth/network/500) left `stages` empty and rendered zero columns,
+			// with no indication anything had gone wrong.
+			api( 'stages?job=' + myJobId ).then( function ( rows ) {
+				// Same stale-response guard as the apps chain: a slow response for
+				// a job the user has already switched away from must not replace
+				// the current job's columns.
+				if ( stillCurrent() ) { setStages( rows ); }
+			} ).catch( function () {
+				// A quiet background refresh (loadQuiet(), from the focus-revalidation
+				// listener below) must never blank a board that is already showing
+				// real data over a transient failure - only surface the full error
+				// state when there was nothing good on screen to protect in the first
+				// place, same as every foreground load (mount, job switch, explicit
+				// "Try again"/"Refresh board") already does.
+				if ( stillCurrent() && ( ! quiet || null === appsRef.current ) ) { setLoadError( true ); }
+			} );
+
+			// Page 1 renders immediately so the board stays fast; pages 2..N (up
+			// to MAX_LOAD_PAGES) then hydrate sequentially and append.
+			fetchAppsPage( myJobId, 1 )
+				.then( function ( first ) {
+					if ( ! stillCurrent() ) { return; }
+					lastLoadRef.current = Date.now();
+					setApps( first.items );
+
+					var loaded = first.items.length;
+					var pagesToLoad = Math.min( first.totalPages, MAX_LOAD_PAGES );
+					var chain = Promise.resolve();
+					for ( var page = 2; page <= pagesToLoad; page++ ) {
+						( function ( p ) {
+							chain = chain.then( function () {
+								if ( ! stillCurrent() ) { return null; }
+								return fetchAppsPage( myJobId, p ).then( function ( res ) {
+									if ( ! stillCurrent() ) { return; }
+									loaded += res.items.length;
+									setApps( function ( cur ) { return ( cur || [] ).concat( res.items ); } );
+								} );
+							} );
+						}( page ) );
+					}
+
+					return chain
+						.then( function () { announceTruncation( loaded, first.total ); } )
+						.catch( function () {
+							// A later page failed: keep what already rendered (page 1
+							// succeeded) rather than discarding it, but be honest
+							// that the board is showing fewer than the true total.
+							announceTruncation( loaded, first.total, true );
+						} );
+				} )
+				.catch( function () {
+					// D2: a real failure (auth/network/500) is NOT "no candidates" —
+					// faking an empty collection here made every failure mode
+					// indistinguishable from a genuinely empty board.
+					if ( stillCurrent() && ( ! quiet || null === appsRef.current ) ) { setLoadError( true ); }
+				} );
+		}
+
+		// A background-tab refresh (see the visibilitychange effect below) that
+		// skips load()'s setApps(null) spinner reset, so returning to a stale
+		// tab updates the board without blanking it first.
+		function loadQuiet() {
+			load( true );
+		}
+
+		useEffect( load, [ jobId ] );
+
+		// Tracks whether a card drag is in progress (see dragActiveRef above).
+		// Both events bubble to the document, so this needs no prop threading
+		// through Column/Card; dragend is the only event guaranteed to fire once
+		// a drag ends, whether it was dropped on a valid column or cancelled.
+		useEffect( function () {
+			function onDragStart() { dragActiveRef.current = true; }
+			function onDragEnd() {
+				dragActiveRef.current = false;
+			}
+			document.addEventListener( 'dragstart', onDragStart );
+			document.addEventListener( 'dragend', onDragEnd );
+			return function () {
+				document.removeEventListener( 'dragstart', onDragStart );
+				document.removeEventListener( 'dragend', onDragEnd );
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- registered once for the component's lifetime; the handlers read refs only.
+		}, [] );
+
+		// Focus-revalidation: a background tab can silently drift (teammates keep
+		// moving/assigning/scheduling while this tab is hidden). On return to the
+		// tab, if the last successful load is stale (over 5 minutes), nothing is
+		// mid-edit (no open drawer) and no card is mid-drag, quietly refresh so
+		// the board does not show minutes-old data. drawerIdRef/dragActiveRef/
+		// lastLoadRef are refs (stable identity), read live regardless of when
+		// this effect last ran, so only `jobId` needs to be a real dependency -
+		// re-subscribing when the job filter changes gives onVisibilityChange a
+		// closure over loadQuiet()/load() that reads the CURRENT filter.
+		// `loadQuiet` itself isn't listed: like every function declared in this
+		// component body it's a fresh closure every render (not useCallback-
+		// memoised), so exhaustive-deps would otherwise force a re-subscribe on
+		// EVERY render rather than only on a real jobId change - a strictly
+		// worse trade for a cheap-but-not-free browser API call, hence the
+		// explicit, scoped opt-out below rather than satisfying the rule.
+		useEffect( function () {
+			function onVisibilityChange() {
+				if ( 'visible' !== document.visibilityState ) {
+					return;
+				}
+				var STALE_MS = 5 * 60 * 1000;
+				if ( Date.now() - lastLoadRef.current <= STALE_MS ) {
+					return;
+				}
+				if ( drawerIdRef.current || dragActiveRef.current ) {
+					return;
+				}
+				loadQuiet();
+			}
+			document.addEventListener( 'visibilitychange', onVisibilityChange );
+			return function () {
+				document.removeEventListener( 'visibilitychange', onVisibilityChange );
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- loadQuiet is a fresh closure every render (see comment above); only jobId should re-subscribe.
+		}, [ jobId ] );
+
+		function firstStageId() {
+			return stages.length ? stages[ 0 ].id : 0;
+		}
+
+		/**
+		 * A stage's display name, or '' when it is unknown.
+		 *
+		 * @param {number} stageId Stage id.
+		 * @return {string} Stage name.
+		 */
+		function stageName( stageId ) {
+			for ( var i = 0; i < stages.length; i++ ) {
+				if ( stages[ i ].id === stageId ) { return stages[ i ].name || ''; }
+			}
+			return '';
+		}
+
+		/**
+		 * Which column an application renders in.
+		 *
+		 * Extracted so the prev/next sequence and the rendered columns share one
+		 * rule: an unknown or missing stage falls into the first column, and if the
+		 * two ever disagreed about that, Next would step to a card the operator
+		 * cannot see.
+		 *
+		 * @param {number} stageId Raw stage id off the application.
+		 * @return {number} The stage id whose column it renders in.
+		 */
+		function stageBucketId( stageId ) {
+			return stageId && stages.some( function ( st ) { return st.id === stageId; } ) ? stageId : firstStageId();
+		}
+
+		var jobOptions = [ el( 'option', { key: 'all', value: 0 }, __( 'All jobs', 'vakanssi' ) ) ].concat(
+			settings.jobs.map( function ( j ) {
+				return el( 'option', { key: j.id, value: j.id }, j.label || j.title );
+			} )
+		);
+		var jobSelect = el(
+			'select',
+			{ id: 'vakanssi-job-filter', value: jobId, onChange: function ( e ) { setJobId( parseInt( e.target.value, 10 ) ); } },
+			jobOptions
+		);
+
+		if ( ! settings.jobs.length ) {
+			return el( 'p', null, __( 'Publish a job to start receiving applications.', 'vakanssi' ) );
+		}
+
+		// Search filters the apps that feed the columns (and therefore their
+		// counts) but never the deep-link lookup above, which must still find a
+		// candidate even while a search narrows the board.
+		var needle = search.trim().toLowerCase();
+		var visibleApps = needle
+			? ( apps || [] ).filter( function ( a ) {
+				var name = ( a.candidate_name || '' ).toLowerCase();
+				var email = ( a.email || '' ).toLowerCase();
+				return -1 !== name.indexOf( needle ) || -1 !== email.indexOf( needle );
+			} )
+			: ( apps || [] );
+
+		var appsByStage = {};
+		visibleApps.forEach( function ( a ) {
+			( appsByStage[ stageBucketId( a.stage_id ) ] = appsByStage[ stageBucketId( a.stage_id ) ] || [] ).push( a );
+		} );
+
+		// ---- prev/next sequence -------------------------------------------------
+		// Column-local, deliberately. The flat `apps` array is date-ordered ACROSS
+		// stages, so stepping it would throw the operator sideways between columns
+		// with no visual continuity; within a column the array order IS the order
+		// they see, and it already respects the search filter because appsByStage
+		// is built from visibleApps. "Next" therefore means the next application in
+		// this column, which is the triage job: 50 new applications, 20 minutes.
+		//
+		// A stub drawer (deep link, or an application the board has not loaded) has
+		// no navStageId, so it gets no sequence at all and the control hides.
+		var navList = ( drawer && drawer.navStageId ) ? ( appsByStage[ stageBucketId( drawer.navStageId ) ] || [] ) : [];
+		var navLiveIdx = drawer ? navList.findIndex( function ( a ) { return a.id === drawer.id; } ) : -1;
+		if ( navLiveIdx >= 0 ) {
+			navIndexRef.current = navLiveIdx;
+		}
+		var navCursor = navLiveIdx >= 0 ? navLiveIdx : navIndexRef.current;
+		// Still in the column: step off the live index. Moved out of it: the index
+		// it used to hold now contains its successor, so that IS next.
+		var navPrevApp = ( navCursor > 0 ) ? navList[ navCursor - 1 ] : null;
+		var navNextApp = navList[ navLiveIdx >= 0 ? navCursor + 1 : navCursor ] || null;
+		// Only claim a position while we genuinely have one. Once the card has left
+		// its anchor column there is no honest "3 of 27" to show.
+		var navPosition = ( navLiveIdx >= 0 && navList.length > 1 )
+			? { index: navLiveIdx + 1, total: navList.length, stage: stageName( stageBucketId( drawer.navStageId ) ) }
+			: null;
+
+		// Every stage always renders; closed (won/lost) stages collapse to a narrow
+		// strip when "Expand closed stages" is off. Counts include every stage, so
+		// the "N shown" chip reflects the true total — never a filtered-down number
+		// that looks like missing applications.
+		var shown = stages.reduce( function ( n, s ) { return n + ( ( appsByStage[ s.id ] || [] ).length ); }, 0 );
+
+		return el(
+			Fragment,
+			null,
+			el( 'div', { className: 'vakanssi-filterbar' },
+					el( 'div', { className: 'vakanssi-searchwrap' },
+						searchIcon(),
+						el( 'label', { htmlFor: 'vakanssi-board-search', className: 'screen-reader-text' }, __( 'Search candidates', 'vakanssi' ) ),
+						el( 'input', {
+							id: 'vakanssi-board-search',
+							type: 'search',
+							className: 'vakanssi-search',
+							placeholder: __( 'Search name or email\u2026', 'vakanssi' ),
+							value: search,
+							onChange: function ( e ) { setSearch( e.target.value ); },
+						} ),
+						search
+							? el( 'button', { type: 'button', className: 'vakanssi-search-clear', 'aria-label': __( 'Clear search', 'vakanssi' ), onClick: function () { setSearch( '' ); } }, '\u00d7' )
+							: null
+					),
+					el( 'div', { className: 'vakanssi-filter-job' },
+						el( 'label', { htmlFor: 'vakanssi-job-filter' }, __( 'Job', 'vakanssi' ) ),
+						jobSelect
+					),
+					el( 'div', { className: 'vakanssi-filter-end' },
+						el( 'label', { className: 'vakanssi-show-closed' },
+							el( 'input', { type: 'checkbox', checked: showClosed, onChange: function ( e ) { toggleShowClosed( e.target.checked ); } } ),
+							__( 'Expand closed stages', 'vakanssi' )
+						),
+						el( 'span', { className: 'vakanssi-result-count' }, sprintf( /* translators: %d: number of candidates shown. */ __( '%d shown', 'vakanssi' ), shown ) )
+					)
+				),
+			// Move failures/conflicts now surface as a toast or drawer banner
+			// (useMoveFlow's onError → handleMoveConflict, wired above) instead
+			// of this inline notice — kept only for the D1 page-truncation
+			// notice below, which is unrelated to moves.
+			pageNotice
+				? el( 'div', { className: 'notice notice-warning', role: 'status' },
+					el( 'p', null, pageNotice ),
+					el( 'button', { type: 'button', className: 'notice-dismiss', onClick: function () { setPageNotice( '' ); } },
+						el( 'span', { className: 'screen-reader-text' }, __( 'Dismiss this notice.', 'vakanssi' ) )
+					)
+				)
+				: null,
+			loadError
+				? el( 'div', { className: 'vakanssi-board-error', role: 'alert' },
+					el( 'p', null, __( 'Could not load the board. Check your connection and try again.', 'vakanssi' ) ),
+					el( Button, { variant: 'secondary', isSmall: true, onClick: load }, __( 'Try again', 'vakanssi' ) )
+				)
+				: null === apps
+					? el( 'div', { className: 'vakanssi-board-loading' }, el( Spinner, null ) )
+					: ( needle && 0 === shown )
+						? el( 'div', { className: 'vakanssi-board-empty' }, sprintf( /* translators: %s: search term. */ __( 'No matches for \u201c%s\u201d.', 'vakanssi' ), search.trim() ) )
+						: el(
+							'div',
+							{ className: 'vakanssi-board' },
+							stages.map( function ( s ) {
+								var isClosed = 'open' !== s.type;
+								var columnProps = { key: s.id, stage: s, apps: appsByStage[ s.id ] || [], onMove: requestMove, onOpen: openCard, movedId: recentlyMoved ? recentlyMoved.id : 0, collapsed: isClosed && ! showClosed, onExpand: function () { toggleShowClosed( true ); } };
+								return el( Column, columnProps );
+							} )
+						),
+			drawer
+				? el( Profile, {
+					// The move confirm renders inside the drawer while it is open
+					// (see hostModal in Profile); as a sibling it closed the drawer.
+					hostModal: moveFlow.confirmModal,
+					id: drawer.id,
+					title: drawer.candidate_name,
+					stages: stages,
+					onMove: requestMove,
+					// Step through the anchor column. The host owns what "opening"
+					// means, so these are thunks, not ids: openCard() re-stamps the
+					// anchor and hands Profile the full record, which keeps the modal
+					// title and stage bar right from the first frame.
+					onPrev: navPrevApp ? function () { openCard( navPrevApp ); } : null,
+					onNext: navNextApp ? function () { openCard( navNextApp ); } : null,
+					navPrevName: navPrevApp ? ( navPrevApp.candidate_name || '' ) : '',
+					navNextName: navNextApp ? ( navNextApp.candidate_name || '' ) : '',
+					navPosition: navPosition,
+					onClose: function () {
+						drawerIdRef.current = 0;
+						setDrawer( null );
+						setDrawerConflict( null );
+					},
+					// Drop the deleted card from the board and close the drawer.
+					// The card always goes: the application really is gone. The
+					// drawer only closes when the id being reported is the one it
+					// still has open — a DELETE that resolves after the operator
+					// stepped to the next candidate must not shut the drawer on
+					// somebody else's record.
+					onDeleted: function ( id ) {
+						markDirty();
+						setApps( function ( cur ) {
+							return ( cur || [] ).filter( function ( a ) { return a.id !== id; } );
+						} );
+						if ( drawerIdRef.current !== id ) { return; }
+						drawerIdRef.current = 0;
+						setDrawer( null );
+						setDrawerConflict( null );
+					},
+					// D3: clear the board's is_new marker only once the drawer's
+					// own GET confirms the server marked it viewed.
+					onViewed: markViewed,
+					// When this open app was just moved, tell the drawer so its stage
+					// bar reflects the new stage and it shows the "Moved to <stage>"
+					// confirmation (fed from the confirmed move, not optimistically).
+					movedStageId: ( recentlyMoved && recentlyMoved.id === drawer.id ) ? recentlyMoved.stageId : 0,
+					movedStageName: ( recentlyMoved && recentlyMoved.id === drawer.id ) ? recentlyMoved.stageName : '',
+					// The server-known stage of THIS open app and whether its move
+					// is in flight (see pushDrawerStage / markMoving).
+					knownStage: ( drawerKnownStage && drawerKnownStage.id === drawer.id ) ? drawerKnownStage : null,
+					moveInFlight: !! moving[ drawer.id ],
+					// A stale-move conflict banner, but only if it's for THIS open
+					// app (belt-and-suspenders: handleMoveConflict already gates on
+					// isDrawerOpen before setting it, so this should always agree).
+					drawerConflict: ( drawerConflict && drawerConflict.appId === drawer.id ) ? drawerConflict : null,
+						onOpenRelated: function ( id ) {
+							// Switch the drawer to one of the person's other
+							// applications (the "Candidate history" bridge). Same
+							// person, so keep the title; the new id re-fetches.
+							openCard( { id: id, candidate_name: drawer && drawer.candidate_name ? drawer.candidate_name : '' } );
+						},
+					// Keep the board card in sync when contact details are edited
+					// in the drawer (name/email drive the card + search).
+					onEdited: function ( payload ) {
+						if ( ! payload || ! payload.application ) {
+							return;
+						}
+						markDirty();
+						setApps( function ( cur ) {
+							return ( cur || [] ).map( function ( a ) {
+								return a.id === payload.application.id
+									? Object.assign( {}, a, {
+										candidate_name: payload.application.candidate_name,
+										email: payload.application.email,
+									} )
+									: a;
+							} );
+						} );
+					},
+				} )
+				: null,
+			drawer ? null : moveFlow.confirmModal
+		);
+	}
+
+	/**
+	 * The current job filter for the List view, read from the URL query arg
+	 * (the list form is a plain GET, so this always matches whatever job
+	 * filter produced the currently-rendered rows) — mirrors
+	 * CandidatesListTable::current_job()'s own "0 = all jobs" default so the
+	 * fetched stage map lines up with the stage names already painted into
+	 * the row badges by the PHP table.
+	 *
+	 * @return {number} Job id, or 0 for "all jobs".
+	 */
+	function currentListJobId() {
+		var m = window.location.search.match( /[?&]job=(\d+)/ );
+		return m ? parseInt( m[ 1 ], 10 ) : 0;
+	}
+
+	/**
+	 * Locate a candidate row via its bulk-action checkbox — the row's only id
+	 * carrier (see CandidatesListTable::column_cb()) — and return its <tr>, or
+	 * null when the row isn't (or is no longer) on the page.
+	 *
+	 * @param {number} appId Application id.
+	 * @return {Element|null}
+	 */
+	function findListRow( appId ) {
+		var input = document.querySelector( 'input[name="application[]"][value="' + appId + '"]' );
+		return input ? input.closest( 'tr' ) : null;
+	}
+
+	/**
+	 * Patch a List row's stage badge in place after a move — no reload. A
+	 * no-op (never throws) when the row, badge, or stage can't be found.
+	 *
+	 * @param {number} appId   Application id.
+	 * @param {number} stageId New stage id.
+	 * @param {Array}  stages  Fetched stage list (id/name/color).
+	 */
+	function patchListStageBadge( appId, stageId, stages ) {
+		var row = findListRow( appId );
+		if ( ! row ) {
+			return;
+		}
+		var badge = row.querySelector( '.vakanssi-stage-badge' );
+		if ( ! badge ) {
+			return;
+		}
+		var stage = ( stages || [] ).filter( function ( s ) { return s.id === stageId; } )[ 0 ];
+		if ( ! stage ) {
+			return;
+		}
+		badge.textContent = stage.name;
+		badge.style.background = stage.color || '#29524c';
+	}
+
+	/**
+	 * Patch a List row's name + email in place after a drawer edit — no
+	 * reload. A no-op (never throws) when the row or its cells can't be found.
+	 *
+	 * @param {number} appId Application id.
+	 * @param {string} name  New candidate name (may be '').
+	 * @param {string} email New email (may be '').
+	 */
+	function patchListNameEmail( appId, name, email ) {
+		var row = findListRow( appId );
+		if ( ! row ) {
+			return;
+		}
+		var strong = row.querySelector( '.column-candidate strong' );
+		if ( strong ) {
+			strong.textContent = name || __( '(no name)', 'vakanssi' );
+		}
+		if ( email ) {
+			var emailLink = row.querySelector( '.column-candidate a[href^="mailto:"]' );
+			if ( emailLink ) {
+				emailLink.textContent = email;
+				emailLink.setAttribute( 'href', 'mailto:' + email );
+			}
+		}
+	}
+
+	/**
+	 * Clear a List row's "new" mark once its drawer opens — the open itself
+	 * marks it viewed server-side. No-op when the row isn't on the page.
+	 *
+	 * @param {number} appId Application id.
+	 */
+	function patchListRowViewed( appId ) {
+		var row = findListRow( appId );
+		if ( row ) {
+			row.classList.remove( 'vakanssi-row--new' );
+		}
+	}
+
+	/**
+	 * Remove the `open=<id>` param from the address bar after the deep-linked
+	 * drawer has been consumed, keeping every other query arg intact. WP core
+	 * bakes the *entire current query string* into every sortable
+	 * column-header link (`WP_List_Table::print_column_headers()`), so a
+	 * stale `open=` left in the URL would otherwise get carried into the next
+	 * header click (and into a manual refresh) and reopen the drawer. No-ops
+	 * in environments without the history API.
+	 *
+	 * @return {void}
+	 */
+	/**
+	 * The applications on screen, in the order the operator reads them.
+	 *
+	 * Enumerates the `open=` links rather than the bulk checkboxes: the person
+	 * grouping (PeopleListTable) renders no `application[]` checkbox at all but
+	 * does render one `open=` chip per application, so checkboxes would silently
+	 * yield an empty sequence there. Each table emits exactly one `open=` per row,
+	 * so there is nothing to de-duplicate.
+	 *
+	 * @return {Array} `[{ id, name }]` in DOM order.
+	 */
+	function listSequence() {
+		var out = [];
+		var links = document.querySelectorAll( '.wp-list-table tbody a[href*="open="]' );
+		Array.prototype.forEach.call( links, function ( a ) {
+			var m = ( a.getAttribute( 'href' ) || '' ).match( /[?&]open=(\d+)/ );
+			if ( ! m ) { return; }
+			out.push( { id: parseInt( m[ 1 ], 10 ), name: a.textContent.trim() } );
+		} );
+		return out;
+	}
+
+	/**
+	 * WP's own pagination link for the neighbouring page, carrying every active
+	 * filter and sort already, plus a marker for which end to open.
+	 *
+	 * @param {string} which 'next' or 'prev'.
+	 * @return {string} URL, or '' when there is no such page.
+	 */
+	function listPageBoundaryUrl( which ) {
+		var link = document.querySelector( '.tablenav-pages a.' + which + '-page' );
+		if ( ! link || ! link.href ) { return ''; }
+		var join = -1 === link.href.indexOf( '?' ) ? '?' : '&';
+		// A distinct param, never open=<sentinel>: `open` is parsed as \d+ in three
+		// places and absint()ed server-side, so a non-numeric value there would be
+		// invisible and would rot.
+		return link.href + join + 'vakanssi_open=' + ( 'next' === which ? 'first' : 'last' );
+	}
+
+	function stripOpenParam() {
+		if ( ! window.history || ! window.history.replaceState ) {
+			return;
+		}
+		var search = window.location.search
+			.replace( /([?&])open=\d+&?/, '$1' )
+			.replace( /([?&])vakanssi_open=(first|last)&?/, '$1' )
+			.replace( /[?&]$/, '' );
+		window.history.replaceState( window.history.state, '', window.location.pathname + search + window.location.hash );
+	}
+
+	/**
+	 * List-view drawer host: a small progressive-enhancement island (mounted
+	 * only when InboxPage renders the list branch) that opens the same
+	 * candidate Profile drawer the Board uses, over the list, without
+	 * navigating away from it. Owns its own `useMoveFlow` — patch-on-response,
+	 * no optimism, since there's no client-side apps array here to
+	 * optimistically mutate — and live-patches the row DOM instead of
+	 * re-fetching the page.
+	 */
+	function ListDrawerHost() {
+		var openState = useState( null ); // null, or { id, name }.
+		var openItem = openState[ 0 ];
+		var setOpenItemState = openState[ 1 ];
+
+		// Mirrors `openItem`'s id synchronously (a plain ref, not state) so an
+		// async move-response callback can check "is the drawer STILL open on
+		// this app" against the CURRENT value, the same staleness guard the
+		// Board uses (see its drawerIdRef) — every setOpenItem() call below
+		// routes through this wrapper so the ref can never drift out of sync.
+		var openIdRef = useRef( 0 );
+
+		function setOpenItem( next ) {
+			openIdRef.current = next ? next.id : 0;
+			setOpenItemState( next );
+		}
+
+		var stagesState = useState( [] );
+		var stages = stagesState[ 0 ];
+		var setStages = stagesState[ 1 ];
+
+		// A stale-move conflict (409) banner for the CURRENTLY open drawer, or
+		// null — { appId, message, actions }. See the Board's identical state
+		// for the full explanation; mirrored here for the List drawer host.
+		var drawerConflictState = useState( null );
+		var drawerConflict = drawerConflictState[ 0 ];
+		var setDrawerConflict = drawerConflictState[ 1 ];
+
+		var jobId = currentListJobId();
+
+		useEffect( function () {
+			api( 'stages?job=' + jobId ).then( setStages ).catch( function () { setStages( [] ); } );
+		}, [ jobId ] );
+
+		// ---- prev/next sequence -------------------------------------------------
+		// Read from the live DOM at render, not snapshotted at open time: rows are
+		// server-rendered, so the table IS the source of truth, and the visible
+		// order already carries whatever sort and filters are in effect.
+		var listSeq = openItem ? listSequence() : [];
+		var listIdx = openItem ? listSeq.findIndex( function ( r ) { return r.id === openItem.id; } ) : -1;
+		var listPrevRow = listIdx > 0 ? listSeq[ listIdx - 1 ] : null;
+		var listNextRow = ( listIdx >= 0 && listIdx < listSeq.length - 1 ) ? listSeq[ listIdx + 1 ] : null;
+		// At a page edge, hand off to WP's own pagination link. Disabling there
+		// would kill the feature on the exact view that exists because there are
+		// too many rows to hold. One page load per 25 candidates, not per step.
+		var listPrevPageUrl = ( listIdx === 0 ) ? listPageBoundaryUrl( 'prev' ) : '';
+		var listNextPageUrl = ( listIdx >= 0 && listIdx === listSeq.length - 1 ) ? listPageBoundaryUrl( 'next' ) : '';
+
+		function listStep( row, pageUrl ) {
+			if ( row ) {
+				return function () { setOpenItem( { id: row.id, name: row.name || '' } ); };
+			}
+			if ( pageUrl ) {
+				return function () { window.location.assign( pageUrl ); };
+			}
+			return null;
+		}
+
+		var moveFlow = useMoveFlow( stages, {
+			onOptimistic: null,
+			onApplied: function ( res, appId, stageId ) {
+				patchListStageBadge( appId, stageId, stages );
+				// A fresh confirmed move (e.g. a successful "Move anyway" retry)
+				// supersedes any conflict banner still showing for this app.
+				setDrawerConflict( function ( cur ) { return cur && cur.appId === appId ? null : cur; } );
+			},
+			onError: function ( err, appId, prevStageId, stageId ) {
+				if ( err && err.conflict ) {
+					handleMoveConflict( err, appId, stageId, {
+						stages: stages,
+						reconcile: function ( application ) {
+							if ( application ) { patchListStageBadge( application.id, application.stage_id, stages ); }
+						},
+						isDrawerOpen: function ( id ) { return openIdRef.current === id; },
+						setDrawerConflict: setDrawerConflict,
+						requestMove: moveFlow.requestMove,
+						// No client-side board to reload here — the List's rows are
+						// server-rendered HTML, so "resync everything" means the page.
+						refresh: function () { window.location.reload(); },
+					} );
+					return;
+				}
+
+				// No optimistic row state to revert — the badge simply stays as
+				// it was, same as any other failed background save — but the
+				// failure itself must not be silent: surface it the same way
+				// the Board does.
+				if ( err && err.sessionExpired ) {
+					sessionExpiredToast();
+					return;
+				}
+
+				shared.ui.toast( {
+					id: 'vakanssi-move-error-' + appId,
+					tone: 'error',
+					message: __( 'Could not move that candidate.', 'vakanssi' ),
+					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { moveFlow.requestMove( appId, stageId, prevStageId, undefined ); } } ],
+				} );
+			},
+		} );
+
+		// Delegated click interception + the ?open= deep link. Both only ever
+		// run when this component is mounted, i.e. only on the List view (see
+		// the root guard below), so they can't collide with the Board's own
+		// deep-link consumption on the same page load.
+		useEffect( function () {
+			var deepLink = window.location.search.match( /[?&]open=(\d+)/ );
+			// Arriving from a page-boundary step: open whichever end of this page
+			// continues the sequence the operator was walking.
+			var edge = window.location.search.match( /[?&]vakanssi_open=(first|last)/ );
+			if ( ! deepLink && edge ) {
+				var seq = listSequence();
+				var pick = 'first' === edge[ 1 ] ? seq[ 0 ] : seq[ seq.length - 1 ];
+				if ( pick ) {
+					setOpenItem( { id: pick.id, name: pick.name || '' } );
+				}
+				stripOpenParam();
+			}
+			if ( deepLink ) {
+				setOpenItem( { id: parseInt( deepLink[ 1 ], 10 ), name: '' } );
+				// D3: the row's "new" mark clears from the drawer's onViewed
+				// callback (fired only after its GET confirms the server marked
+				// it viewed) — not optimistically here at open-time.
+				// The URL brought us here; once consumed it must not linger,
+				// or every sortable column-header link (which WP bakes the
+				// full current query string into) would re-trigger it.
+				stripOpenParam();
+			}
+
+			function onClick( e ) {
+				// Modified/non-primary clicks (open in new tab/window, etc.)
+				// must pass through untouched — they land on the href's own
+				// board deep-link, which is the correct fallback.
+				if ( e.defaultPrevented || 0 !== e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ) {
+					return;
+				}
+				var link = e.target.closest ? e.target.closest( '.wp-list-table a[href*="open="]' ) : null;
+				if ( ! link ) {
+					return;
+				}
+				// Only intercept links inside a data row. When the current
+				// URL already carries `open=`, WP core's sortable
+				// column-header links (rendered in <th>, not <td>/<tbody>)
+				// inherit that whole query string too — those must be left
+				// alone so sort clicks aren't hijacked into the drawer.
+				if ( ! link.closest( 'td' ) && ! link.closest( 'tbody' ) ) {
+					return;
+				}
+				var idMatch = link.getAttribute( 'href' ).match( /[?&]open=(\d+)/ );
+				if ( ! idMatch ) {
+					return;
+				}
+				e.preventDefault();
+				// The rendered link text already carries PHP's own
+				// "(no name)" placeholder for an unnamed candidate; treat
+				// that the same as "no name" so the drawer falls back to the
+				// same generic title Board/Profile use elsewhere, instead of
+				// literally showing "(no name)".
+				var linkText = link.textContent.trim();
+				var name = linkText && linkText !== __( '(no name)', 'vakanssi' ) ? linkText : '';
+				setOpenItem( { id: parseInt( idMatch[ 1 ], 10 ), name: name } );
+				// D3: see the deep-link branch above — cleared from onViewed, not here.
+			}
+
+			document.addEventListener( 'click', onClick );
+			return function () {
+				document.removeEventListener( 'click', onClick );
+			};
+		}, [] );
+
+		return el(
+			Fragment,
+			null,
+			// Move failures/conflicts now surface as a toast or drawer banner
+			// (useMoveFlow's onError → handleMoveConflict, wired above) instead
+			// of an inline notice here.
+			openItem
+				? el( Profile, {
+					id: openItem.id,
+					title: openItem.name,
+					stages: stages,
+					onPrev: listStep( listPrevRow, listPrevPageUrl ),
+					onNext: listStep( listNextRow, listNextPageUrl ),
+					navPrevName: listPrevRow ? listPrevRow.name : '',
+					navNextName: listNextRow ? listNextRow.name : '',
+					// No stage: a list page is one flat run of rows, so the label
+					// says "listed on this page" rather than naming a column.
+					navPosition: ( listIdx >= 0 && listSeq.length > 1 )
+						? { index: listIdx + 1, total: listSeq.length, stage: '' }
+						: null,
+					onMove: function ( appId, stageId, prevStageId ) {
+						moveFlow.requestMove( appId, stageId, prevStageId, openItem.name );
+						// The List drawer keeps its close-on-move behavior — the shared
+						// stage button no longer closes, so close it here. (The board
+						// deliberately stays open with inline feedback instead.)
+						setOpenItem( null );
+						setDrawerConflict( null );
+					},
+					onClose: function () { setOpenItem( null ); setDrawerConflict( null ); },
+					// Remove the deleted row from the list DOM and close the drawer
+					// (this host has no client-side row array — it patches the table).
+					// The row always goes; the drawer closes only when the id being
+					// reported is still the open one, read from openIdRef rather
+					// than this render's `openItem` because a DELETE can resolve
+					// well after the operator stepped on. Same rule as the Board's
+					// onDeleted.
+					onDeleted: function ( id ) {
+						markDirty();
+						var row = findListRow( id );
+						if ( row ) { row.remove(); }
+						if ( openIdRef.current !== id ) { return; }
+						setOpenItem( null );
+						setDrawerConflict( null );
+					},
+					// D3: clear the row's "new" mark only once the drawer's own
+					// GET confirms the server marked it viewed (ViewTracker) —
+					// mirrors the Board's markViewed, patching the row DOM since
+					// this host has no client-side row state to update instead.
+					onViewed: function ( id ) { patchListRowViewed( id ); },
+						onOpenRelated: function ( id ) {
+							// Same person's other application, opened in place over
+							// the list; keep the person's name as the drawer title.
+							setOpenItem( { id: id, name: openItem && openItem.name ? openItem.name : '' } );
+						},
+					onEdited: function ( payload ) {
+						if ( ! payload || ! payload.application ) {
+							return;
+						}
+						patchListNameEmail( payload.application.id, payload.application.candidate_name, payload.application.email );
+					},
+					// A stale-move conflict banner, but only if it's for THIS open
+					// app (belt-and-suspenders: handleMoveConflict already gates on
+					// isDrawerOpen before setting it, so this should always agree).
+					drawerConflict: ( drawerConflict && drawerConflict.appId === openItem.id ) ? drawerConflict : null,
+				} )
+				: null,
+			moveFlow.confirmModal
+		);
+	}
+
+	var root = document.getElementById( 'vakanssi-pipeline-root' );
+	if ( root ) {
+		if ( wp.element.createRoot ) {
+			wp.element.createRoot( root ).render( el( Board ) );
+		} else {
+			wp.element.render( el( Board ), root );
+		}
+	}
+
+	// The List view's drawer host is a separate, independent mount: it only
+	// exists when InboxPage renders the list branch, so a given page load only
+	// ever has one of these two roots in the DOM — they can't double-bind.
+	var listRoot = document.getElementById( 'vakanssi-list-drawer-root' );
+	if ( listRoot ) {
+		// D6: reload once if this List page is restored from bfcache after a
+		// move/edit happened elsewhere in the tab (e.g. Board) since it was
+		// frozen. Never fires on a plain load/reload (only when persisted),
+		// and the flag is cleared before reloading so it can't loop.
+		window.addEventListener( 'pageshow', function ( e ) {
+			if ( ! e.persisted ) {
+				return;
+			}
+			var dirty = false;
+			try {
+				dirty = '1' === window.sessionStorage.getItem( DIRTY_FLAG );
+			} catch ( err ) {
+				dirty = false;
+			}
+			if ( ! dirty ) {
+				return;
+			}
+			try {
+				window.sessionStorage.removeItem( DIRTY_FLAG );
+			} catch ( err ) {
+				// Ignore: best-effort cleanup before the reload below.
+			}
+			window.location.reload();
+		} );
+
+		if ( wp.element.createRoot ) {
+			wp.element.createRoot( listRoot ).render( el( ListDrawerHost ) );
+		} else {
+			wp.element.render( el( ListDrawerHost ), listRoot );
+		}
+	}
+} )( window.wp, window.vakanssiPipeline );

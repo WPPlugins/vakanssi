@@ -1,0 +1,296 @@
+/**
+ * Vakanssi: shared admin card chrome + the Getting-started checklist.
+ *
+ * Three screens draw both of these: Hiring HQ (Admin::render_dashboard),
+ * Settings, and Tools › Status, which renders the same checklist body through
+ * the same render_getting_started_body(). They lived in settings.css, so
+ * Hiring HQ pulled 52KB of tab bar, field rows, toggles, save bar, provider
+ * cards and code editors it never draws to reach the few KB it does.
+ *
+ * LOAD ORDER IS LOAD-BEARING. This sheet is the base, and both sheets that
+ * build on it override rules here at equal or lower specificity, so both must
+ * load after it:
+ *
+ *   Hiring HQ         tokens > admin > cards > dashboard
+ *   Settings / Tools  tokens > admin > cards > settings
+ *
+ * dashboard.css carries rules such as `.vakanssi-dash .hp-set-card__title`
+ * that exist only to beat what this sheet says about the same element;
+ * settings.css carries the card modifiers (is-danger, is-wide, is-status,
+ * __docs) that only the config screens emit. The order comes from the
+ * wp_enqueue_style() dependency arrays in Admin::enqueue_assets() and is
+ * asserted in tests/Integration/AdminCardStylesTest.php.
+ *
+ * Colours/radii/shadows come from the admin design tokens; every var() keeps a
+ * static fallback.
+ */
+
+/* ---------- Card ---------- */
+/* Cards fill the row height so left/right columns stay level. */
+.hp-set-card {
+	display: flex;
+	flex-direction: column;
+	/* Deep-linked cards (#card-…) land clear of the fixed admin bar. */
+	scroll-margin-top: 48px;
+}
+.hp-set-card__body {
+	flex: 1 1 auto;
+}
+
+.hp-set-card {
+	background: var(--vakanssi-surface, #fff);
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: 14px;
+	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
+	overflow: hidden;
+}
+.hp-set-card__head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 15px 18px;
+	border-bottom: 1px solid var(--vakanssi-border, #d5e5e1);
+}
+.hp-set-card__icon {
+	flex: 0 0 auto;
+	width: 36px;
+	height: 36px;
+	border-radius: 10px;
+	display: grid;
+	place-items: center;
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+	color: var(--vakanssi-accent, #0f766e);
+	border: 1px solid var(--vakanssi-accent-subtle-border, #b5e0d9);
+}
+.hp-set-card__icon .hp-set-svg {
+	width: 19px;
+	height: 19px;
+}
+.hp-set-card__meta {
+	min-width: 0;
+}
+.hp-set-card__title {
+	margin: 0;
+	padding: 0;
+	font-size: 14.5px;
+	font-weight: 700;
+	color: var(--vakanssi-ink, #134e48);
+}
+.hp-set-card__desc {
+	margin: 3px 0 0;
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--vakanssi-muted, #55736e);
+}
+.hp-set-card__body {
+	padding: 6px 18px 8px;
+}
+
+/* `.hp-set-card` sets `display: flex`, which beats the UA stylesheet's
+   `[hidden] { display: none }`, so a card hidden with the `hidden` attribute
+   stayed fully visible (it did, on the anti-spam provider list). The guard
+   travels with the `display: flex` above it: any screen that gets one needs
+   the other. */
+.hp-set-card[hidden] {
+	display: none;
+}
+
+/* ---------- Card header action (right side) ---------- */
+.hp-set-card__action {
+	margin-inline-start: auto;
+	flex: 0 0 auto;
+}
+.hp-set-card__action .button {
+	margin: 0;
+}
+
+/* ---------- Getting-started setup timeline ----------
+   A vertical progress timeline: completed steps get a filled accent marker with
+   a round-capped check (echoing the logo's V stroke) and an accent connector;
+   the first incomplete step is spotlighted with a hollow ring, the amber
+   V-person dot, and a "Next" badge, the single amber accent on the card.
+   Rendered identically by the Hiring HQ board panel
+   (Admin::render_getting_started_panel) and the Tools › Status card
+   (Admin::render_getting_started_card). Both call the same
+   render_getting_started_body(), so this is the one source of truth for the
+   checklist look. */
+.vakanssi-checklist {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.vakanssi-check {
+	position: relative;
+	display: grid;
+	grid-template-columns: 22px 1fr;
+	gap: 12px;
+	padding-block: 11px;
+	border: 0;
+}
+/* Connector line running from each marker down to the next. */
+.vakanssi-check::before {
+	content: "";
+	position: absolute;
+	/* Logical: the 22px marker column flips with the grid in RTL, so the
+	   connector has to follow it instead of pinning to the physical left. */
+	inset-inline-start: 10px;
+	top: 30px;
+	bottom: -11px;
+	width: 2px;
+	border-radius: 2px;
+	background: var(--vakanssi-border, #d5e5e1);
+}
+.vakanssi-check:last-child::before {
+	display: none;
+}
+.vakanssi-check.is-done::before {
+	background: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-check-marker {
+	position: relative;
+	z-index: 1;
+	inline-size: 22px;
+	block-size: 22px;
+	border-radius: 50%;
+	box-sizing: border-box;
+	display: grid;
+	place-items: center;
+	background: var(--vakanssi-surface, #fff);
+}
+.vakanssi-check.is-pending .vakanssi-check-marker {
+	border: 2px solid var(--vakanssi-border-strong, #b8d0ca);
+}
+.vakanssi-check.is-next .vakanssi-check-marker {
+	border: 2px solid var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-check.is-done .vakanssi-check-marker {
+	background: var(--vakanssi-accent, #0f766e);
+	color: #fff;
+}
+.vakanssi-check.is-done .vakanssi-check-marker svg {
+	inline-size: 13px;
+	block-size: 13px;
+}
+.vakanssi-check-dot {
+	inline-size: 7px;
+	block-size: 7px;
+	border-radius: 50%;
+	background: #f59e0b; /* Head Amber: the one accent moment on the card. */
+}
+.vakanssi-check-text {
+	min-inline-size: 0;
+	padding-block-start: 1px;
+}
+.vakanssi-check-label {
+	display: block;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1.35;
+}
+.vakanssi-check-label a {
+	text-decoration: none;
+	color: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-check-label a:hover,
+.vakanssi-check-label a:focus-visible {
+	text-decoration: underline;
+}
+.vakanssi-check.is-done .vakanssi-check-label a {
+	color: var(--vakanssi-ink, #134e48);
+}
+.vakanssi-check.is-done .vakanssi-check-label a:hover,
+.vakanssi-check.is-done .vakanssi-check-label a:focus-visible {
+	color: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-next-tag {
+	display: inline-block;
+	margin-inline-start: 8px;
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: #f59e0b;
+	color: #0b2e29; /* Night on Amber: passes contrast where amber text would fail. */
+	font-size: 10px;
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	vertical-align: 2px;
+}
+.vakanssi-check-hint {
+	display: block;
+	margin-block-start: 3px;
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--vakanssi-muted, #55736e);
+}
+
+/* The terminal "review next" action, set apart from the completable steps. */
+.vakanssi-setup-next {
+	display: flex;
+	align-items: flex-start;
+	gap: 12px;
+	margin-block-start: 12px;
+	padding: 12px 14px;
+	border: 1px solid var(--vakanssi-accent-subtle-border, #b5e0d9);
+	border-radius: 11px;
+	background: var(--vakanssi-accent-subtle, #e4f5f2);
+}
+.vakanssi-setup-next__icon {
+	flex: 0 0 auto;
+	inline-size: 22px;
+	block-size: 22px;
+	border-radius: 50%;
+	display: grid;
+	place-items: center;
+	background: var(--vakanssi-accent, #0f766e);
+	color: #fff;
+}
+.vakanssi-setup-next__icon svg {
+	inline-size: 13px;
+	block-size: 13px;
+}
+
+/* RTL: the arrow points along the reading direction. Its path is drawn left to
+   right and a path cannot know which way the page runs, so the direction lives
+   here, where it can flip, exactly as `.vakanssi-queue__go::after` puts the
+   Hiring HQ tile arrows in CSS rather than in a translatable string. The mark is
+   symmetrical about its own axis, so mirroring it is enough; nothing is
+   redrawn. */
+[dir="rtl"] .vakanssi-setup-next__icon svg {
+	transform: scaleX( -1 );
+}
+.vakanssi-setup-next__text {
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--vakanssi-muted, #55736e);
+}
+.vakanssi-setup-next__text a {
+	font-weight: 600;
+	text-decoration: none;
+	color: var(--vakanssi-accent, #0f766e);
+}
+.vakanssi-setup-next__text a:hover,
+.vakanssi-setup-next__text a:focus-visible {
+	text-decoration: underline;
+}
+
+/* ---------- Branded WP list tables inside a card ----------
+   Core dresses `.widefat` in wp-admin grey: 14px sentence-case headings, a grey
+   rule, no radius. Inside one of these cards that reads as a piece of a different
+   product. Both scopes are named here rather than in each screen's own sheet
+   because Hiring HQ loads cards.css + dashboard.css while Settings and Tools load
+   cards.css + settings.css: this is the only sheet all three see, so it is the
+   only place the branding can be kept from drifting apart. */
+.vakanssi-settings-body .widefat,
+.vakanssi-dash .widefat {
+	border-radius: var(--vakanssi-radius-lg, 10px);
+	border-color: var(--vakanssi-border, #d5e5e1);
+	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+	overflow: hidden;
+}
+.vakanssi-settings-body .widefat thead th,
+.vakanssi-dash .widefat thead th {
+	font-size: 11px;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	color: var(--vakanssi-muted, #55736e);
+}
