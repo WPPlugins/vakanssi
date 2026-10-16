@@ -812,13 +812,22 @@ final class ApplicationsController extends AbstractController {
 	public function destroy( \WP_REST_Request $request ) {
 		$id = absint( $request['id'] );
 
-		if ( ! ( new ApplicationService() )->delete( $id ) ) {
+		$service = new ApplicationService();
+		if ( ! $service->delete( $id ) ) {
 			// `false` no longer means only "already gone": the byte-first delete
 			// order (see ApplicationService::delete()) can now ABORT with every
 			// row fully intact when a stored file's bytes could not be removed —
 			// re-check which actually happened so an application that is still
 			// there is never reported as a 404 "may have already been removed".
 			if ( ( new ApplicationRepository() )->find( $id ) ) {
+				if ( $service->storage_location_blocked() ) {
+					return new \WP_Error(
+						'vakanssi_delete_incomplete',
+						__( 'The application was kept because the storage location for candidate files is not valid, so its CV could not be deleted. Fix it (see Tools, Site Health), then try again.', 'vakanssi' ),
+						array( 'status' => 409 )
+					);
+				}
+
 				return new \WP_Error(
 					'vakanssi_delete_incomplete',
 					__( 'The application could not be fully deleted (a stored file could not be removed) and was kept so you can retry after checking file permissions.', 'vakanssi' ),

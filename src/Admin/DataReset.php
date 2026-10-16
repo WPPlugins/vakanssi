@@ -8,6 +8,7 @@
 namespace Vakanssi\Admin;
 
 use Vakanssi\Database\Migrator;
+use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Database\Schema;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Security\ProtectedStorage;
@@ -147,6 +148,11 @@ final class DataReset {
 			);
 		}
 
+		// The stored file names, read before the wipe: a CV left in a previous
+		// custom storage folder is deleted there by name, never by emptying a
+		// folder another install may use (ProtectedStorage::delete_storage()).
+		$known_files = ( new FileRepository() )->all_paths();
+
 		$removed = array();
 		$tx      = new Transaction( 'data_reset' );
 		$ok      = true;
@@ -228,7 +234,7 @@ final class DataReset {
 		// truth instead of "All applicant data has been deleted" while CV
 		// bytes remain on disk.
 		$storage           = new ProtectedStorage();
-		$storage_result    = $storage->delete_storage();
+		$storage_result    = $storage->delete_storage( $known_files );
 		$storage_remaining = (int) $storage_result['remaining'];
 		// `remaining = 0` alone is not proof of a full wipe: delete_storage()
 		// also reports it — WITH `ok = false` — when its top-level safety

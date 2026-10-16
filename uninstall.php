@@ -103,15 +103,23 @@ function vakanssi_uninstall_current_site() {
 	$settings = (array) get_option( 'vakanssi_settings', array() );
 
 	if ( ! empty( $settings['purge_on_uninstall'] ) ) {
-		// Drop this site's custom tables.
-		( new \Vakanssi\Database\Migrator() )->drop_all();
-
 		// Recursively delete the protected storage directory. The deletion is hardened
 		// inside ProtectedStorage (ownership sentinel + realpath/root containment +
 		// symlink rejection) so a hostile base_dir filter can't target an arbitrary
 		// directory. On multisite base_dir() is this site's own `site-<id>` folder,
-		// so only this site's CVs are removed.
-		( new \Vakanssi\Security\ProtectedStorage() )->delete_storage();
+		// so only this site's CVs are removed. It also deletes this site's CVs in
+		// a previous storage folder (the location changed), file by file from the
+		// names in the files table, so it runs BEFORE the tables are dropped.
+		// A storage failure must never stop the tables (candidate records)
+		// from being dropped below.
+		try {
+			( new \Vakanssi\Security\ProtectedStorage() )->delete_storage();
+		} catch ( \Throwable $vakanssi_storage_error ) {
+			unset( $vakanssi_storage_error );
+		}
+
+		// Drop this site's custom tables.
+		( new \Vakanssi\Database\Migrator() )->drop_all();
 
 		// The one piece of content the purge removes: the careers page the
 		// setup wizard created for this site, whose _vakanssi_created_page mark

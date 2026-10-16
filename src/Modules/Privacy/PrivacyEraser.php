@@ -108,6 +108,33 @@ class PrivacyEraser {
 				if ( $lifecycle->delete( $application_id ) ) {
 					++$removed;
 					++$batch_removed;
+
+					// A CV whose bytes were not found in any storage folder was
+					// never seen deleted: it may sit somewhere Vakanssi does not
+					// look. Its record is gone with the application (erasure has
+					// to finish), but it is reported as retained, never as
+					// erased, with the stored file name (a random token, no
+					// personal data) so the owner knows what to look for.
+					foreach ( $lifecycle->unfound_files() as $file_id => $unfound ) {
+						++$retained;
+						$messages[] = sprintf(
+							/* translators: 1: file id, 2: application id, 3: stored file name (random letters and digits). */
+							esc_html__( 'CV file #%1$d of application #%2$d could not be found in any storage folder Vakanssi checks, so it could not be confirmed erased. Its record was removed. Look for a file named %3$s on the server and delete it.', 'vakanssi' ),
+							(int) $file_id,
+							(int) $application_id,
+							esc_html( $unfound['path'] )
+						);
+					}
+				} elseif ( $lifecycle->storage_location_blocked() ) {
+					// Nothing was looked for, so nothing was dropped: the
+					// application and its CV stay, and so does the candidate
+					// (below), so the request can be re-run once fixed.
+					++$retained;
+					$messages[] = sprintf(
+						/* translators: %d: application id. */
+						esc_html__( 'Application #%d was kept with its CV because the storage location for candidate files is not valid, so the CV could not be erased. Fix the storage location (see Tools, Site Health), then run this request again.', 'vakanssi' ),
+						(int) $application_id
+					);
 				} else {
 					++$retained;
 					$messages[] = sprintf(

@@ -80,6 +80,9 @@ final class Inventory {
 			'vakanssi_storage_http_verified',
 			'vakanssi_storage_verified_at',
 			'vakanssi_storage_dir',
+			// The VAKANSSI_STORAGE_DIR roots used, so a CV left under the
+			// previous one is still found (ProtectedStorage::ROOTS_OPTION).
+			'vakanssi_storage_roots',
 
 			// One-shot upgrade-repair bookkeeping: completion flags that keep a
 			// re-fired vakanssi/upgraded cheap, plus the cursors an interrupted

@@ -266,6 +266,15 @@ final class SiteHealth {
 		// it counts as "outside the web root" and reports green while every
 		// CV upload fails — the exact state a mistyped VAKANSSI_STORAGE_DIR
 		// leaves a site in.
+		if ( ! $storage->has_valid_location() ) {
+			return $this->result(
+				'vakanssi_storage',
+				__( 'Vakanssi cannot store candidate files', 'vakanssi' ),
+				'critical',
+				esc_html( $storage->invalid_location_message() )
+			);
+		}
+
 		if ( ! $storage->accepts_writes() ) {
 			return $this->result(
 				'vakanssi_storage',
@@ -569,13 +578,40 @@ final class SiteHealth {
 	 */
 	public function files_test() {
 		$storage = vakanssi()->get( 'storage' );
-		$rows    = ( new FileRepository() )->newest( self::FILES_TEST_LIMIT );
+
+		// With an unusable location every file would read as "missing" and the
+		// advice about a storage migration or restore would be wrong. The
+		// storage check above already says what to fix.
+		if ( ! $storage->has_valid_location() ) {
+			return $this->result(
+				'vakanssi_files',
+				__( 'Vakanssi could not check stored CV files', 'vakanssi' ),
+				'recommended',
+				esc_html__( 'The storage location is not valid, so stored CV files cannot be reached or checked. Fix the storage location reported above first.', 'vakanssi' )
+			);
+		}
+
+		$rows = ( new FileRepository() )->newest( self::FILES_TEST_LIMIT );
 
 		$missing = 0;
 		foreach ( $rows as $row ) {
 			if ( false === $storage->resolve_path( $row['path'] ) ) {
 				++$missing;
 			}
+		}
+
+		// CVs still in a previous storage folder are found there (downloads,
+		// erasure, retention and uninstall all look), but the site owner should
+		// move them. Counted here and on the Tools status card only.
+		$previous = $storage->previous_location_notes();
+
+		if ( 0 === $missing && array() !== $previous ) {
+			return $this->result(
+				'vakanssi_files',
+				__( 'Some CVs are still in the previous storage folder', 'vakanssi' ),
+				'recommended',
+				esc_html( implode( ' ', $previous ) )
+			);
 		}
 
 		if ( 0 === $missing ) {
@@ -603,7 +639,7 @@ final class SiteHealth {
 					__( '%1$d of the %2$d most recently uploaded files could not be found in storage. This usually means a storage migration or restore left the database and the file directory out of sync. Check that the configured storage location still holds these files, or restore it from backup.', 'vakanssi' ),
 					$missing,
 					count( $rows )
-				)
+				) . ( array() !== $previous ? ' ' . implode( ' ', $previous ) : '' )
 			)
 		);
 	}

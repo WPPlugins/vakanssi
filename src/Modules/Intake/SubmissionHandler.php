@@ -397,10 +397,31 @@ class SubmissionHandler {
 		$result = $this->capture->capture( $data, $cv );
 
 		if ( is_wp_error( $result ) ) {
-			$this->fail( $job_id, $result->get_error_message() );
+			$this->fail( $job_id, $this->applicant_message( $result ) );
 		}
 
 		$this->succeed( $job_id, (int) $result );
+	}
+
+	/**
+	 * What the applicant is told about a failed capture.
+	 *
+	 * Every error shows its own message except a storage failure (the folder is
+	 * missing, unwritable or misconfigured, or the uploader failed the move):
+	 * that one is the site owner's to fix, and its wording names a server
+	 * folder. The applicant gets one plain sentence; the technical detail stays
+	 * in Site Health and the admin notice. Their typed answers are kept either
+	 * way ({@see fail()}).
+	 *
+	 * @param \WP_Error $error The error {@see CaptureService::capture()} returned.
+	 * @return string
+	 */
+	private function applicant_message( \WP_Error $error ) {
+		if ( array() !== array_intersect( array( 'vakanssi_storage', 'vakanssi_move' ), $error->get_error_codes() ) ) {
+			return __( "We couldn't receive your CV right now. Please try again later.", 'vakanssi' );
+		}
+
+		return $error->get_error_message();
 	}
 
 	/**

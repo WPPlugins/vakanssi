@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -71,6 +71,7 @@ your uploads directory, under random 128-bit file names, with an Apache deny rul
 generated Nginx rule. Vakanssi then **verifies over HTTP** that the folder is not directly reachable,
 and shows an admin warning (with the exact Nginx rule to add) if it is. The plugin itself only serves
 CVs through an authenticated, permission-checked download link.
+To keep them outside your public site entirely, define `VAKANSSI_STORAGE_DIR` as an absolute path in `wp-config.php`; moving your existing CVs is covered at https://docs.vakanssi.com/admin/move-cv-storage/
 
 = Who on my team can see candidate applications and CVs? =
 
@@ -213,6 +214,14 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.0.1 =
+* Fixed: a relative `VAKANSSI_STORAGE_DIR`, such as `cvs` or `../cvs`, is now refused instead of being resolved against whatever folder PHP happened to run in. Before, CVs could land inside the website and be downloadable. While it is refused no CV is stored, and Site Health and Tools, Status say it must be an absolute path and, when they find a folder with the Vakanssi storage marker, name it as the place earlier CVs may sit.
+* Fixed: when a CV cannot be stored, the applicant sees a plain message and keeps their answers.
+* Fixed: after you move CV storage, downloading, deleting, erasing, retention and uninstall also find CVs in the previous folder (`uploads/vakanssi`, and the last custom folder if you change it on 1.0.1 or later). Site Health and Tools, Status count the CVs still there and, for a previous folder inside your website, warn that on some servers they may be downloadable directly until you move them. Vakanssi never moves files, so move them yourself: https://docs.vakanssi.com/admin/move-cv-storage/
+* Fixed: the personal-data eraser reports a CV whose file cannot be found as retained, with its file name, instead of removed, and logs it. While the storage location is invalid, erasing, deleting and retention keep any application that has a CV.
+* Changed: in the old `uploads/vakanssi` folder Vakanssi deletes only the CVs it has records of. Delete anything left in that folder yourself after moving. A folder that cannot be read counts as left over, and the first leftover is named in the log.
+* Changed: Tools, Status no longer offers "Check storage again" while the storage location is invalid, and the support report shows "Storage path valid" (yes or no, never the path).
+
 = 1.0.0 =
 * First stable release. Updating from 0.37.15 keeps your jobs, applications, settings and Additional CSS as they are.
 * Fixed: the advice under Settings, Jobs & Careers, Appearance said a single class such as `.vakanssi-apply-button` was enough to restyle the Apply buttons from Additional CSS. It was not, because Vakanssi styles them two classes deep. The advice now names selectors that work, `.vakanssi-apply-form .vakanssi-apply-button` and `.vakanssi-apply .vakanssi-apply-button`, and reminds you to style `:hover`, `:focus` and `:active` too.
@@ -226,9 +235,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: interview titles, locations and notes that contain "<", and team members' names that contain "&", show as typed in the interview panel and in calendar invites. Saving an interview without changing its text keeps that text exactly as it was.
 * Changed: the team's "New application" email names where the application came from ("Careers page") instead of the stored value ("native"), in the site's language, also when someone using WordPress in another language resends it.
 * Changed: for developers, job titles and interview text in the REST API, and the job title and company name in the job's structured data, are plain text instead of HTML entities. Escape them before printing them as HTML.
-
-= 0.37.14 =
-* Fixed: email subjects are sent as plain text. A job title with an apostrophe, a quote or an ampersand, such as "Director's Assistant", reached candidates with HTML code in place of that character.
-* Fixed: the application drawer and the printed application sheet show the source's name ("Careers page", "Added manually", "Imported from WP Job Manager") instead of the stored value, such as "native". A source someone typed in is shown as typed. The applications list in the REST API carries the name as `source_label` beside `source`.
-* Fixed: the Getting started steps on Hiring HQ stay open while the only jobs and applications on the site are sample data. Before, adding the sample data folded the steps away although none of them was done.
 

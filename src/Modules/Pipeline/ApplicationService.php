@@ -66,6 +66,24 @@ class ApplicationService {
 	private $stage_service = null;
 
 	/**
+	 * Files the last {@see delete()} call could not find anywhere: file id =>
+	 * the {@see ProtectedStorage::delete_stored_status()} outcome (`missing` or
+	 * `unresolvable`) and the stored file name. Read through
+	 * {@see unfound_files()}.
+	 *
+	 * @var array<int, array{status: string, path: string}>
+	 */
+	private $unfound = array();
+
+	/**
+	 * Whether the last {@see delete()} call was refused because the storage
+	 * location is not valid. Read through {@see storage_location_blocked()}.
+	 *
+	 * @var bool
+	 */
+	private $storage_blocked = false;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param ApplicationRepository|null     $applications Application repo.
@@ -106,22 +124,31 @@ class ApplicationService {
 	 * discovered after files 1..N-1 were already unlinked: every row would
 	 * still survive (so the caller believes nothing happened) while an
 	 * earlier file's bytes were irreversibly gone — a silent partial loss.
+	 * While the storage location is not valid
+	 * ({@see ProtectedStorage::has_valid_location()}) no folder is searched,
+	 * so every file probes `undeletable` and the delete is refused the same
+	 * way, logged `file_delete_failed` with the reason, and
+	 * {@see storage_location_blocked()} says so. Dropping the rows then would
+	 * lose the only record of a CV that may sit in a reachable folder.
 	 * Only once every file passes the probe does the real delete loop below
 	 * run, so the common failure case (a locked storage dir) is properly
 	 * all-or-nothing. A genuine race — the probe passes but unlink() still
 	 * fails moments later — is handled by the existing safety net below.
 	 *
 	 * Each file's {@see ProtectedStorage::delete_stored_status()} outcome is
-	 * then handled differently:
-	 *  - `deleted`/`missing`: bytes confirmed gone (or already were) — proceed.
-	 *  - `unresolvable`: none of the directories we would even look in exist
-	 *    (e.g. `VAKANSSI_STORAGE_DIR` changed since this file was stored), or a
-	 *    fallback directory was skipped because open_basedir put it off limits
-	 *    (the file may be sitting there) — we cannot find bytes to delete, but
-	 *    erasure must still be able to finish, so the row cascade proceeds;
-	 *    audit-logged `file_delete_unresolvable`
-	 *    with the path and the current storage root so an operator can hunt
-	 *    for the survivor after a storage-root change.
+	 * then handled differently. Storage looks in the current folder and in
+	 * the previous ones (the default `uploads/vakanssi` and the custom folder
+	 * used before the current one) and deletes every copy it finds:
+	 *  - `deleted`: bytes confirmed gone — proceed.
+	 *  - `missing`: no folder held the file; the current one exists. It may have
+	 *    been deleted already or moved somewhere storage does not know, so it
+	 *    is NOT proof of erasure: the row cascade proceeds (erasure must be
+	 *    able to finish), audit-logged `file_delete_missing` with the path and
+	 *    the current storage root, and listed in {@see unfound_files()} so the
+	 *    eraser reports the CV as retained.
+	 *  - `unresolvable`: not found, and the current folder does not exist
+	 *    (e.g. `VAKANSSI_STORAGE_DIR` changed) or the storage location is not
+	 *    valid. Same handling, logged `file_delete_unresolvable`.
 	 *  - `failed`: the file exists and unlink was attempted but the bytes
 	 *    survive (e.g. a permissions error) — ABORT. Nothing is deleted, and
 	 *    the failure is audit-logged `file_delete_failed` with the path.
@@ -131,14 +158,19 @@ class ApplicationService {
 	 * bytes are, by that point, already handled, so a rolled-back row can
 	 * point at already-gone bytes until it is retried (the same accepted
 	 * trade {@see \Vakanssi\Modules\Privacy\RetentionService::purge()} makes;
-	 * delete_stored_status() is idempotent, so retrying just reports `missing`
-	 * again rather than erroring).
+	 * delete_stored_status() is idempotent, so retrying reports `missing`
+	 * rather than erroring; that retry is logged `file_delete_missing` and the
+	 * eraser reports the CV as retained, because "not found" is never taken
+	 * as proof of erasure).
 	 *
 	 * @param int $application_id Application id.
 	 * @return bool
 	 */
 	public function delete( $application_id ) {
 		global $wpdb;
+
+		$this->unfound         = array();
+		$this->storage_blocked = false;
 
 		$application_id = (int) $application_id;
 		$application    = $this->applications->find( $application_id );
@@ -157,15 +189,15 @@ class ApplicationService {
 		// all-or-nothing: either every file is attempted, or none is.
 		foreach ( $files as $file ) {
 			if ( 'undeletable' === $this->storage->deletability_status( (string) $file['path'] ) ) {
-				$this->audit->log(
-					'file',
-					(int) $file['id'],
-					'file_delete_failed',
-					array(
-						'application_id' => $application_id,
-						'path'           => (string) $file['path'],
-					)
+				$context = array(
+					'application_id' => $application_id,
+					'path'           => (string) $file['path'],
 				);
+				if ( ! $this->storage->has_valid_location() ) {
+					$this->storage_blocked = true;
+					$context['reason']     = 'storage_location_invalid';
+				}
+				$this->audit->log( 'file', (int) $file['id'], 'file_delete_failed', $context );
 				return false;
 			}
 		}
@@ -186,16 +218,20 @@ class ApplicationService {
 				return false;
 			}
 
-			if ( 'unresolvable' === $status ) {
+			if ( 'missing' === $status || 'unresolvable' === $status ) {
 				$this->audit->log(
 					'file',
 					(int) $file['id'],
-					'file_delete_unresolvable',
+					'unresolvable' === $status ? 'file_delete_unresolvable' : 'file_delete_missing',
 					array(
 						'application_id' => $application_id,
 						'path'           => (string) $file['path'],
 						'storage_root'   => $this->storage->base_dir(),
 					)
+				);
+				$this->unfound[ (int) $file['id'] ] = array(
+					'status' => $status,
+					'path'   => basename( (string) $file['path'] ),
 				);
 			}
 		}
@@ -315,6 +351,30 @@ class ApplicationService {
 		do_action( 'vakanssi/application/deleted', (int) $application_id, $application );
 
 		return true;
+	}
+
+	/**
+	 * The CV files the last {@see delete()} call could not find in any storage
+	 * folder: file id => the outcome (`missing` or `unresolvable`) and the
+	 * stored file name (a random token, no personal data). Their rows were
+	 * removed with the application, but their bytes were never seen deleted,
+	 * so a caller reporting an erasure must not count them as erased.
+	 *
+	 * @return array<int, array{status: string, path: string}>
+	 */
+	public function unfound_files() {
+		return $this->unfound;
+	}
+
+	/**
+	 * Whether the last {@see delete()} call was refused because the storage
+	 * location is not valid ({@see ProtectedStorage::has_valid_location()}),
+	 * so a caller can tell the site owner what to fix before retrying.
+	 *
+	 * @return bool
+	 */
+	public function storage_location_blocked() {
+		return $this->storage_blocked;
 	}
 
 	/**
@@ -575,16 +635,35 @@ class ApplicationService {
 			return new \WP_Error( 'vakanssi_not_found', __( 'File not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 
+		// Fail closed while the storage location is not valid, as delete()
+		// does: no folder is searched then, so dropping the row would lose the
+		// only record of a CV that may sit in a reachable folder.
+		if ( ! $this->storage->has_valid_location() ) {
+			$this->audit->log(
+				'file',
+				$file_id,
+				'file_delete_failed',
+				array(
+					'application_id' => $application_id,
+					'path'           => (string) $row['path'],
+					'reason'         => 'storage_location_invalid',
+				)
+			);
+			return new \WP_Error( 'vakanssi_storage', __( 'The file could not be removed because the storage location for candidate files is not valid. Fix it (see Tools, Site Health), then try again.', 'vakanssi' ), array( 'status' => 409 ) );
+		}
+
 		$status = $this->storage->delete_stored_status( (string) $row['path'] );
 		if ( 'failed' === $status ) {
 			$this->audit->log( 'file', $file_id, 'file_delete_failed', array( 'application_id' => $application_id ) );
 			return new \WP_Error( 'vakanssi_file', __( 'The file could not be removed. Please try again.', 'vakanssi' ), array( 'status' => 500 ) );
 		}
-		if ( 'unresolvable' === $status ) {
+		// Not found is not proof of erasure: record what the row named before
+		// it goes, the same rows delete() writes.
+		if ( 'missing' === $status || 'unresolvable' === $status ) {
 			$this->audit->log(
 				'file',
 				$file_id,
-				'file_delete_unresolvable',
+				'unresolvable' === $status ? 'file_delete_unresolvable' : 'file_delete_missing',
 				array(
 					'application_id' => $application_id,
 					'path'           => (string) $row['path'],

@@ -248,6 +248,12 @@ final class SupportReport {
 			}
 		);
 		$rows[ __( 'Custom storage dir', 'vakanssi' ) ]                 = $this->bool( defined( 'VAKANSSI_STORAGE_DIR' ) );
+		// Yes or no only: the path itself is not in the report.
+		$rows[ __( 'Storage path valid', 'vakanssi' ) ] = $this->safe(
+			function () {
+				return $this->bool( (bool) vakanssi()->get( 'storage' )->has_valid_location() );
+			}
+		);
 
 		$server = min( wp_convert_hr_to_bytes( (string) ini_get( 'upload_max_filesize' ) ), wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) ) );
 		$mb     = (int) vakanssi_setting( 'cv_max_upload_mb', 5 );

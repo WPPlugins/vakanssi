@@ -56,8 +56,9 @@ final class DataSummary {
 	 * @return int
 	 */
 	private function storage_bytes() {
-		$dir = ( new ProtectedStorage() )->base_dir();
-		if ( ! is_dir( $dir ) ) {
+		$storage = new ProtectedStorage();
+		$dir     = $storage->base_dir();
+		if ( ! $storage->has_valid_location() || ! is_dir( $dir ) ) {
 			return 0;
 		}
 

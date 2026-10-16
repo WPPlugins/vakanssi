@@ -330,6 +330,13 @@ class Admin {
 		}
 
 		$storage = $this->container->get( 'storage' );
+		if ( ! $storage->has_valid_location() ) {
+			echo '<div class="notice notice-error"><p><strong>'
+				. esc_html__( 'Vakanssi: candidate files cannot be stored', 'vakanssi' ) . '</strong> '
+				. esc_html( $storage->invalid_location_message() )
+				. '</p></div>';
+			return;
+		}
 		// Refresh a stale check here, for a site owner, rather than during an
 		// applicant's upload (see ProtectedStorage::may_verify_now()).
 		$storage->ensure();
@@ -3122,15 +3129,22 @@ class Admin {
 		// deliberately records "unverified" rather than "protected" when there
 		// is no public URL to fetch. Reading is_http_verified() alone here would
 		// put a warning on every healthy install.
-		$storage_ok    = $storage->is_outside_web_root() || $storage->is_http_verified();
-		$storage_known = $storage_ok || $storage->is_http_exposed();
+		$storage_valid = $storage->has_valid_location();
+		$storage_ok    = $storage_valid && ( $storage->is_outside_web_root() || $storage->is_http_verified() );
+		// A path that is not usable is a known failure, not an unmeasured one.
+		$storage_known = $storage_ok || ! $storage_valid || $storage->is_http_exposed();
 		$conflicts     = PermalinkBase::conflicts();
 		$links_ok      = ( array() === $conflicts );
-		$all_ok        = $tables_ok && $indexes_ok && $storage_ok && $links_ok;
+		// CVs left in a previous storage folder (the location changed). Still
+		// found there, but the site owner should move them.
+		$previous_notes = $storage_valid ? $storage->previous_location_notes() : array();
+		$all_ok         = $tables_ok && $indexes_ok && $storage_ok && $links_ok && array() === $previous_notes;
 
 		$installed_schema = vakanssi_option( \Vakanssi\Database\Migrator::OPTION, '' );
 
-		if ( $storage->is_outside_web_root() ) {
+		if ( ! $storage_valid ) {
+			$storage_desc = $storage->invalid_location_message();
+		} elseif ( $storage->is_outside_web_root() ) {
 			$storage_desc = __( 'Candidate files are stored outside the web root (not directly reachable).', 'vakanssi' );
 		} elseif ( $storage_ok ) {
 			$storage_desc = __( 'Direct HTTP access is confirmed blocked.', 'vakanssi' );
@@ -3216,13 +3230,21 @@ class Admin {
 			// The result is cached (a day on success, 15 minutes otherwise) and
 			// nothing else in the admin refreshes it, so without this a site
 			// owner who has just added the server rule has no way to ask again.
-			?>
-			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="vakanssi-status-recheck">
-				<input type="hidden" name="action" value="vakanssi_storage_recheck" />
-				<?php wp_nonce_field( 'vakanssi_storage_recheck' ); ?>
-				<?php submit_button( __( 'Check storage again', 'vakanssi' ), 'secondary', 'submit', false ); ?>
-			</form>
-			<?php
+			// Not while the location itself is invalid: the web check is not
+			// run for it, so the button would change nothing. The fix there is
+			// the constant, and the page shows the same message after a reload.
+			if ( $storage_valid ) {
+				?>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="vakanssi-status-recheck">
+					<input type="hidden" name="action" value="vakanssi_storage_recheck" />
+					<?php wp_nonce_field( 'vakanssi_storage_recheck' ); ?>
+					<?php submit_button( __( 'Check storage again', 'vakanssi' ), 'secondary', 'submit', false ); ?>
+				</form>
+				<?php
+			}
+		}
+		foreach ( $previous_notes as $previous_note ) {
+			$this->status_note( $previous_note );
 		}
 		if ( ! $links_ok && '' !== $links_desc ) {
 			$this->status_note( $links_desc );

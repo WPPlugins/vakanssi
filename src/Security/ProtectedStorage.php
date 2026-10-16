@@ -160,6 +160,26 @@ class ProtectedStorage {
 	const SITE_PREFIX = 'site-';
 
 	/**
+	 * Option remembering the VAKANSSI_STORAGE_DIR roots this site has used:
+	 * `array( 'current' => string, 'previous' => string, 'site' => string )`,
+	 * each root absolute and before any multisite segment, '' for none, and
+	 * `site` the install it was recorded for ({@see install_identity()}).
+	 * Written only when the constant's value changes
+	 * ({@see track_custom_root()}), so a CV stored under the custom folder used
+	 * before the current one can still be found ({@see previous_dirs()}). Read
+	 * as untrusted input, and ignored on a copy of the site (a staging clone
+	 * carries the option but must never reach the live site's folder).
+	 */
+	const ROOTS_OPTION = 'storage_roots';
+
+	/**
+	 * The most entries {@see previous_location_counts()} reads in one previous
+	 * folder. It runs on Site Health and the Tools status card, so it must stay
+	 * cheap on a folder holding thousands of CVs; past this it reports "more".
+	 */
+	const PREVIOUS_COUNT_LIMIT = 1000;
+
+	/**
 	 * Absolute path to the protected directory.
 	 *
 	 * @return string
@@ -200,10 +220,84 @@ class ProtectedStorage {
 	 */
 	public function storage_root() {
 		if ( $this->uses_custom_dir() ) {
-			return untrailingslashit( (string) \VAKANSSI_STORAGE_DIR );
+			return untrailingslashit( $this->configured_dir() );
 		}
 
 		return $this->default_base_dir();
+	}
+
+	/**
+	 * The raw VAKANSSI_STORAGE_DIR value, '' when the constant is not defined.
+	 *
+	 * The one place the constant is read, so a test can stand in for a
+	 * wp-config.php value (a constant cannot be redefined inside one process).
+	 *
+	 * @return string
+	 */
+	protected function configured_dir() {
+		return defined( 'VAKANSSI_STORAGE_DIR' ) ? (string) \VAKANSSI_STORAGE_DIR : '';
+	}
+
+	/**
+	 * Whether a path names one fixed place on disk, as opposed to one that
+	 * resolves against the process's working directory.
+	 *
+	 * A relative storage path is dangerous: WP-CLI resolves it against its own
+	 * working directory and a web request against wp-admin/, so CVs landed
+	 * inside the website where the web server could serve them. Core's
+	 * path_is_absolute() is not used because it only knows `C:\` (not `C:/`),
+	 * and because it reports a Windows drive path as absolute on any host, where
+	 * on Linux or macOS `C:\cvs` is a relative file name that would be created in
+	 * the working directory, the exact failure being closed.
+	 *
+	 * Accepted: a leading `/` everywhere; on Windows also `C:\` or `C:/` and the
+	 * `\\server\share` and `//server/share` forms. Anything else, an empty
+	 * value, a stream wrapper and a value with a NUL byte included, is not.
+	 *
+	 * @param string    $path    Path to test.
+	 * @param bool|null $windows Treat the host as Windows. Null: decide from
+	 *                           DIRECTORY_SEPARATOR (a parameter for tests).
+	 * @return bool
+	 */
+	public static function is_absolute_path( $path, $windows = null ) {
+		$path = (string) $path;
+		if ( '' === $path || false !== strpos( $path, "\0" ) ) {
+			return false;
+		}
+		if ( null === $windows ) {
+			$windows = '\\' === DIRECTORY_SEPARATOR;
+		}
+		if ( '/' === $path[0] ) {
+			return true;
+		}
+		if ( ! $windows ) {
+			return false;
+		}
+
+		// UNC (`\\server\share`) and `C:\` / `C:/`.
+		return 1 === preg_match( '#^(?:\\\\\\\\|[A-Za-z]:[\\\\/])#', $path );
+	}
+
+	/**
+	 * Whether the storage location is usable at all: an absolute path (or, for
+	 * the default folder only, a registered stream wrapper), after the
+	 * `vakanssi/storage/base_dir` filter. A relative VAKANSSI_STORAGE_DIR is
+	 * invalid storage: uploads fail closed instead of being written wherever the
+	 * working directory happens to be, and nothing reports it as protected.
+	 *
+	 * @return bool
+	 */
+	public function has_valid_location() {
+		$dir = (string) $this->base_dir();
+
+		if ( self::is_absolute_path( $dir ) ) {
+			return true;
+		}
+
+		// The default folder follows WordPress's own uploads location, which a
+		// cloud-storage plugin may put behind a stream wrapper. A value the site
+		// owner typed is never given that latitude.
+		return ! $this->uses_custom_dir() && '' !== $dir && false === strpos( $dir, "\0" ) && wp_is_stream( $dir );
 	}
 
 	/**
@@ -213,7 +307,7 @@ class ProtectedStorage {
 	 * @return bool
 	 */
 	private function uses_custom_dir() {
-		return defined( 'VAKANSSI_STORAGE_DIR' ) && '' !== trim( (string) \VAKANSSI_STORAGE_DIR );
+		return '' !== trim( $this->configured_dir() );
 	}
 
 	/**
@@ -249,6 +343,125 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * The plain-text explanation of an invalid storage location, for Site
+	 * Health, the Tools status card and the admin notice. Not escaped.
+	 *
+	 * Names the value the owner actually typed (the raw constant, not the
+	 * filtered, per-site, slash-trimmed path), and, when a folder an earlier
+	 * version created from a relative value still exists, where it is.
+	 *
+	 * @return string
+	 */
+	public function invalid_location_message() {
+		if ( ! $this->uses_custom_dir() || $this->configured_value_usable() ) {
+			// The constant is absent or fine, so a `vakanssi/storage/base_dir`
+			// filter produced the unusable path: do not blame the constant.
+			$returned = (string) $this->base_dir();
+			if ( '' === trim( $returned ) ) {
+				return __( 'The vakanssi/storage/base_dir filter returned an empty path, so Vakanssi will not store candidate files until it is changed.', 'vakanssi' );
+			}
+
+			return sprintf(
+				/* translators: %s: the path the vakanssi/storage/base_dir filter returned. */
+				__( 'The vakanssi/storage/base_dir filter returned %s, which is not an absolute path to a folder, so Vakanssi will not store candidate files until it is changed.', 'vakanssi' ),
+				$returned
+			);
+		}
+
+		$form = '\\' === DIRECTORY_SEPARATOR
+			? __( 'one that starts with / or with a drive letter such as C:\\', 'vakanssi' )
+			: __( 'one that starts with /', 'vakanssi' );
+
+		$message = sprintf(
+			/* translators: 1: what an absolute path starts with on this server, 2: the value of VAKANSSI_STORAGE_DIR as configured. */
+			__( 'VAKANSSI_STORAGE_DIR must be an absolute path, %1$s. The current value (%2$s) is not an absolute path to a folder, so Vakanssi will not store candidate files until it is changed.', 'vakanssi' ),
+			$form,
+			$this->configured_dir()
+		);
+
+		$earlier = $this->earlier_relative_folders();
+		if ( array() !== $earlier ) {
+			$message .= ' ' . sprintf(
+				/* translators: %s: comma-separated folder paths. */
+				_n(
+					'Earlier CVs were stored in %s. Move them into the new absolute folder, or delete them.',
+					'Earlier CVs were stored in these folders: %s. Move them into the new absolute folder, or delete them.',
+					count( $earlier ),
+					'vakanssi'
+				),
+				implode( ', ', $earlier )
+			);
+		}
+
+		return $message;
+	}
+
+	/**
+	 * This site's own folder name inside a shared storage root on multisite
+	 * (`site-2`), '' on a single site. A seam so a test can stand in for a
+	 * network.
+	 *
+	 * @return string
+	 */
+	protected function site_segment() {
+		return is_multisite() ? self::SITE_PREFIX . get_current_blog_id() : '';
+	}
+
+	/**
+	 * Whether the VAKANSSI_STORAGE_DIR value itself names a usable folder: an
+	 * absolute path that is more than the filesystem root.
+	 *
+	 * @return bool
+	 */
+	private function configured_value_usable() {
+		$value = $this->configured_dir();
+
+		return self::is_absolute_path( $value ) && '' !== untrailingslashit( $value );
+	}
+
+	/**
+	 * Folders where an earlier version may have put CVs when the constant was a
+	 * relative path: the value resolved against the places PHP runs from (a web
+	 * request to wp-admin/, one to the site root, the current working directory
+	 * such as WP-CLI's). Only a folder that exists AND carries this plugin's
+	 * storage sentinel is named, so nothing unrelated is ever pointed at.
+	 * Read-only: nothing is created, moved or deleted.
+	 *
+	 * @return array<int, string> Real paths, no duplicates.
+	 */
+	private function earlier_relative_folders() {
+		$value = trim( $this->configured_dir() );
+		if ( '' === $value || self::is_absolute_path( $value ) || false !== strpos( $value, "\0" ) || false !== strpos( $value, '://' ) ) {
+			return array();
+		}
+
+		$bases = array( trailingslashit( ABSPATH ) . 'wp-admin', untrailingslashit( ABSPATH ) );
+		$cwd   = getcwd();
+		if ( false !== $cwd ) {
+			$bases[] = $cwd;
+		}
+
+		$found = array();
+		foreach ( $bases as $base ) {
+			$folder = trailingslashit( $base ) . untrailingslashit( $value );
+			$probes = array( $folder );
+			// On multisite 1.0.0 wrote the sentinel into the per-site folder
+			// (`<value>/site-<id>`): this site's own only, never another site's.
+			if ( '' !== $this->site_segment() ) {
+				$probes[] = $folder . '/' . $this->site_segment();
+			}
+			foreach ( $probes as $probe ) {
+				$real = realpath( $probe );
+				if ( false !== $real && is_dir( $real ) && $this->owns_dir( $real ) ) {
+					$found[ $real ] = $real;
+				}
+			}
+		}
+
+		return array_values( $found );
+	}
+
+	/**
 	 * The public URL of the storage directory, or '' when it has none.
 	 *
 	 * The default folder is in uploads, so it always has one, and the HTTP check
@@ -261,7 +474,28 @@ class ProtectedStorage {
 	 * @return string
 	 */
 	private function public_url() {
-		$dir = trailingslashit( wp_normalize_path( $this->base_dir() ) );
+		if ( ! $this->has_valid_location() ) {
+			return '';
+		}
+
+		return $this->public_url_of( (string) $this->base_dir() );
+	}
+
+	/**
+	 * The public URL a folder would be served at, or '' when it sits outside
+	 * every served directory. {@see public_url()} for the storage folder.
+	 *
+	 * @param string $folder        Absolute folder path.
+	 * @param bool   $resolve_roots Also match the folder against each served
+	 *                              directory's realpath(). For a folder that is
+	 *                              itself a realpath() (a previous folder), on a
+	 *                              host where uploads or the docroot is a
+	 *                              symlink; the storage folder keeps the exact
+	 *                              comparison its HTTP check was built on.
+	 * @return string
+	 */
+	private function public_url_of( $folder, $resolve_roots = false ) {
+		$dir = trailingslashit( wp_normalize_path( $folder ) );
 
 		$roots   = array();
 		$uploads = wp_upload_dir();
@@ -299,9 +533,14 @@ class ProtectedStorage {
 		}
 
 		foreach ( $roots as $root ) {
-			$base = trailingslashit( wp_normalize_path( $root[0] ) );
-			if ( '' !== trim( $base, '/' ) && 0 === strpos( $dir, $base ) ) {
-				return untrailingslashit( trailingslashit( $root[1] ) . substr( $dir, strlen( $base ) ) );
+			$bases = array( trailingslashit( wp_normalize_path( $root[0] ) ) );
+			if ( $resolve_roots && false !== realpath( $root[0] ) ) {
+				$bases[] = trailingslashit( wp_normalize_path( (string) realpath( $root[0] ) ) );
+			}
+			foreach ( $bases as $base ) {
+				if ( '' !== trim( $base, '/' ) && 0 === strpos( $dir, $base ) ) {
+					return untrailingslashit( trailingslashit( $root[1] ) . substr( $dir, strlen( $base ) ) );
+				}
 			}
 		}
 
@@ -419,7 +658,19 @@ class ProtectedStorage {
 	 *                   directory could not be created.
 	 */
 	private function write_guards() {
-		$dir     = $this->base_dir();
+		// Every CV upload and plugin screen passes here, so a changed
+		// VAKANSSI_STORAGE_DIR is noticed before anything is stored under it.
+		$this->track_custom_root();
+
+		$dir = $this->base_dir();
+
+		// A relative path would be created next to wherever PHP is running.
+		if ( ! $this->has_valid_location() ) {
+			vakanssi_update_option( self::OPTION, false );
+			vakanssi_update_option( self::HTTP_OPTION, self::STATE_UNVERIFIED );
+			return null;
+		}
+
 		$created = ! is_dir( $dir );
 
 		if ( ! wp_mkdir_p( $dir ) ) {
@@ -699,7 +950,9 @@ class ProtectedStorage {
 	 * @return bool
 	 */
 	public function is_outside_web_root() {
-		return '' === $this->public_url();
+		// A relative path has no public URL either, but it is not outside the
+		// web root: it is wherever the working directory is.
+		return $this->has_valid_location() && '' === $this->public_url();
 	}
 
 	/**
@@ -1199,7 +1452,7 @@ class ProtectedStorage {
 		$name = self::safe_filename( (string) $file['name'] );
 
 		$dir = $this->base_dir();
-		if ( ! wp_mkdir_p( $dir ) ) {
+		if ( ! $this->has_valid_location() || ! wp_mkdir_p( $dir ) ) {
 			return new \WP_Error( 'vakanssi_storage', __( 'The upload directory is not writable.', 'vakanssi' ) );
 		}
 		$this->ensure();
@@ -1373,8 +1626,10 @@ class ProtectedStorage {
 	/**
 	 * Resolve a stored relative filename to a safe absolute path within storage.
 	 *
-	 * Rejects anything that escapes the protected directory (path traversal) or
-	 * does not exist.
+	 * Looks in the current folder first, then in each previous one
+	 * ({@see lookup_dirs()}), so a CV stored before VAKANSSI_STORAGE_DIR changed
+	 * is still found where it was left. Rejects anything that escapes the
+	 * folder it resolved in (path traversal) or does not exist.
 	 *
 	 * @param string $stored Stored relative filename.
 	 * @return string|false Absolute path, or false when invalid.
@@ -1386,7 +1641,26 @@ class ProtectedStorage {
 			return false;
 		}
 
-		return $this->resolve_in( $this->base_dir(), $stored );
+		$this->track_custom_root();
+		if ( ! $this->has_valid_location() ) {
+			return false;
+		}
+
+		// The current folder answers almost every call (each download, the
+		// exporter's loop), so the previous ones are only listed when it
+		// does not hold the file.
+		$path = $this->resolve_in( $this->base_dir(), $stored );
+		if ( false !== $path ) {
+			return $path;
+		}
+		foreach ( $this->previous_dirs() as $dir ) {
+			$path = $this->resolve_in( $dir, $stored );
+			if ( false !== $path ) {
+				return $path;
+			}
+		}
+
+		return false;
 	}
 
 	/**
@@ -1408,16 +1682,37 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * Every copy of a stored file across the lookup folders: a site owner who
+	 * copied (rather than moved) CVs into a new folder has two, and an erasure
+	 * must remove both.
+	 *
+	 * @param array<int, string> $dirs   Folders from {@see lookup_dirs()}.
+	 * @param string             $stored Bare stored filename.
+	 * @return array<int, string> Real paths, no duplicates.
+	 */
+	private function locate_all( array $dirs, $stored ) {
+		$found = array();
+		foreach ( $dirs as $dir ) {
+			$path = $this->resolve_in( $dir, $stored );
+			if ( false !== $path ) {
+				$found[ $path ] = $path;
+			}
+		}
+
+		return array_values( $found );
+	}
+
+	/**
 	 * Delete a stored file's bytes. Returns true when the file is confirmed gone
-	 * (deleted, or already absent/unresolvable) and its DB pointer may be dropped;
-	 * false when the file still exists after the attempt (e.g. a permissions error),
-	 * so callers keep the row rather than orphan the bytes.
+	 * (deleted, or not found) and its DB pointer may be dropped; false when the
+	 * file still exists after the attempt (e.g. a permissions error), so callers
+	 * keep the row rather than orphan the bytes.
 	 *
 	 * A thin boolean-contract wrapper over {@see delete_stored_status()} kept for
-	 * existing callers (e.g. {@see \Vakanssi\Modules\Privacy\RetentionService}):
-	 * 'missing' and 'unresolvable' both count as "safe to drop the DB pointer"
-	 * here. A caller that must react differently when the storage root itself
-	 * could not be located (see {@see \Vakanssi\Modules\Pipeline\ApplicationService::delete()})
+	 * existing callers (the intake and importer rollbacks, attach_file()'s DB
+	 * failure): 'missing' and 'unresolvable' both count as "safe to drop the DB
+	 * pointer" here. A caller that must tell "deleted" from "not found" (the
+	 * erasure and retention paths, {@see \Vakanssi\Modules\Pipeline\ApplicationService::delete()})
 	 * calls {@see delete_stored_status()} directly instead.
 	 *
 	 * @param string $stored_path Stored relative filename.
@@ -1432,20 +1727,27 @@ class ProtectedStorage {
 	 * outcomes occurred — the fine-grained counterpart to {@see delete_stored()},
 	 * needed because "we could not find the file" and "we found it and could not
 	 * remove it" call for different caller behaviour (see
-	 * {@see \Vakanssi\Modules\Pipeline\ApplicationService::delete()}):
+	 * {@see \Vakanssi\Modules\Pipeline\ApplicationService::delete()}).
 	 *
-	 *  - `deleted`:       unlink succeeded.
-	 *  - `missing`:       none of the directories {@see resolve_path()} checks
-	 *                     contain this file, but at least one of them still
-	 *                     EXISTS — so this is simply an already-gone file in a
-	 *                     storage root we can see. Safe: no orphan possible.
-	 *  - `unresolvable`:  none of those directories exist at all. Most likely
-	 *                     `VAKANSSI_STORAGE_DIR` (or a `vakanssi/storage/base_dir`
-	 *                     filter) changed since this file was stored, so its
-	 *                     bytes may still be sitting at the OLD, now-unreachable
-	 *                     location — we cannot find them to even attempt a delete.
-	 *  - `failed`:        the file was found and unlink was attempted, but the
-	 *                     bytes survive (e.g. a permissions error).
+	 * Looks in every folder {@see lookup_dirs()} names (the current one and the
+	 * previous ones) and deletes every copy it finds:
+	 *
+	 *  - `deleted`:       every copy found was unlinked.
+	 *  - `missing`:       no folder held the file, and the current folder
+	 *                     exists. The bytes are not where Vakanssi stores or
+	 *                     stored them: already deleted, or moved somewhere it
+	 *                     does not know. NOT proof of erasure.
+	 *  - `unresolvable`:  no folder held the file and the current folder does
+	 *                     not exist (most likely VAKANSSI_STORAGE_DIR or a
+	 *                     `vakanssi/storage/base_dir` filter changed), or the
+	 *                     storage location is not valid
+	 *                     ({@see has_valid_location()}), so nothing was looked
+	 *                     for at all. A caller that would drop the file's row
+	 *                     must not take this last case as "not found": it
+	 *                     probes {@see deletability_status()} first, which
+	 *                     answers `undeletable` while the location is invalid.
+	 *  - `failed`:        a copy was found and unlink was attempted, but bytes
+	 *                     survive (e.g. a permissions error).
 	 *
 	 * @param string $stored_path Stored relative filename.
 	 * @return string One of 'deleted', 'missing', 'unresolvable', 'failed'.
@@ -1456,20 +1758,22 @@ class ProtectedStorage {
 			return 'missing';
 		}
 
-		$path = $this->resolve_path( $stored );
-		if ( false !== $path ) {
-			wp_delete_file( $path );
-
-			return file_exists( $path ) ? 'failed' : 'deleted';
-		}
-
-		foreach ( $this->lookup_dirs() as $dir ) {
-			if ( is_dir( $dir ) ) {
-				return 'missing';
+		$dirs  = $this->lookup_dirs();
+		$paths = $this->locate_all( $dirs, $stored );
+		if ( array() !== $paths ) {
+			foreach ( $paths as $path ) {
+				wp_delete_file( $path );
 			}
+			foreach ( $paths as $path ) {
+				if ( file_exists( $path ) ) {
+					return 'failed';
+				}
+			}
+
+			return 'deleted';
 		}
 
-		return 'unresolvable';
+		return $this->absent_status( $dirs );
 	}
 
 	/**
@@ -1481,20 +1785,24 @@ class ProtectedStorage {
 	 * abort BEFORE files 1..N-1 are destroyed, rather than discovering it only
 	 * after some of them are already gone.
 	 *
-	 * Mirrors {@see delete_stored_status()}'s resolution logic exactly (same
-	 * {@see resolve_path()}/{@see lookup_dirs()} calls) but never calls
-	 * `unlink()`:
+	 * Mirrors {@see delete_stored_status()} exactly (same {@see lookup_dirs()}
+	 * and {@see locate_all()} calls, every copy in every folder) but never
+	 * calls `unlink()`:
 	 *
-	 *  - `deletable`:    the file resolves to a real path, its containing
-	 *                     directory is writable, and the file itself is
-	 *                     writable — unlink() is expected to succeed.
-	 *  - `undeletable`:  the file resolves to a real path, but the containing
-	 *                     directory (or the file) is NOT writable — unlink()
-	 *                     is expected to FAIL (e.g. a read-only storage dir).
-	 *  - `missing`:      none of the directories {@see lookup_dirs()} checks
-	 *                     contain this file, but at least one of them still
-	 *                     exists — already gone; nothing to probe.
-	 *  - `unresolvable`: none of those directories exist at all.
+	 *  - `deletable`:    every copy found sits in a writable folder and is
+	 *                    itself writable: unlink() is expected to succeed.
+	 *  - `undeletable`:  at least one copy's folder (or the copy itself) is NOT
+	 *                    writable: unlink() is expected to FAIL (e.g. a
+	 *                    read-only previous folder). Also the answer for
+	 *                    every file while the storage location is not valid
+	 *                    ({@see has_valid_location()}): no folder is searched
+	 *                    then, so a CV sitting in a reachable folder cannot be
+	 *                    deleted, and dropping its row would lose the only
+	 *                    record of where it is. Fail closed until the owner
+	 *                    fixes the location.
+	 *  - `missing`:      as for delete_stored_status().
+	 *  - `unresolvable`: as for delete_stored_status(), with a valid location
+	 *                    whose current folder does not exist.
 	 *
 	 * A genuine race (permissions changing between this probe and the real
 	 * delete moments later) is still possible; `delete_stored_status()`'s own
@@ -1509,29 +1817,343 @@ class ProtectedStorage {
 			return 'missing';
 		}
 
-		$path = $this->resolve_path( $stored );
-		if ( false !== $path ) {
-			return ( wp_is_writable( dirname( $path ) ) && wp_is_writable( $path ) ) ? 'deletable' : 'undeletable';
+		if ( ! $this->has_valid_location() ) {
+			return 'undeletable';
 		}
 
-		foreach ( $this->lookup_dirs() as $dir ) {
-			if ( is_dir( $dir ) ) {
-				return 'missing';
+		$dirs  = $this->lookup_dirs();
+		$paths = $this->locate_all( $dirs, $stored );
+		if ( array() !== $paths ) {
+			foreach ( $paths as $path ) {
+				if ( ! wp_is_writable( dirname( $path ) ) || ! wp_is_writable( $path ) ) {
+					return 'undeletable';
+				}
 			}
+
+			return 'deletable';
 		}
 
-		return 'unresolvable';
+		return $this->absent_status( $dirs );
 	}
 
 	/**
-	 * The directories {@see resolve_path()} looks in, used by
-	 * {@see delete_stored_status()} to tell "file absent from a folder we can
-	 * see" from "the folder itself is gone".
+	 * The outcome for a file no lookup folder holds: 'missing' when the
+	 * current folder (the first of $dirs) exists, 'unresolvable' when it does
+	 * not or the location is not valid (no folders at all). Decided by the
+	 * current folder alone, so the audit row says which problem an operator
+	 * has: a file gone from a working folder, or a storage folder that is not
+	 * there.
+	 *
+	 * @param array<int, string> $dirs Folders from {@see lookup_dirs()}.
+	 * @return string
+	 */
+	private function absent_status( array $dirs ) {
+		return ( array() !== $dirs && is_dir( $dirs[0] ) ) ? 'missing' : 'unresolvable';
+	}
+
+	/**
+	 * The folders {@see resolve_path()} and the delete pair look in: the
+	 * current one first, then the previous ones ({@see previous_dirs()}).
+	 * Nothing at all while the location is not valid: a relative path names
+	 * no fixed place, so no lookup is attempted anywhere.
 	 *
 	 * @return array<int, string>
 	 */
 	private function lookup_dirs() {
-		return array( $this->base_dir() );
+		$this->track_custom_root();
+
+		if ( ! $this->has_valid_location() ) {
+			return array();
+		}
+
+		return array_merge( array( $this->base_dir() ), $this->previous_dirs() );
+	}
+
+	/**
+	 * Remember the VAKANSSI_STORAGE_DIR root when it changes: the value seen
+	 * before becomes the previous root ({@see ROOTS_OPTION}). Only a usable
+	 * value (absolute, more than `/`) is ever remembered; a relative or empty
+	 * one counts as "no custom root", so the last usable root is kept as the
+	 * previous one through it. One option read per call (cached), and a write
+	 * only on a change. Nothing is moved or copied.
+	 *
+	 * A record whose `current` is this site's constant is kept even when the
+	 * install identity differs ({@see roots_state()}): a site answering under
+	 * a second host name must not forget its previous folder.
+	 *
+	 * @return void
+	 */
+	private function track_custom_root() {
+		$now   = $this->configured_root();
+		$state = $this->roots_state();
+
+		if ( $now === $state['current'] ) {
+			return;
+		}
+
+		vakanssi_update_option(
+			self::ROOTS_OPTION,
+			array(
+				'current'  => $now,
+				'previous' => '' !== $state['current'] ? $state['current'] : $state['previous'],
+				'site'     => self::install_identity(),
+			)
+		);
+	}
+
+	/**
+	 * Which install a remembered root belongs to: the site's home address
+	 * without its scheme or a leading `www.` (host, port and path, lower case)
+	 * and its WordPress folder. A staging copy or clone changes at least one,
+	 * so the live site's previous folder recorded in a copied option is not
+	 * searched or deleted from the copy; the same site moving to https, or
+	 * adding or dropping `www.`, keeps its record.
+	 *
+	 * @return string
+	 */
+	private static function install_identity() {
+		$home = wp_parse_url( (string) get_option( 'home' ) );
+		$home = is_array( $home ) ? $home : array();
+		$host = strtolower( isset( $home['host'] ) ? (string) $home['host'] : '' );
+		if ( 0 === strpos( $host, 'www.' ) ) {
+			$host = (string) substr( $host, 4 );
+		}
+		$port = isset( $home['port'] ) ? ':' . (int) $home['port'] : '';
+		$path = isset( $home['path'] ) ? untrailingslashit( strtolower( (string) $home['path'] ) ) : '';
+
+		return $host . $port . $path . '|' . untrailingslashit( wp_normalize_path( ABSPATH ) );
+	}
+
+	/**
+	 * This site's VAKANSSI_STORAGE_DIR as a root that may be remembered: the
+	 * configured value without a trailing slash when it is usable, else ''.
+	 *
+	 * @return string
+	 */
+	private function configured_root() {
+		return $this->configured_value_usable() ? untrailingslashit( $this->configured_dir() ) : '';
+	}
+
+	/**
+	 * The remembered roots, each '' unless it passes {@see usable_root_value()},
+	 * and both '' when the record belongs to another install.
+	 *
+	 * The record is this site's when it was written under this install's
+	 * identity ({@see install_identity()}), or when its `current` is this
+	 * site's own constant. The identity is built from the home address, which
+	 * some sites take from the request's host (several domains, or system
+	 * cron through WP-CLI), so the same site can answer under another
+	 * identity; its constant does not change with the host. A copy of the
+	 * database on an install with a different constant, or with none, still
+	 * reads nothing. A copy with the same constant on the same server already
+	 * shares the live site's current folder; on another server that path,
+	 * and the previous one, name that server's own folders.
+	 *
+	 * @return array{current: string, previous: string}
+	 */
+	private function roots_state() {
+		$raw   = vakanssi_option( self::ROOTS_OPTION, array() );
+		$state = array(
+			'current'  => '',
+			'previous' => '',
+		);
+		if ( ! is_array( $raw ) ) {
+			return $state;
+		}
+		$ours = isset( $raw['site'] ) && self::install_identity() === $raw['site'];
+		if ( ! $ours ) {
+			$constant = $this->configured_root();
+			$ours     = '' !== $constant
+				&& isset( $raw['current'] )
+				&& self::usable_root_value( $raw['current'] )
+				&& untrailingslashit( $raw['current'] ) === $constant;
+		}
+		// Recorded for another install (a copy of this site's database): none
+		// of it is this site's history.
+		if ( ! $ours ) {
+			return $state;
+		}
+		foreach ( array_keys( $state ) as $key ) {
+			if ( isset( $raw[ $key ] ) && self::usable_root_value( $raw[ $key ] ) ) {
+				$state[ $key ] = untrailingslashit( $raw[ $key ] );
+			}
+		}
+
+		return $state;
+	}
+
+	/**
+	 * Whether a remembered root value may name a folder at all: a string that
+	 * is an absolute path ({@see is_absolute_path()}), more than the filesystem
+	 * root, with no `..` segment.
+	 *
+	 * @param mixed $value Value read from the option.
+	 * @return bool
+	 */
+	private static function usable_root_value( $value ) {
+		return is_string( $value )
+			&& self::is_absolute_path( $value )
+			&& '' !== untrailingslashit( $value )
+			&& 1 !== preg_match( '#(?:^|[/\\\\])\.\.(?:[/\\\\]|$)#', $value );
+	}
+
+	/**
+	 * Folders where this site's CVs may have been stored before the current
+	 * location: the default folder (`uploads/vakanssi`) and the custom root
+	 * used before the current one ({@see ROOTS_OPTION}), each with this
+	 * site's own `site-<id>` segment on multisite, as {@see base_dir()} applies
+	 * it, so a lookup never reaches another site's folder.
+	 *
+	 * Each is used only when {@see usable_previous_dir()} proves it is one of
+	 * this plugin's storage folders. The current folder is never listed here.
+	 * Read and delete only: nothing is ever copied or moved into or out of
+	 * them; the site owner moves the files.
+	 *
+	 * @return array<int, string> Real paths, no duplicates.
+	 */
+	private function previous_dirs() {
+		return array_values( array_filter( $this->previous_dirs_by_kind() ) );
+	}
+
+	/**
+	 * {@see previous_dirs()} keyed by where each came from: `default` (this
+	 * site's own uploads folder) and `custom` (the remembered root), each a
+	 * real path or '' when absent, unusable or the current folder itself.
+	 *
+	 * @return array{default: string, custom: string}
+	 */
+	private function previous_dirs_by_kind() {
+		$dirs = array(
+			'default' => '',
+			'custom'  => '',
+		);
+		if ( ! $this->has_valid_location() ) {
+			return $dirs;
+		}
+
+		$state = $this->roots_state();
+		$roots = array(
+			'default' => $this->default_base_dir(),
+			'custom'  => $state['previous'],
+		);
+
+		$segment = $this->site_segment();
+		$current = realpath( (string) $this->base_dir() );
+		foreach ( $roots as $kind => $root ) {
+			if ( '' === $root || is_link( untrailingslashit( $root ) ) ) {
+				continue;
+			}
+			$real = $this->usable_previous_dir( untrailingslashit( $root ) . ( '' !== $segment ? '/' . $segment : '' ) );
+			if ( false !== $real && $real !== $current && ! in_array( $real, $dirs, true ) ) {
+				$dirs[ $kind ] = $real;
+			}
+		}
+
+		return $dirs;
+	}
+
+	/**
+	 * A previous folder's real path when it is proven to be this plugin's own
+	 * storage folder, false otherwise. The remembered root comes from an
+	 * option, so it is checked the way the recursive delete checks its
+	 * target: an absolute path ({@see usable_root_value()}) that is not itself
+	 * a symlink, resolves to an existing directory, is not the filesystem root,
+	 * a WordPress folder or one containing it ({@see is_unsafe_delete_target()}),
+	 * and carries the storage marker ({@see owns_dir()}).
+	 *
+	 * @param string $dir Folder path.
+	 * @return string|false
+	 */
+	private function usable_previous_dir( $dir ) {
+		if ( ! self::usable_root_value( $dir ) || is_link( $dir ) ) {
+			return false;
+		}
+
+		$real = realpath( $dir );
+		if ( false === $real || ! is_dir( $real ) || $this->is_unsafe_delete_target( $real ) || ! $this->owns_dir( $real ) ) {
+			return false;
+		}
+
+		return $real;
+	}
+
+	/**
+	 * How many stored files are still in each previous folder, for Site Health
+	 * and the Tools status card only (never on an ordinary page load). Reads at
+	 * most {@see PREVIOUS_COUNT_LIMIT} entries per folder and says so with
+	 * `more`. Guard files and dotfiles are not counted.
+	 *
+	 * @return array<int, array{path: string, count: int, more: bool}> Only
+	 *         folders that still hold at least one file.
+	 */
+	public function previous_location_counts() {
+		$found = array();
+		foreach ( $this->previous_dirs() as $dir ) {
+			try {
+				$entries = new \FilesystemIterator( $dir, \FilesystemIterator::SKIP_DOTS );
+			} catch ( \UnexpectedValueException $e ) {
+				continue;
+			}
+
+			$count   = 0;
+			$visited = 0;
+			$more    = false;
+			foreach ( $entries as $entry ) {
+				if ( ++$visited > self::PREVIOUS_COUNT_LIMIT ) {
+					$more = true;
+					break;
+				}
+				$name = $entry->getFilename();
+				if ( $entry->isLink() || ! $entry->isFile() || '.' === substr( $name, 0, 1 ) || in_array( $name, self::GUARD_FILES, true ) ) {
+					continue;
+				}
+				++$count;
+			}
+
+			if ( $count > 0 ) {
+				$found[] = array(
+					'path'  => $dir,
+					'count' => $count,
+					'more'  => $more,
+				);
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * One plain-text sentence per previous folder that still holds CVs, for
+	 * Site Health and the Tools status card. Not escaped.
+	 *
+	 * @return array<int, string>
+	 */
+	public function previous_location_notes() {
+		$notes = array();
+		foreach ( $this->previous_location_counts() as $found ) {
+			$number = number_format_i18n( $found['count'] ) . ( $found['more'] ? '+' : '' );
+			$note   = sprintf(
+				/* translators: 1: number of CV files, 2: the previous folder, 3: the current storage folder. */
+				_n(
+					'%1$s CV is still in the previous folder %2$s. Vakanssi still finds it there, but new CVs are stored in %3$s. Move it into that folder when you can.',
+					'%1$s CVs are still in the previous folder %2$s. Vakanssi still finds them there, but new CVs are stored in %3$s. Move them into that folder when you can.',
+					$found['count'],
+					'vakanssi'
+				),
+				$number,
+				$found['path'],
+				untrailingslashit( (string) $this->base_dir() )
+			);
+			// A previous folder inside the website is served like any other
+			// folder there, and the deny rule written for it only works where
+			// the server reads it, so say so until the CVs are moved.
+			if ( '' !== $this->public_url_of( $found['path'], true ) ) {
+				$note .= ' ' . __( 'Until you move them, the files in that folder may be downloadable directly on some servers.', 'vakanssi' );
+			}
+			$notes[] = $note;
+		}
+
+		return $notes;
 	}
 
 	/**
@@ -1594,12 +2216,28 @@ class ProtectedStorage {
 	}
 
 	/**
-	 * Safely delete the protected storage directory and everything in it.
+	 * Safely delete the protected storage directory and everything in it, and
+	 * this site's CVs in the previous storage folders ({@see previous_dirs()}).
 	 *
 	 * Hardened against a hostile `vakanssi/storage/base_dir` filter: it refuses to
 	 * recurse unless the resolved path is a real directory we own (sentinel
-	 * present), is not a critical/root path, and is not a symlink. Used by the
-	 * opt-in uninstall purge and {@see \Vakanssi\Admin\DataReset::reset()}.
+	 * present), is not a critical/root path, and is not a symlink. A previous
+	 * folder is held to the same proof ({@see usable_previous_dir()}), checked
+	 * again just before it is touched:
+	 *
+	 *  - neither the default folder (`uploads/vakanssi`) nor the remembered
+	 *    custom root is ever deleted recursively: another install may use the
+	 *    custom folder now, and a staging copy whose uploads folder is a
+	 *    symlink to the live site's sees the live CVs in "its" default folder.
+	 *    Only the files this site's table names ($known) are deleted there,
+	 *    and the folder (guard files and marker included) only once nothing
+	 *    else is left in it. Anything else is left in place and counted as
+	 *    remaining.
+	 *
+	 * Used by the opt-in uninstall purge,
+	 * {@see \Vakanssi\Core\Multisite::delete_site_files()} and
+	 * {@see \Vakanssi\Admin\DataReset::reset()}. Nothing at all is deleted
+	 * while the location is not valid ({@see has_valid_location()}).
 	 *
 	 * Every `unlink()`/`rmdir()` is verified with a follow-up existence check
 	 * rather than trusted at face value — on a locked file or a non-writable
@@ -1610,72 +2248,43 @@ class ProtectedStorage {
 	 * the `storage` entity-type convention) with
 	 * its path so an operator can find and remove it manually.
 	 *
+	 * @param array<int, string>|null $known Stored file names this site's
+	 *                                       files table records. Null reads
+	 *                                       them now ({@see \Vakanssi\Database\Repositories\FileRepository::all_paths()});
+	 *                                       a caller that has already emptied
+	 *                                       the table passes the list it read
+	 *                                       first.
 	 * @return array{ok: bool, remaining: int, path: string} `ok` is true only
-	 *              when every file and directory in the tree was confirmed
-	 *              removed (or the tree never existed to begin with — see the
-	 *              guard checks below, which never count as a survivor).
-	 *              `remaining` is how many paths survived (0 when `ok` is
-	 *              true); `path` is one surviving path for logging/display,
-	 *              `''` when none survived.
+	 *              when the current folder passed the guard checks and every
+	 *              file and directory in it and in each previous folder was
+	 *              confirmed removed. `remaining` is how many paths survived
+	 *              (0 when `ok` is true, and 0 with `ok` false when the
+	 *              current folder's guard refused); `path` is one surviving
+	 *              path for logging/display, `''` when none survived.
 	 */
-	public function delete_storage() {
-		$dir  = $this->base_dir();
-		$real = realpath( $dir );
+	public function delete_storage( $known = null ) {
+		$this->track_custom_root();
 
-		if ( false === $real || is_link( $dir ) || $this->is_unsafe_delete_target( $real ) || ! $this->owns_dir( $real ) ) {
-			return array(
-				'ok'        => false,
-				'remaining' => 0,
-				'path'      => '',
-			);
-		}
+		$valid = $this->has_valid_location();
+		$dir   = $this->base_dir();
+		$real  = $valid ? realpath( $dir ) : false;
+		// Listed before the current folder goes: it is what they are told
+		// apart from.
+		$previous = $this->previous_dirs_by_kind();
 
-		$iterator = new \RecursiveIteratorIterator(
-			new \RecursiveDirectoryIterator( $real, \FilesystemIterator::SKIP_DOTS ),
-			\RecursiveIteratorIterator::CHILD_FIRST
-		);
+		$current_ok = false !== $real && ! is_link( $dir ) && ! $this->is_unsafe_delete_target( $real ) && $this->owns_dir( $real );
+		$survivors  = $current_ok ? $this->delete_tree( $real ) : array();
 
-		$survivors = array();
-
-		foreach ( $iterator as $file ) {
-			// Never follow a symlink out of the tree — remove the link itself.
-			if ( $file->isLink() ) {
-				$path = $file->getPathname();
-				wp_delete_file( $path );
-				if ( is_link( $path ) || file_exists( $path ) ) {
-					$survivors[] = $path;
-				}
+		// Checked again before each: a previous folder inside the current one
+		// is gone already, and nothing may have turned it into something unsafe.
+		foreach ( $previous as $folder ) {
+			if ( '' === $folder || $this->usable_previous_dir( $folder ) !== $folder ) {
 				continue;
 			}
-			if ( $file->isDir() ) {
-				$path = $file->getRealPath();
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- rmdir() on a still-non-empty (a child survived) or permission-denied directory emits a raw PHP warning with no WP-core wrapper to suppress it; the follow-up is_dir() check is the real signal, not the return value.
-				@rmdir( $path );
-				if ( is_dir( $path ) ) {
-					$survivors[] = $path;
-				}
-			} else {
-				$path = $file->getRealPath();
-				wp_delete_file( $path );
-				if ( file_exists( $path ) ) {
-					$survivors[] = $path;
-				}
+			if ( null === $known ) {
+				$known = ( new \Vakanssi\Database\Repositories\FileRepository() )->all_paths();
 			}
-		}
-
-		// Only attempt the root's own removal once every tracked child is
-		// confirmed gone — a survivor already found makes this rmdir() a
-		// guaranteed (and pointless) "directory not empty" warning.
-		if ( array() === $survivors ) {
-			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- same rationale as the per-directory rmdir() above.
-			@rmdir( $real );
-			if ( is_dir( $real ) ) {
-				// The root itself is still here despite every tracked child
-				// reporting gone (e.g. a permissions error on the root's own
-				// parent, or a race that added an entry after the iterator
-				// passed) — still count it rather than claim a full wipe.
-				$survivors[] = $real;
-			}
+			$survivors = array_merge( $survivors, $this->delete_known( $folder, (array) $known ) );
 		}
 
 		if ( array() !== $survivors ) {
@@ -1691,10 +2300,131 @@ class ProtectedStorage {
 		}
 
 		return array(
-			'ok'        => array() === $survivors,
+			'ok'        => $current_ok && array() === $survivors,
 			'remaining' => count( $survivors ),
 			'path'      => array() === $survivors ? '' : $survivors[0],
 		);
+	}
+
+	/**
+	 * Delete the named stored files from one already-vetted folder, never
+	 * anything else in it; then, only when nothing but the plugin's own guard
+	 * files is left, those and the folder itself.
+	 *
+	 * @param string             $real  Real path of the folder.
+	 * @param array<int, string> $known Stored file names.
+	 * @return array<int, string> Paths that still exist: a named file that
+	 *                            survived its delete, every entry that is not
+	 *                            a named file or a guard, and the folder while
+	 *                            anything is left in it.
+	 */
+	private function delete_known( $real, array $known ) {
+		$survivors = array();
+		foreach ( array_unique( array_map( 'basename', array_map( 'strval', $known ) ) ) as $stored ) {
+			$path = '' !== $stored ? $this->resolve_in( $real, $stored ) : false;
+			if ( false !== $path ) {
+				wp_delete_file( $path );
+				if ( file_exists( $path ) ) {
+					$survivors[] = $path;
+				}
+			}
+		}
+
+		$entries = scandir( $real );
+		if ( false === $entries ) {
+			return array_merge( $survivors, array( $real ) );
+		}
+
+		$ours   = array();
+		$others = array();
+		foreach ( $entries as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			// The guards, and a write probe accepts_writes() left behind.
+			if ( in_array( $entry, self::GUARD_FILES, true ) || 1 === preg_match( '/^\.probe-[0-9a-f]{16}\.tmp$/', $entry ) ) {
+				$ours[] = trailingslashit( $real ) . $entry;
+			} else {
+				$others[] = trailingslashit( $real ) . $entry;
+			}
+		}
+		if ( array() !== $others ) {
+			// Not this site's to delete, or not deleted: the guards stay so
+			// whatever is left keeps its protection.
+			return array_values( array_unique( array_merge( $survivors, $others ) ) );
+		}
+
+		foreach ( $ours as $path ) {
+			if ( is_file( $path ) && ! is_link( $path ) ) {
+				wp_delete_file( $path );
+			}
+		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- as in delete_tree(): the follow-up is_dir() check is the real signal.
+		@rmdir( $real );
+
+		return is_dir( $real ) ? array( $real ) : array();
+	}
+
+	/**
+	 * Recursively delete one already-vetted folder (a real path the caller
+	 * proved is ours) and report what survived.
+	 *
+	 * Walked by hand rather than with a recursive iterator: that skips a folder
+	 * it cannot open without yielding it, so the folder would go uncounted. An
+	 * unreadable folder is a survivor here, and is named as such, without
+	 * throwing out of an uninstall before its tables are dropped.
+	 *
+	 * @param string $real Real path of the folder.
+	 * @return array<int, string> Paths that still exist after the attempt.
+	 */
+	private function delete_tree( $real ) {
+		$entries = is_readable( $real ) ? scandir( $real ) : false;
+		if ( false === $entries ) {
+			return array( $real );
+		}
+
+		$survivors = array();
+
+		foreach ( $entries as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$path = trailingslashit( $real ) . $entry;
+
+			// Never follow a symlink out of the tree: remove the link itself.
+			if ( is_link( $path ) ) {
+				wp_delete_file( $path );
+				if ( is_link( $path ) || file_exists( $path ) ) {
+					$survivors[] = $path;
+				}
+			} elseif ( is_dir( $path ) ) {
+				// Removes the folder too once it is empty, and names it when it
+				// could not be emptied or opened.
+				$survivors = array_merge( $survivors, $this->delete_tree( $path ) );
+			} else {
+				wp_delete_file( $path );
+				if ( file_exists( $path ) ) {
+					$survivors[] = $path;
+				}
+			}
+		}
+
+		// Only attempt this folder's own removal once everything in it is
+		// confirmed gone: a survivor makes the rmdir() a guaranteed (and
+		// pointless) "directory not empty" warning, and the survivor is what
+		// gets named.
+		if ( array() === $survivors ) {
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_rmdir, WordPress.PHP.NoSilencedErrors.Discouraged -- rmdir() on a permission-denied directory emits a raw PHP warning with no WP-core wrapper to suppress it; the follow-up is_dir() check is the real signal, not the return value.
+			@rmdir( $real );
+			if ( is_dir( $real ) ) {
+				// Still here although everything in it reports gone (a
+				// permissions error on its parent, or an entry added after
+				// the scan): count it rather than claim a full wipe.
+				$survivors[] = $real;
+			}
+		}
+
+		return $survivors;
 	}
 
 	/**

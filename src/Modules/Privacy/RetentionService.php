@@ -88,6 +88,15 @@ class RetentionService {
 	/**
 	 * Anonymise expired applications. Returns the number processed.
 	 *
+	 * While the storage location is not valid
+	 * ({@see ProtectedStorage::has_valid_location()}) no folder can be
+	 * searched, so an application that still has CV rows is held: nothing of
+	 * it is touched, `retention_until` stays and `anonymized_at` stays empty,
+	 * so it is picked up again once the owner fixes the location. One
+	 * `retention_held_storage_invalid` system audit row per run gives the
+	 * count. Held applications are not counted as processed, so a batch made
+	 * only of them does not chain another run that would select them again.
+	 *
 	 * @param int $limit Maximum applications to process in this run.
 	 * @return int
 	 */
@@ -109,6 +118,8 @@ class RetentionService {
 		$candidate_ids        = array();
 		$failed_candidate_ids = array();
 		$held_candidate_ids   = array();
+		$held_for_storage     = 0;
+		$storage_valid        = array() === (array) $rows || $this->storage->has_valid_location();
 
 		foreach ( (array) $rows as $row ) {
 			$application_id = (int) $row['id'];
@@ -164,25 +175,42 @@ class RetentionService {
 			// bytes are confirmed gone; on a failed physical delete keep the row (so
 			// the bytes are not orphaned) and log it, and leave the retention
 			// deadline in place so the next purge run retries, rather than marking a
-			// still-PII-bearing row done. delete_stored() is idempotent (an
-			// already-gone path reports success), so if a collected row below
+			// still-PII-bearing row done. delete_stored_status() is idempotent (an
+			// already-gone path reports `missing`), so if a collected row below
 			// survives a rollback because a LATER step failed, retrying it next run
-			// just "deletes" its already-gone bytes again — the same as any other
-			// retried row.
+			// finds nothing and drops the row again, with an audit row, the same
+			// as any other retried row.
+			$files = $this->files->for_application( $application_id );
+
+			// Fail closed while the storage location is not valid: a CV in a
+			// reachable folder cannot be looked for, so dropping its row and
+			// stamping the application anonymised would leave it on disk with
+			// no record of where it is, never to be selected again. Hold the
+			// whole application, and its candidate, untouched.
+			if ( ! $storage_valid && array() !== $files ) {
+				++$held_for_storage;
+				if ( $candidate_id ) {
+					$held_candidate_ids[ $candidate_id ] = true;
+				}
+				continue;
+			}
+
 			$files_pending      = 0;
 			$file_ids_to_delete = array();
-			foreach ( $this->files->for_application( $application_id ) as $file ) {
+			foreach ( $files as $file ) {
 				$status = $this->storage->delete_stored_status( (string) $file['path'] );
 				if ( 'failed' !== $status ) {
-					// Bytes that could not even be looked for (a storage root that
-					// moved, or a fallback open_basedir put off limits) are recorded
-					// before the pointer goes, as ApplicationService::delete() does,
-					// so an operator can find a survivor.
-					if ( 'unresolvable' === $status ) {
+					// Bytes that were not found in any storage folder (`missing`)
+					// or could not even be looked for (`unresolvable`: the storage
+					// folder is gone or the location is invalid) are not proof of
+					// erasure. They are recorded before the pointer goes, as
+					// ApplicationService::delete() does, so an operator can find
+					// a survivor.
+					if ( 'missing' === $status || 'unresolvable' === $status ) {
 						$this->audit->log(
 							'file',
 							(int) $file['id'],
-							'file_delete_unresolvable',
+							'unresolvable' === $status ? 'file_delete_unresolvable' : 'file_delete_missing',
 							array(
 								'application_id' => $application_id,
 								'path'           => (string) $file['path'],
@@ -408,7 +436,11 @@ class RetentionService {
 			}
 		}
 
-		return count( (array) $rows );
+		if ( $held_for_storage > 0 ) {
+			$this->audit->log( 'system', 0, 'retention_held_storage_invalid', array( 'count' => $held_for_storage ) );
+		}
+
+		return count( (array) $rows ) - $held_for_storage;
 	}
 
 	/**

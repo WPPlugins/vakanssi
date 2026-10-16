@@ -793,8 +793,9 @@ abstract class AbstractSource implements SourceInterface {
 	public static function copy_verified_into_storage( ProtectedStorage $storage, $file ) {
 		$storage->ensure();
 
+		// A relative VAKANSSI_STORAGE_DIR would be created in the working directory.
 		$dir = $storage->base_dir();
-		if ( ! wp_mkdir_p( $dir ) ) {
+		if ( ! $storage->has_valid_location() || ! wp_mkdir_p( $dir ) ) {
 			return null;
 		}
 

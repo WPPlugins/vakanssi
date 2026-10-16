@@ -163,4 +163,26 @@ class FileRepository extends Repository {
 			ARRAY_A
 		);
 	}
+
+	/**
+	 * Every stored file name this site's table records, distinct. Unbounded on
+	 * purpose and therefore only for the whole-site deletes (uninstall purge,
+	 * site deletion, Remove all applicant data), which delete a previous
+	 * storage folder file by file rather than recursively
+	 * ({@see \Vakanssi\Security\ProtectedStorage::delete_storage()}). An
+	 * absent table yields an empty list, not a database error.
+	 *
+	 * @return array<int, string>
+	 */
+	public function all_paths() {
+		global $wpdb;
+
+		$suppressed = $wpdb->suppress_errors( true );
+		$paths      = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_files; no WordPress API reads plugin tables, and this whole-table read happens once per site-wide delete, so it is not cached.
+			$wpdb->prepare( 'SELECT DISTINCT path FROM %i', $this->full_table() )
+		);
+		$wpdb->suppress_errors( $suppressed );
+
+		return array_values( array_filter( array_map( 'strval', (array) $paths ) ) );
+	}
 }
