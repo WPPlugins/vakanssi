@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,6 +217,10 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.1.1 =
+* Changed: the Emails settings tab lists what each merge tag fills in, instead of showing it only on hover.
+* Fixed: erasing an address that contains a "/" now clears every stored copy that names it.
+
 = 1.1.0 =
 * Fixed: deleting one copy of Vakanssi no longer wipes the settings, roles and data that another installed copy still uses. The last copy deleted still cleans up, honouring your delete-data choice.
 * Fixed: the {candidate_email} and {candidate_phone} tags were blank in Rejection and Offer emails. They now fill in.

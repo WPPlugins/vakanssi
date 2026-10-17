@@ -97,12 +97,10 @@ class PrivacyExporter {
 			return;
 		}
 
-		$candidate = ( new CandidateRepository() )->find_by_identity( EmailIdentity::normalize( (string) $request->email ) );
-		if ( ! $candidate ) {
-			return;
+		$paths = array();
+		foreach ( ( new CandidateRepository() )->find_all_for_privacy( (string) $request->email ) as $candidate ) {
+			$paths += $this->exportable_file_paths( (int) $candidate['id'] );
 		}
-
-		$paths = $this->exportable_file_paths( (int) $candidate['id'] );
 		if ( array() === $paths ) {
 			return;
 		}
@@ -210,17 +208,8 @@ class PrivacyExporter {
 	 * @return array{data: array<int, mixed>, done: bool}
 	 */
 	public function export( $email, $page = 1 ) {
-		$candidate = ( new CandidateRepository() )->find_by_identity( EmailIdentity::normalize( $email ) );
-		if ( ! $candidate ) {
-			return array(
-				'data' => array(),
-				'done' => true,
-			);
-		}
-
-		$candidate_id = (int) $candidate['id'];
-		$page         = max( 1, (int) $page );
-		$first_page   = 1 === $page;
+		$matches = ( new CandidateRepository() )->find_all_for_privacy( $email );
+		$page    = max( 1, (int) $page );
 
 		/**
 		 * Filter how many applications the privacy exporter returns per call.
@@ -228,6 +217,40 @@ class PrivacyExporter {
 		 * @param int $batch Batch size. Default 25.
 		 */
 		$batch = max( 1, (int) apply_filters( 'vakanssi/privacy/exporter_batch', self::BATCH_SIZE ) );
+
+		// One address can be about more than one candidate (a merged
+		// duplicate's address that applied again): each gets its own run of
+		// pages, one after the other, and the export is done after the last.
+		$last = count( $matches ) - 1;
+		foreach ( $matches as $index => $candidate ) {
+			$pages = max( 1, (int) ceil( count( ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] ) ) / $batch ) );
+			if ( $page <= $pages ) {
+				$result         = $this->export_candidate( $candidate, $email, $page, $batch );
+				$result['done'] = $index === $last && $page >= $pages;
+
+				return $result;
+			}
+			$page -= $pages;
+		}
+
+		return array(
+			'data' => array(),
+			'done' => true,
+		);
+	}
+
+	/**
+	 * One page of one candidate's export.
+	 *
+	 * @param array<string, mixed> $candidate Candidate row.
+	 * @param string               $email     Address the export was requested for.
+	 * @param int                  $page      1-based page within this candidate.
+	 * @param int                  $batch     Applications per page.
+	 * @return array{data: array<int, mixed>, done: bool}
+	 */
+	private function export_candidate( array $candidate, $email, $page, $batch ) {
+		$candidate_id = (int) $candidate['id'];
+		$first_page   = 1 === $page;
 
 		$profile_items = array(
 			array(
@@ -247,6 +270,15 @@ class PrivacyExporter {
 				'value' => $candidate['location'],
 			),
 		);
+
+		// Addresses of duplicates merged into this person: theirs too.
+		$earlier = array_slice( CandidateRepository::privacy_emails( $candidate ), 1 );
+		if ( $earlier ) {
+			$profile_items[] = array(
+				'name'  => __( 'Other email addresses', 'vakanssi' ),
+				'value' => implode( ', ', $earlier ),
+			);
+		}
 
 		// Person-level enrichment (candidate-canonical store) — only non-empty
 		// keys come back from get_meta(), so an unset field is simply omitted
@@ -568,8 +600,8 @@ class PrivacyExporter {
 	 * cannot decide it: `interview_invite` logs one row per recipient, so the
 	 * same label is both. The recipient address can, and does so exactly.
 	 *
-	 * Matched against the candidate's stored address AND the address the export
-	 * was requested for, both normalised the same way identity de-duplication
+	 * Matched against the candidate's stored address, the addresses of
+	 * duplicates merged into them, AND the address the export was requested for, both normalised the same way identity de-duplication
 	 * normalises them, so a plus-tag or a case difference still matches. When
 	 * neither matches, the row is treated as somebody else's data and left out:
 	 * over-disclosing a third party's address is the worse failure.
@@ -585,10 +617,10 @@ class PrivacyExporter {
 			return false;
 		}
 
-		$mine = array(
-			EmailIdentity::normalize( (string) ( $candidate['email'] ?? '' ) ),
-			EmailIdentity::normalize( (string) $requested ),
-		);
+		$mine = array( EmailIdentity::normalize( (string) $requested ) );
+		foreach ( CandidateRepository::privacy_emails( $candidate ) as $address ) {
+			$mine[] = EmailIdentity::normalize( $address );
+		}
 
 		return in_array( $recipient, array_filter( $mine ), true );
 	}

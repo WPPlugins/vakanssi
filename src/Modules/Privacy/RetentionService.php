@@ -393,6 +393,13 @@ class RetentionService {
 			$email = (string) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 				$wpdb->prepare( 'SELECT email FROM %i WHERE id = %d', array( $candidates, $candidate_id ) )
 			);
+			// The addresses of duplicates merged into this person, read before
+			// the meta clear below removes them; their stored copies are cleared
+			// alongside the current address's, except an address another
+			// candidate now holds (see CandidateRepository::erasable_emails()).
+			$repository = new CandidateRepository();
+			$row        = $repository->find( $candidate_id );
+			$earlier    = $row ? array_values( array_diff( $repository->erasable_emails( $row ), array( $email ) ) ) : array();
 
 			// "Has no live application" is the PRECONDITION of the blanking, so
 			// it is bound inside the write rather than read first and acted on
@@ -438,14 +445,20 @@ class RetentionService {
 				// enrichment (linkedin_url/country/website/headline/note) lives
 				// separately in the `meta` JSON blob (see CandidateRepository) and is
 				// PII-adjacent, so it must be cleared too.
-				( new CandidateRepository() )->set_meta( $candidate_id, array_fill_keys( CandidateRepository::META_KEYS, '' ) );
+				// clear_meta() empties the whole blob, earlier addresses included:
+				// the anonymised row stays, so nothing personal may stay on it.
+				( new CandidateRepository() )->clear_meta( $candidate_id );
 
 				// The candidate's rows in plugin tables no application cascade
 				// reaches, and stored copies of their details. See
 				// AdditionalRecords.
 				// A failure is not retried here (the candidate is already
 				// blanked), so it is recorded: ids only, no personal data.
-				if ( ! ( new AdditionalRecords() )->clear_candidate( $candidate_id, $email ) ) {
+				$leftovers_cleared = ( new AdditionalRecords() )->clear_candidate( $candidate_id, $email );
+				foreach ( $earlier as $address ) {
+					$leftovers_cleared = ( new AdditionalRecords() )->clear_candidate( $candidate_id, $address ) && $leftovers_cleared;
+				}
+				if ( ! $leftovers_cleared ) {
 					$this->audit->log( 'candidate', $candidate_id, 'candidate_leftovers_retained', array() );
 				}
 

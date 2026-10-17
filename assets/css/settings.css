@@ -389,13 +389,22 @@
 	padding: 0;
 }
 
-/* ---------- Merge-tag chips (Emails) ---------- */
+/* ---------- Merge-tag list (Emails, Automation) ---------- */
 .hp-set-tags {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 6px;
-	margin-top: 8px;
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 6px 12px;
+	align-items: baseline;
+	margin: 8px 0 0;
 	padding-bottom: 4px;
+}
+.hp-set-tags dt,
+.hp-set-tags dd {
+	margin: 0;
+}
+.hp-set-tags dd {
+	font-size: 12.5px;
+	color: var(--vakanssi-muted, #55736e);
 }
 .hp-set-tags code {
 	font-size: 11.5px;

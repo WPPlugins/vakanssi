@@ -278,6 +278,22 @@ class SettingsUi {
 	}
 
 	/**
+	 * A merge-tag list: each tag beside what it fills in. Printed, not hidden
+	 * in a `title` tooltip, which waits about a second, is invisible to touch,
+	 * and held the only warning that two tags are blank in candidate emails.
+	 *
+	 * @param array<string, string> $tags Tag (without braces) => what it fills in.
+	 * @return void
+	 */
+	public static function merge_tags( array $tags ) {
+		echo '<dl class="hp-set-tags">';
+		foreach ( $tags as $tag => $description ) {
+			printf( '<dt><code>{%s}</code></dt><dd>%s</dd>', esc_html( $tag ), esc_html( $description ) );
+		}
+		echo '</dl>';
+	}
+
+	/**
 	 * Render the sticky save bar with a primary submit button. Call inside the form.
 	 *
 	 * @param string $note Optional status note shown on the left; defaults to a

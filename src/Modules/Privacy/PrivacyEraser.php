@@ -10,7 +10,6 @@ namespace Vakanssi\Modules\Privacy;
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Modules\Pipeline\ApplicationService;
-use Vakanssi\Support\EmailIdentity;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -75,7 +74,10 @@ class PrivacyEraser {
 	 */
 	public function erase( $email, $page = 1 ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- $page is part of the eraser callback signature.
 		$candidates = new CandidateRepository();
-		$candidate  = $candidates->find_by_identity( EmailIdentity::normalize( $email ) );
+		// Everyone this address is about (see find_all_for_privacy()), handled
+		// one at a time: the first until it is gone, then the next.
+		$matches   = $candidates->find_all_for_privacy( $email );
+		$candidate = $matches ? $matches[0] : null;
 
 		$removed  = 0;
 		$retained = 0;
@@ -92,10 +94,21 @@ class PrivacyEraser {
 			// Idempotent, so re-running it on later pages is harmless.
 			$candidates->set_meta( (int) $candidate['id'], array_fill_keys( CandidateRepository::META_KEYS, '' ) );
 
+			// Every address this person is on file under: the current one and
+			// those of duplicates merged into them, except one another candidate
+			// now holds (erasable_emails()). Data held under an earlier address
+			// (a stored copy of their details) is theirs too. The earlier
+			// addresses stay on the row until it is deleted, so a later page,
+			// or a request made with an earlier address, still finds them.
+			$addresses = $candidates->erasable_emails( $candidate );
+
 			// The candidate's rows in plugin tables that no application
 			// cascade reaches, and stored copies of their details. Idempotent,
 			// so it runs on every page for the same reason as the meta clear.
 			$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], (string) $candidate['email'] );
+			foreach ( array_diff( $addresses, array( (string) $candidate['email'] ) ) as $address ) {
+				$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], $address ) && $additional_cleared;
+			}
 
 			/**
 			 * Filters how many applications the privacy eraser processes per call.
@@ -172,6 +185,11 @@ class PrivacyEraser {
 				if ( array() === $remaining && $additional_cleared ) {
 					if ( false !== $candidates->delete( (int) $candidate['id'] ) ) {
 						++$removed;
+						// Another candidate this address is about (a merged
+						// duplicate's address that applied again) is next.
+						if ( array() !== $candidates->find_all_for_privacy( $email ) ) {
+							$done = false;
+						}
 					} else {
 						++$retained;
 					}
@@ -189,6 +207,25 @@ class PrivacyEraser {
 					$messages[] = esc_html__( 'This request could not remove any data and needs manual review before it can be completed.', 'vakanssi' );
 				}
 			}
+		}
+
+		// A first candidate that could not be finished ends the run, so the
+		// others this address is about are still waiting: say so, or the
+		// report reads as if nothing else were left.
+		if ( $candidate && $done && count( $matches ) > 1 && null !== $candidates->find( (int) $candidate['id'] ) ) {
+			$waiting    = count( $matches ) - 1;
+			$messages[] = esc_html(
+				sprintf(
+					/* translators: %d: number of other candidate records. */
+					_n(
+						'%d more candidate record is linked to this email address and has not been erased yet. Run this request again once the problem above is fixed.',
+						'%d more candidate records are linked to this email address and have not been erased yet. Run this request again once the problem above is fixed.',
+						$waiting,
+						'vakanssi'
+					),
+					$waiting
+				)
+			);
 		}
 
 		$summary = array(

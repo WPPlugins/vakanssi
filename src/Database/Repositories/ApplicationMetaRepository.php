@@ -206,6 +206,32 @@ class ApplicationMetaRepository extends Repository {
 	}
 
 	/**
+	 * Every stored value of one key, as application id => value. One query
+	 * for a whole export, where reading each row's meta cost one query per
+	 * row. A flat map, and the query's own copy of the rows is freed, so a
+	 * large site holds one string per application rather than a row array.
+	 *
+	 * @param string $key Meta key.
+	 * @return array<int, string>
+	 */
+	public function values_for_key( $key ) {
+		global $wpdb;
+
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_application_meta; no WordPress API reads plugin tables, and the export reads it once per run, so there is nothing to cache.
+			$wpdb->prepare( 'SELECT application_id, meta_value FROM %i WHERE meta_key = %s', array( $this->full_table(), (string) $key ) ),
+			ARRAY_N
+		);
+		$wpdb->flush();
+
+		$out = array();
+		foreach ( (array) $rows as $row ) {
+			$out[ (int) $row[0] ] = (string) $row[1];
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Newest non-empty value of each given meta key across a candidate's
 	 * applications, as key => value.
 	 *

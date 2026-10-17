@@ -29,6 +29,15 @@ class CandidateRepository extends Repository {
 	const META_KEYS = array( 'linkedin_url', 'country', 'website', 'headline', 'note' );
 
 	/**
+	 * Key in the `meta` JSON blob for the person's earlier addresses: the
+	 * address of each duplicate merged into this candidate. Not enrichment, so
+	 * not in {@see META_KEYS}: never shown or edited, only read by the privacy
+	 * tools so erasure, export and retention also reach data held under those
+	 * addresses. Written only by {@see add_other_emails()}.
+	 */
+	const OTHER_EMAILS_KEY = 'other_emails';
+
+	/**
 	 * {@inheritDoc}
 	 */
 	protected function table() {
@@ -253,7 +262,8 @@ class CandidateRepository extends Repository {
 	 */
 	public function set_meta( $candidate_id, array $patch ) {
 		$current = $this->get_meta( (int) $candidate_id );
-		if ( ! $this->find( (int) $candidate_id ) ) {
+		$row     = $this->find( (int) $candidate_id );
+		if ( ! $row ) {
 			return false;
 		}
 
@@ -269,7 +279,190 @@ class CandidateRepository extends Repository {
 			}
 		}
 
+		// Keep the earlier addresses: an enrichment edit must not drop them.
+		$others = self::decode_other_emails( $row );
+		if ( $others ) {
+			$current[ self::OTHER_EMAILS_KEY ] = $others;
+		}
+
 		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( $current ) ) );
+	}
+
+	/**
+	 * The person's earlier addresses ({@see OTHER_EMAILS_KEY}).
+	 *
+	 * @param int $candidate_id Candidate id.
+	 * @return string[]
+	 */
+	public function other_emails( $candidate_id ) {
+		$row = $this->find( (int) $candidate_id );
+
+		return $row ? self::decode_other_emails( $row ) : array();
+	}
+
+	/**
+	 * Every address the privacy tools must cover for this candidate row: the
+	 * current one first, then the earlier ones. Empty values are left out.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return string[]
+	 */
+	public static function privacy_emails( array $row ) {
+		$current = trim( (string) ( $row['email'] ?? '' ) );
+
+		return array_values( array_filter( array_merge( array( $current ), self::decode_other_emails( $row ) ), 'strlen' ) );
+	}
+
+	/**
+	 * Record earlier addresses on a candidate, keeping the ones already there.
+	 * An address with the same identity as the candidate's current one, or as
+	 * one already recorded, is skipped. Enrichment keys are untouched.
+	 *
+	 * @param int      $candidate_id Candidate id.
+	 * @param string[] $emails       Addresses to add.
+	 * @return bool False when the row is missing or the write failed.
+	 */
+	public function add_other_emails( $candidate_id, array $emails ) {
+		$row = $this->find( (int) $candidate_id );
+		if ( ! $row ) {
+			return false;
+		}
+
+		$seen   = array_filter( array( EmailIdentity::normalize( (string) ( $row['email'] ?? '' ) ) ) );
+		$others = array();
+		foreach ( array_merge( self::decode_other_emails( $row ), $emails ) as $email ) {
+			$email    = trim( (string) $email );
+			$identity = EmailIdentity::normalize( $email );
+			if ( '' === $identity || in_array( $identity, $seen, true ) ) {
+				continue;
+			}
+			$seen[]   = $identity;
+			$others[] = $email;
+		}
+
+		$meta = json_decode( (string) ( $row['meta'] ?? '' ), true );
+		$meta = is_array( $meta ) ? $meta : array();
+		if ( $others ) {
+			$meta[ self::OTHER_EMAILS_KEY ] = $others;
+		} else {
+			unset( $meta[ self::OTHER_EMAILS_KEY ] );
+		}
+
+		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( $meta ) ) );
+	}
+
+	/**
+	 * Empty a candidate's whole `meta` blob: enrichment and earlier addresses.
+	 * For anonymisation, where the row stays but nothing personal may.
+	 *
+	 * @param int $candidate_id Candidate id.
+	 * @return bool
+	 */
+	public function clear_meta( $candidate_id ) {
+		if ( ! $this->find( (int) $candidate_id ) ) {
+			return false;
+		}
+
+		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( array() ) ) );
+	}
+
+	/**
+	 * Every candidate a privacy request for this address is about, in the
+	 * order the privacy tools handle them: the one whose current address has
+	 * this identity first, then each that recorded it as an earlier address (a
+	 * merged duplicate's). Matched by identity ({@see EmailIdentity::normalize()}),
+	 * as the current address is, so a plus tag or Gmail dots still match. One
+	 * address can be both: a merged duplicate's address that later applied
+	 * again as a new candidate.
+	 *
+	 * @param string $email Address from the privacy request.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function find_all_for_privacy( $email ) {
+		global $wpdb;
+
+		$identity = EmailIdentity::normalize( (string) $email );
+		if ( '' === $identity ) {
+			return array();
+		}
+
+		$found   = array();
+		$current = $this->find_by_identity( $identity );
+		if ( $current ) {
+			$found[ (int) $current['id'] ] = $current;
+		}
+
+		// Only a merge survivor records earlier addresses, so this reads few
+		// rows. Matched in PHP by identity, which no LIKE on the stored text
+		// can do (Gmail dots, plus tags, googlemail.com).
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads plugin tables, and a privacy lookup must read fresh rows.
+			$wpdb->prepare(
+				'SELECT * FROM %i WHERE meta LIKE %s ORDER BY id ASC',
+				array( $this->full_table(), '%' . $wpdb->esc_like( '"' . self::OTHER_EMAILS_KEY . '"' ) . '%' )
+			),
+			ARRAY_A
+		);
+		foreach ( (array) $rows as $candidate ) {
+			if ( isset( $found[ (int) $candidate['id'] ] ) ) {
+				continue;
+			}
+			foreach ( self::decode_other_emails( $candidate ) as $other ) {
+				if ( EmailIdentity::normalize( $other ) === $identity ) {
+					$found[ (int) $candidate['id'] ] = $candidate;
+					break;
+				}
+			}
+		}
+
+		return array_values( $found );
+	}
+
+	/**
+	 * The addresses the privacy tools may clear stored copies for when
+	 * erasing or expiring this candidate: the current one, and each earlier
+	 * one no other candidate holds. A merged duplicate's address that later
+	 * applied again belongs to that new, live candidate too, and copies under
+	 * it cannot be told apart, so it is left to them.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return string[]
+	 */
+	public function erasable_emails( array $row ) {
+		$id        = (int) ( $row['id'] ?? 0 );
+		$addresses = self::privacy_emails( $row );
+		$current   = trim( (string) ( $row['email'] ?? '' ) );
+
+		return array_values(
+			array_filter(
+				$addresses,
+				function ( $address ) use ( $id, $current ) {
+					if ( $address === $current ) {
+						return true;
+					}
+					foreach ( $this->find_all_for_privacy( $address ) as $holder ) {
+						if ( (int) $holder['id'] !== $id ) {
+							return false;
+						}
+					}
+					return true;
+				}
+			)
+		);
+	}
+
+	/**
+	 * Earlier addresses stored on a candidate row.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return string[]
+	 */
+	private static function decode_other_emails( array $row ) {
+		$meta = json_decode( (string) ( $row['meta'] ?? '' ), true );
+		if ( ! is_array( $meta ) || ! isset( $meta[ self::OTHER_EMAILS_KEY ] ) || ! is_array( $meta[ self::OTHER_EMAILS_KEY ] ) ) {
+			return array();
+		}
+
+		return array_values( array_filter( array_filter( $meta[ self::OTHER_EMAILS_KEY ], 'is_string' ), 'strlen' ) );
 	}
 
 	/**

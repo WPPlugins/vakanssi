@@ -284,7 +284,7 @@ final class AdditionalRecords {
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- finds stored copies of one applicant's details in a custom plugin table named in COPY_TABLES; no WordPress API reads plugin tables, and the rows are read once, just before the write below, so caching them would be wrong.
 			$wpdb->prepare(
 				'SELECT id, %i AS copy_value FROM %i WHERE %i IS NOT NULL AND %i LIKE %s',
-				array( $column, $table, $column, $column, '%' . $wpdb->esc_like( $email ) . '%' )
+				array( $column, $table, $column, $column, '%' . $wpdb->esc_like( EmailIdentity::like_fragment( $email ) ) . '%' )
 			),
 			ARRAY_A
 		);

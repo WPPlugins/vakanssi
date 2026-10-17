@@ -288,11 +288,7 @@ class EmailSettingsPage {
 		SettingsUi::row(
 			__( 'Available merge tags', 'vakanssi' ),
 			static function () use ( $tags ) {
-				echo '<div class="hp-set-tags">';
-				foreach ( $tags as $tag => $description ) {
-					printf( '<code title="%s">{%s}</code>', esc_attr( $description ), esc_html( $tag ) );
-				}
-				echo '</div>';
+				SettingsUi::merge_tags( $tags );
 			},
 			'is-stack'
 		);

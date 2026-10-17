@@ -108,6 +108,30 @@ final class EmailIdentity {
 		$before = '(?:(?<![A-Za-z0-9_.+\-])|(?<=\\\\u[0-9a-fA-F]{4})|(?<=\\\\u[0-9a-fA-F]{4}-)|(?<=\\\\[nrtbf]))';
 		$after  = '(?![A-Za-z0-9_\-]|\.[A-Za-z0-9])';
 
-		return 1 === preg_match( '/' . $before . preg_quote( $email, '/' ) . $after . '/i', (string) $text );
+		// wp_json_encode() writes `/` as `\/`, so `a/b@x.test` is stored as
+		// `a\/b@x.test`: look for that form too.
+		foreach ( array_unique( array( $email, str_replace( '/', '\\/', $email ) ) ) as $form ) {
+			if ( 1 === preg_match( '/' . $before . preg_quote( $form, '/' ) . $after . '/i', (string) $text ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The part of an address that every stored form of it contains, for the
+	 * `LIKE` that finds the rows {@see appears_in()} then checks. The address
+	 * itself, or the part after its last `/`, because wp_json_encode() stores
+	 * `a/b@x.test` as `a\/b@x.test` and both contain `b@x.test`.
+	 *
+	 * @param string $email The address being erased.
+	 * @return string
+	 */
+	public static function like_fragment( $email ) {
+		$email = trim( (string) $email );
+		$slash = strrpos( $email, '/' );
+
+		return false === $slash ? $email : substr( $email, $slash + 1 );
 	}
 }
