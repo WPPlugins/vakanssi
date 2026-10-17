@@ -321,6 +321,7 @@ final class ApplicationSheet {
 		}
 
 		nocache_headers();
+		\Vakanssi\Support\PageCache::bypass();
 		header( 'Content-Type: text/html; charset=utf-8' );
 		$this->print_html( $id );
 		exit;

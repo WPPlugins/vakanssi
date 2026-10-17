@@ -44,6 +44,7 @@ final class CsvDownload {
 	 */
 	public static function stream( $filename, $rows ) {
 		nocache_headers();
+		PageCache::bypass();
 		header( 'Content-Type: text/csv; charset=utf-8' );
 		header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
 

@@ -35,8 +35,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  *    `post_parent`, with applicant details in `awsm_applicant_*` meta and the
  *    resume as a media-library attachment;
  *  - application progress is expressed as the post's raw `post_status`
- *    (`publish` = new, plus custom statuses such as `in-progress`,
- *    `shortlisted`, `rejected`, `selected`).
+ *    (`publish` = new, plus WP Job Openings' own `progress`,
+ *    `shortlist`, `reject` and `select`, and the longer spellings other tools use).
  *
  * Resume files are COPIED into Vakanssi protected storage (never moved), so
  * the source install keeps working until the admin deactivates it.
@@ -797,7 +797,7 @@ class WpJobOpeningsSource implements SourceInterface {
 	 *  - `shortlisted`                  → a shortlist-ish stage (shortlist, else
 	 *                                     interview);
 	 *  - `rejected`                     → the first LOST-type stage;
-	 *  - `selected`/`hired`             → the first WON-type stage.
+	 *  - `select` (WP Job Openings' own key), `selected`/`hired` → the first WON-type stage.
 	 *
 	 * Anything unmatched falls back to the first stage with `matched` false so
 	 * the caller can log it. Pure: safe to call without WordPress loaded.
@@ -838,7 +838,7 @@ class WpJobOpeningsSource implements SourceInterface {
 			return self::stage_by_type( $stages, 'lost', $result );
 		}
 
-		if ( in_array( $status, array( 'selected', 'hired' ), true ) ) {
+		if ( in_array( $status, array( 'select', 'selected', 'hired' ), true ) ) {
 			return self::stage_by_type( $stages, 'won', $result );
 		}
 

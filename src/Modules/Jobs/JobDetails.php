@@ -347,6 +347,23 @@ class JobDetails {
 	 * @return string
 	 */
 	public function details_html( $post_id ) {
+		// [vakanssi_job_details id="..."] and the Elementor Job Details widget
+		// take ANY post id, so this is where "may this visitor see this job"
+		// has to be answered. Without it a draft, pending, scheduled, private or
+		// trashed job, or a post of another type, printed its location and salary
+		// to a logged-out visitor on any page an Author could edit. A job shows
+		// when it is published, or when core says the current user may read it
+		// (`read_post`: for an unpublished job that is the right to edit it, which
+		// includes its own author, or to read private posts), so an editor or the
+		// author can still preview a draft on a page.
+		$job = get_post( (int) $post_id );
+		if ( ! $job instanceof \WP_Post || JobPostType::POST_TYPE !== $job->post_type ) {
+			return '';
+		}
+		if ( 'publish' !== $job->post_status && ! current_user_can( 'read_post', $job->ID ) ) {
+			return '';
+		}
+
 		// Same reason as apply_html(): [vakanssi_job_details id="..."] and the
 		// Elementor Job Details widget reach this method without going through
 		// the content append, and these rows are precisely the facts a password

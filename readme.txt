@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -63,6 +63,8 @@ scheduled retention), all on your own server, with no per-seat SaaS fees.
 
 No. Uninstalling removes roles, capabilities, and plugin settings, but your hiring data is kept
 unless you explicitly enable **Hiring → Settings → General → Delete all data on uninstall**.
+While another copy of Vakanssi is still installed (for example in a second plugin folder),
+deleting a copy removes nothing, so the copy you keep runs with its settings and data.
 
 = Are uploaded CVs protected from direct download? =
 
@@ -97,7 +99,8 @@ profile (name, email, phone, location), every application (position, stage, stat
 consent was given), the cover letter, their LinkedIn profile, each uploaded CV/attachment (the file itself, with its
 filename and upload date), the submission context stored with the application (the page the application was sent from), the
 recruiter notes and interview notes written about them, their interviews, and the emails Vakanssi
-sent them. The export deliberately does **not** name the staff member who wrote a note, gave a
+sent them. Other details stored with an application or the candidate are included too, under
+"Additional application data". The export deliberately does **not** name the staff member who wrote a note, gave a
 rating, or conducted an interview. That is a third party's personal data, not the candidate's.
 
 The matching **Erase Personal Data** tool removes all of it, including the CV files on disk. Export
@@ -214,25 +217,17 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
-= 1.0.1 =
-* Fixed: a relative `VAKANSSI_STORAGE_DIR`, such as `cvs` or `../cvs`, is now refused instead of being resolved against whatever folder PHP happened to run in. Before, CVs could land inside the website and be downloadable. While it is refused no CV is stored, and Site Health and Tools, Status say it must be an absolute path and, when they find a folder with the Vakanssi storage marker, name it as the place earlier CVs may sit.
-* Fixed: when a CV cannot be stored, the applicant sees a plain message and keeps their answers.
-* Fixed: after you move CV storage, downloading, deleting, erasing, retention and uninstall also find CVs in the previous folder (`uploads/vakanssi`, and the last custom folder if you change it on 1.0.1 or later). Site Health and Tools, Status count the CVs still there and, for a previous folder inside your website, warn that on some servers they may be downloadable directly until you move them. Vakanssi never moves files, so move them yourself: https://docs.vakanssi.com/admin/move-cv-storage/
-* Fixed: the personal-data eraser reports a CV whose file cannot be found as retained, with its file name, instead of removed, and logs it. While the storage location is invalid, erasing, deleting and retention keep any application that has a CV.
-* Changed: in the old `uploads/vakanssi` folder Vakanssi deletes only the CVs it has records of. Delete anything left in that folder yourself after moving. A folder that cannot be read counts as left over, and the first leftover is named in the log.
-* Changed: Tools, Status no longer offers "Check storage again" while the storage location is invalid, and the support report shows "Storage path valid" (yes or no, never the path).
-
-= 1.0.0 =
-* First stable release. Updating from 0.37.15 keeps your jobs, applications, settings and Additional CSS as they are.
-* Fixed: the advice under Settings, Jobs & Careers, Appearance said a single class such as `.vakanssi-apply-button` was enough to restyle the Apply buttons from Additional CSS. It was not, because Vakanssi styles them two classes deep. The advice now names selectors that work, `.vakanssi-apply-form .vakanssi-apply-button` and `.vakanssi-apply .vakanssi-apply-button`, and reminds you to style `:hover`, `:focus` and `:active` too.
-* Fixed: the applications CSV export shows candidate names, stage names and sources that contain "<" as typed.
-* Changed: the plugin is now listed as "Vakanssi: Careers Page, Hiring & Applicant Tracking", so it is easier to find when you search for a careers page.
-* Security: CSV exports also neutralise a spreadsheet formula hidden behind leading spaces, line breaks or invisible characters.
-* Changed: for developers, the `vakanssi/export/row` filter receives the name, stage and source cells as plain text.
-
-= 0.37.15 =
-* Fixed: a job title with an apostrophe, a quote or an ampersand, such as "Director's Assistant", shows as typed in interview calendar invites, the applications CSV export, the Applications board, the application drawer, the job filter and the job details search engines read. Before, those showed HTML code in place of that character.
-* Fixed: interview titles, locations and notes that contain "<", and team members' names that contain "&", show as typed in the interview panel and in calendar invites. Saving an interview without changing its text keeps that text exactly as it was.
-* Changed: the team's "New application" email names where the application came from ("Careers page") instead of the stored value ("native"), in the site's language, also when someone using WordPress in another language resends it.
-* Changed: for developers, job titles and interview text in the REST API, and the job title and company name in the job's structured data, are plain text instead of HTML entities. Escape them before printing them as HTML.
+= 1.1.0 =
+* Fixed: deleting one copy of Vakanssi no longer wipes the settings, roles and data that another installed copy still uses. The last copy deleted still cleans up, honouring your delete-data choice.
+* Fixed: the {candidate_email} and {candidate_phone} tags were blank in Rejection and Offer emails. They now fill in.
+* Fixed: the Applications CSV export now respects the person filter, so "See all applications" for one person exports only that person's applications.
+* Fixed: the Job Details shortcode and Elementor widget showed draft and private jobs, and other post types, to anyone. They now show only published jobs, or jobs the viewer may read.
+* Fixed: the Divi module is now called vakanssi_divi_jobs, so it no longer takes over the [vakanssi_jobs] shortcode. [vakanssi_jobs] now reads "off" and "no" as off in its yes/no options, which also fixes saved Divi layouts.
+* Fixed: applicants marked hired in WP Job Openings are imported as hired, not New.
+* Fixed: a personal-data export no longer shows the names of teammates mentioned in notes, and deleting a teammate removes their @name from notes that recorded the mention. If someone edits that note at the same moment, the name can stay, and the audit log records which note.
+* Fixed: the Apply result pages are no longer stored by page-caching plugins, so one applicant's confirmation is not shown to another.
+* Changed: privacy export, erase and retention now also cover extra application data kept in the database. The export lists it under "Additional application data".
+* Changed: when Vakanssi cannot send an email, the mail system's reason is saved with the email. It is not shown anywhere yet.
+* Added: a notice when the saved spam protection provider is not available, and one when a saved setting limiting which candidates staff can see is not being enforced.
+* Added: a Pricing link on the Plugins screen and one line at the foot of Settings pointing to the separate plugin. The Documentation, Troubleshooting and Pricing links on the Plugins screen, and the Settings line, now tell screen readers they open in a new tab.
 

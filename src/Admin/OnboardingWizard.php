@@ -938,7 +938,7 @@ final class OnboardingWizard {
 	 */
 	private static function page_renders_jobs( \WP_Post $page ) {
 		// Prefix match so `[vakanssi_jobs department="…"]` counts too.
-		if ( false !== strpos( $page->post_content, '[vakanssi_jobs' ) || false !== strpos( $page->post_content, 'wp:vakanssi' ) ) {
+		if ( false !== strpos( $page->post_content, '[vakanssi_jobs' ) || false !== strpos( $page->post_content, '[vakanssi_divi_jobs' ) || false !== strpos( $page->post_content, 'wp:vakanssi' ) ) {
 			return true;
 		}
 

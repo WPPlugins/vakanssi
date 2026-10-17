@@ -41,9 +41,13 @@ class DiviJobsModule extends \ET_Builder_Module {
 	/**
 	 * Module shortcode slug in Divi's registry.
 	 *
+	 * Divi registers every module slug as a shortcode, so this must never equal
+	 * the plugin's own `[vakanssi_jobs]` tag: that would replace its handler and
+	 * render() would then call itself through do_shortcode().
+	 *
 	 * @var string
 	 */
-	public $slug = 'vakanssi_jobs';
+	public $slug = 'vakanssi_divi_jobs';
 
 	/**
 	 * PHP-only module: render on the front end, placeholder in the Visual Builder.

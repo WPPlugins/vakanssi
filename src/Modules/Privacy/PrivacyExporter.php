@@ -422,6 +422,16 @@ class PrivacyExporter {
 			// identities out below.
 			foreach ( ( isset( $notes_by_app[ $app_id ] ) ? $notes_by_app[ $app_id ] : array() ) as $note ) {
 				$note_body = (string) $note['body'];
+
+				// Nor a mentioned teammate's display name: an @mention inserts it
+				// into the body as literal "@Full Name " text, and a site can hold
+				// such notes whichever build it runs now. {@see redact_teammate_names()}
+				// replaces only those "@Name" insertions (case-insensitively, longest
+				// name first); bare prose that happens to mention a teammate by name
+				// is left alone, since that is the candidate's own note text, not a
+				// staff identity the plugin attached.
+				$note_body = $this->redact_teammate_names( $note_body, isset( $note['mentions'] ) ? (string) $note['mentions'] : '' );
+
 				$data[] = array(
 					'group_id'    => PersonalDataCategories::CATEGORIES['notes']['export_group'],
 					'group_label' => __( 'Recruiter notes', 'vakanssi' ),
@@ -531,6 +541,13 @@ class PrivacyExporter {
 			}
 		}
 
+		// Rows the sections above do not cover: applicant rows in plugin tables
+		// with no section of their own, and application meta no line above
+		// shows. See AdditionalRecords.
+		foreach ( ( new AdditionalRecords() )->export_items( $candidate_id, $applications, $meta_by_app, $first_page ) as $item ) {
+			$data[] = $item;
+		}
+
 		// A short page means this was the last one. A page that came back exactly
 		// full promises one more call, which may legitimately return nothing —
 		// the same shape WP core's own paginated exporters use.
@@ -574,5 +591,42 @@ class PrivacyExporter {
 		);
 
 		return in_array( $recipient, array_filter( $mine ), true );
+	}
+
+	/**
+	 * Redact `@<team display name>` occurrences from a note body before it is
+	 * exported.
+	 *
+	 * An @mention inserts literal "@Full Name " text into a note when a
+	 * teammate is picked; that name is a third party's personal data, so, like
+	 * the note author's identity, it must not ride along inside a candidate's
+	 * own SAR export. Only the "@Name" insertion is replaced; a name mentioned
+	 * in ordinary prose (no leading "@") is left untouched, since that is the
+	 * subject's own note text, not a staff identity the plugin attached.
+	 *
+	 * Runs in every build: a site that once had the mention feature keeps the
+	 * names in its notes. The names come from the staff roster and from the
+	 * users the note itself recorded as mentioned, read straight from WordPress.
+	 *
+	 * `@[teammate]` is deliberately literal and untranslated: it replaces data
+	 * inside an exported record, not UI copy.
+	 *
+	 * @param string $body     Raw note body.
+	 * @param string $mentions The note's stored mention list (JSON array of user ids).
+	 * @return string Body with mentions redacted.
+	 */
+	private function redact_teammate_names( $body, $mentions = '' ) {
+		$names = MentionRedaction::roster_names();
+
+		// Users the note recorded as mentioned count even if they have since
+		// lost their staff role.
+		foreach ( array_filter( array_map( 'intval', (array) json_decode( $mentions, true ) ) ) as $user_id ) {
+			$user = get_userdata( $user_id );
+			if ( $user ) {
+				$names[] = trim( (string) $user->display_name );
+			}
+		}
+
+		return MentionRedaction::redact( $body, $names );
 	}
 }

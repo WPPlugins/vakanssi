@@ -92,6 +92,11 @@ class PrivacyEraser {
 			// Idempotent, so re-running it on later pages is harmless.
 			$candidates->set_meta( (int) $candidate['id'], array_fill_keys( CandidateRepository::META_KEYS, '' ) );
 
+			// The candidate's rows in plugin tables that no application
+			// cascade reaches, and stored copies of their details. Idempotent,
+			// so it runs on every page for the same reason as the meta clear.
+			$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], (string) $candidate['email'] );
+
 			/**
 			 * Filters how many applications the privacy eraser processes per call.
 			 *
@@ -164,7 +169,7 @@ class PrivacyEraser {
 				// candidate again to retry.
 				$remaining = ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] );
 
-				if ( array() === $remaining ) {
+				if ( array() === $remaining && $additional_cleared ) {
 					if ( false !== $candidates->delete( (int) $candidate['id'] ) ) {
 						++$removed;
 					} else {
@@ -172,6 +177,12 @@ class PrivacyEraser {
 					}
 
 					$messages[] = esc_html__( 'An anonymised audit-log entry (no name, email, or CV; IP anonymised) is retained for accountability.', 'vakanssi' );
+				} elseif ( array() === $remaining ) {
+					// Deleting the candidate now would orphan the rows that
+					// could not be removed: a re-run finds the candidate by
+					// email, so the row stays until they are gone.
+					++$retained;
+					$messages[] = esc_html__( 'Some additional records for this candidate could not be removed, so the candidate record was kept and this request can be re-run once the cause is fixed.', 'vakanssi' );
 				} elseif ( $batch_removed > 0 ) {
 					$messages[] = esc_html__( 'Some application data could not be fully erased and was retained; the candidate record was kept so this request can be re-run once the cause is fixed.', 'vakanssi' );
 				} else {

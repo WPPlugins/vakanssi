@@ -86,6 +86,7 @@ final class PrivacyModule extends AbstractModule {
 	public function boot( Container $container ) {
 		( new PrivacyExporter() )->register();
 		( new PrivacyEraser() )->register();
+		( new MentionRedaction() )->register();
 
 		add_action( self::CRON_HOOK, array( $this, 'run_purge' ) );
 		add_action( 'init', array( __CLASS__, 'ensure_scheduled' ) );

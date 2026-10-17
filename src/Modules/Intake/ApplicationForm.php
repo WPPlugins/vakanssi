@@ -385,6 +385,11 @@ class ApplicationForm {
 	public function enqueue_standalone_notice() {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display of own redirect state.
 		if ( isset( $_GET['vakanssi_apply_error'] ) || isset( $_GET['vakanssi_applied'] ) ) {
+			// This page now carries one applicant's result (and, after an error,
+			// their retained answers): a page cache must not replay it.
+			// Header-driven caches (reverse proxies, CDNs) ignore the constant.
+			nocache_headers();
+			\Vakanssi\Support\PageCache::bypass();
 			wp_enqueue_style( 'vakanssi-careers' );
 		}
 	}

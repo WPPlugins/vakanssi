@@ -1291,3 +1291,11 @@ body.no-js .vakanssi-stages-add {
 	border-color: var(--vakanssi-accent, #0f766e);
 }
 
+/* ---------- More-features line ---------- */
+.vakanssi-settings-screen .vakanssi-more-features {
+	margin: 24px 0 0;
+	padding: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--vakanssi-muted, #55736e);
+}

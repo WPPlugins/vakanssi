@@ -120,6 +120,12 @@ final class Inventory {
 			'vakanssi_scoping_lapse_alerted',
 			'vakanssi_scoping_notice_dismissed',
 
+			// The lapse notice's per-user dismissals, and the id it last saw.
+			// Listed in every build: a site that switched builds still gets
+			// them removed.
+			'vakanssi_lapse_last_id',
+			'vakanssi_lapse_notice_dismissed',
+
 			// Durable audit record of a prior "Remove all applicant data" run.
 			'vakanssi_last_data_reset',
 
@@ -174,6 +180,7 @@ final class Inventory {
 			'vakanssi_dismissed_legacy_block_archive',
 			'vakanssi_import_notice_dismissed',
 			'vakanssi_import_notice_snoozed_until',
+			'vakanssi_dismissed_setting_notices',
 		);
 	}
 
@@ -244,7 +251,7 @@ final class Inventory {
 	 * The plugin's taxonomies.
 	 *
 	 * Listed for the record, not for deletion: their terms are the site owner's
-	 * content. See the note on {@see \vakanssi_uninstall_current_site()} for
+	 * content. See the note on {@see \vakanssi_uninstall_clean_site()} for
 	 * what the purge opt-in does and does not cover.
 	 *
 	 * @return string[]

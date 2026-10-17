@@ -10,13 +10,18 @@
  * the plugin never silently deletes hiring records. The opt-in never deletes
  * the site's own content; the one page it touches is the careers page the
  * setup wizard created, which goes to the Trash: see
- * {@see vakanssi_uninstall_current_site()}.
+ * {@see vakanssi_uninstall_clean_site()}.
+ *
+ * None of that happens while ANOTHER copy of Vakanssi is still installed: see
+ * the check below. The data belongs to the site, not to one copy's folder.
  *
  * The manifest of what the plugin stores lives in
  * {@see \Vakanssi\Core\Uninstall\Inventory}, which
  * `tests/Integration/UninstallCleanupTest.php` checks against a scan of the
  * source tree, so a newly added option or meta key fails a test rather than
- * leaking onto user sites.
+ * leaking onto user sites. The procedures themselves live in
+ * `src/Core/Uninstall/procedures.php`; this file declares no functions, so it
+ * can run twice in one request (see there).
  *
  * On multisite WordPress runs this file exactly ONCE, in the context of whichever
  * site the delete happened from — so a naive single-site cleanup leaves every
@@ -35,305 +40,130 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 	exit;
 }
 
-require_once __DIR__ . '/src/Support/Autoloader.php';
+/*
+ * Another copy of Vakanssi is still installed: leave everything alone.
+ *
+ * A site can hold two copies at once: another build of the plugin installed in
+ * its own folder next to `vakanssi/` (and deactivating it), or a folder the
+ * owner renamed. All copies share one set of options, roles, capabilities,
+ * tables and CV files. Deleting the inactive copy runs THIS file, and cleaning
+ * up here would strip the settings, staff roles and capabilities (with the
+ * purge opt-in, every candidate record and CV) from the copy that is still in
+ * use. So when another copy exists, this returns before touching anything:
+ * options, roles, capabilities, scheduled events, transients, user
+ * preferences, tables, files and posts. Whichever copy is deleted last finds
+ * no other copy and does the full cleanup, honouring the purge opt-in as
+ * usual, in whatever order the copies are deleted.
+ *
+ * "Another copy" is either of:
+ *
+ * - A copy running in this request (VAKANSSI_PLUGIN_FILE outside this folder)
+ *   whose main file still exists: the active copy when the inactive one is
+ *   deleted from Plugins. It also covers a copy loaded some other way, such
+ *   as from a must-use loader. A running copy whose file is gone was deleted
+ *   earlier in this same request (`wp plugin uninstall --deactivate` removes
+ *   the active copy first when it is named first), so it no longer counts:
+ *   it will not be there on the next request, and counting it left the last
+ *   copy skipping the cleanup and the purge for good.
+ * - Any other installed plugin whose header says it is Vakanssi: Text Domain
+ *   `vakanssi`, OR a Plugin Name that starts with the word "Vakanssi". Either
+ *   alone is enough, whatever the folder is called: a false match only leaves
+ *   cleanup for later, a missed one destroys data a running copy needs. The
+ *   folder name is never used, because folders get renamed.
+ *   A plugin whose main file is gone does not count (validate_plugin() checks
+ *   the file): WordPress deletes several selected plugins one by one in the
+ *   same request, and get_plugins() keeps listing a folder it already removed.
+ *
+ * This copy is told apart from the others by its own folder, from
+ * plugin_basename( __FILE__ ), never by WP_UNINSTALL_PLUGIN: when several
+ * plugins are deleted together that constant keeps the FIRST plugin's name
+ * (WordPress defines it once per request). uninstall_plugin() registers the
+ * plugin's real path before including this file, so a symlinked folder still
+ * resolves to its own name.
+ *
+ * Multisite: plugins are installed once for the whole network, and deleting is
+ * a network action. A copy in the network's plugins folder can be used by any
+ * site, whether it is network-active, active on one site or not active at all
+ * (any site admin may activate it tomorrow), so the same check skips the
+ * cleanup of EVERY site and of the network-level leftovers. Looking at which
+ * sites have it active would wipe the data a site is about to need.
+ *
+ * Nothing is recorded when the cleanup is skipped. This runs inside the delete
+ * request, which has no screen to show a notice on, and writing an option to
+ * report it would leave behind the very kind of row uninstall exists to remove.
+ * The visible result is the right one: the copy still installed keeps working
+ * with its settings and data. This runs before this copy loads any of its own
+ * files: a copy running in this request has already declared the same classes
+ * and functions, so loading ours first was itself a fatal.
+ *
+ * The same holds when this copy goes on to clean up after a running copy that
+ * was deleted earlier in the request: that copy's autoloader class, helper
+ * functions and any classes it loaded stay declared. So when a main file was
+ * loaded in this request (VAKANSSI_PLUGIN_FILE is defined: vakanssi.php
+ * declares the autoloader class and the helpers right after its constants,
+ * which tests/Unit/DoubleLoadGuardTest.php pins), the autoloader and helpers
+ * are not loaded again; this copy only registers its own autoloader. Classes
+ * the gone copy had not loaded still come from this copy: its autoloader
+ * skips files that are gone (Autoloader::load_class() checks is_readable()),
+ * and this copy's autoloader, registered after it, finds them. The loaded
+ * copy may also be this one (wp-cli deactivates and uninstalls an active
+ * plugin in one request), where loading the same files again was a no-op.
+ *
+ * Of the copies of THIS version deleted in one request, only the last loads
+ * the procedures file: every earlier one returned above, because the last
+ * one was still installed. A copy of an older release does not check, and
+ * its uninstall.php declares vakanssi_uninstall_current_site() and
+ * vakanssi_uninstall_network() itself (every release up to 1.0.1). So the
+ * procedures file uses names no release ever declared, and the last copy can
+ * clean up after an old copy that ran in the same request without a "Cannot
+ * redeclare" fatal (tests/Unit/UninstallLegacyNamesTest.php keeps it so).
+ */
+$vakanssi_other_copy = '';
+
+if ( defined( 'VAKANSSI_PLUGIN_FILE' ) && is_file( VAKANSSI_PLUGIN_FILE ) && realpath( dirname( VAKANSSI_PLUGIN_FILE ) ) !== realpath( __DIR__ ) ) {
+	$vakanssi_other_copy = (string) VAKANSSI_PLUGIN_FILE;
+}
+
+if ( '' === $vakanssi_other_copy ) {
+	require_once ABSPATH . 'wp-admin/includes/plugin.php';
+
+	$vakanssi_this_folder = dirname( plugin_basename( __FILE__ ) );
+
+	foreach ( get_plugins() as $vakanssi_basename => $vakanssi_header ) {
+		$vakanssi_text_domain = isset( $vakanssi_header['TextDomain'] ) ? strtolower( trim( (string) $vakanssi_header['TextDomain'] ) ) : '';
+		$vakanssi_name        = isset( $vakanssi_header['Name'] ) ? trim( (string) $vakanssi_header['Name'] ) : '';
+
+		if ( 'vakanssi' !== $vakanssi_text_domain && 1 !== preg_match( '/^vakanssi\b/i', $vakanssi_name ) ) {
+			continue;
+		}
+
+		if ( dirname( $vakanssi_basename ) !== $vakanssi_this_folder && ! is_wp_error( validate_plugin( $vakanssi_basename ) ) ) {
+			$vakanssi_other_copy = $vakanssi_basename;
+			break;
+		}
+	}
+}
+
+if ( '' !== $vakanssi_other_copy ) {
+	return;
+}
+
+if ( ! defined( 'VAKANSSI_PLUGIN_FILE' ) ) {
+	require_once __DIR__ . '/src/Support/Autoloader.php';
+	require_once __DIR__ . '/src/Support/helpers.php';
+}
 ( new \Vakanssi\Support\Autoloader( 'Vakanssi\\', __DIR__ . '/src/' ) )->register();
-require_once __DIR__ . '/src/Support/helpers.php';
+require_once __DIR__ . '/src/Core/Uninstall/procedures.php';
 
-/**
- * Remove everything this plugin owns on the CURRENT site.
- *
- * Safe to call repeatedly and safe to call inside switch_to_blog().
- *
- * ## What `purge_on_uninstall` covers, and what it deliberately does not
- *
- * The opt-in means "delete everything Vakanssi owns". That is candidate and
- * application records, the stored CV files, and the plugin's own metadata on
- * WordPress objects (the `_vakanssi_*` job fields, the location terms' country
- * codes).
- *
- * It does NOT delete the site's own WordPress content. Job posts stay
- * published, and the `vakanssi_department` / `vakanssi_location` terms stay in
- * place. The single exception is a page the plugin itself created: the careers
- * page the setup wizard made (its `_vakanssi_created_page` mark holds its own
- * ID) moves to the Trash, where it can still be restored. A careers page the
- * owner picked from their own pages carries no mark, and a duplicate of the
- * wizard's page carries a copied mark naming another ID; neither is touched.
- * Jobs are
- * ordinary posts: linked from menus, embedded in pages, indexed by search
- * engines, and there is no undo for deleting them. A settings checkbox is not
- * informed consent for removing a customer's published pages, and job listings
- * hold no candidate PII, so deleting them serves none of the reason the opt-in
- * exists. Everything Vakanssi-owned goes; the site's own content is left for
- * the site owner to remove deliberately, the same way any other content is.
- *
- * Plugin bookkeeping with no user value at all — options, transients, user
- * interface preferences, scheduled events, roles and capabilities — is removed
- * unconditionally, whether or not the purge opt-in is set.
- *
- * @return void
- */
-function vakanssi_uninstall_current_site() {
-	global $wpdb;
-
-	// Remove custom roles and strip the plugin's capabilities from administrators.
-	// Under switch_to_blog() this operates on the switched site's role option,
-	// because WP_Roles re-reads its option for the current site after a switch.
-	( new \Vakanssi\Security\Roles( new \Vakanssi\Security\Capabilities() ) )->uninstall();
-
-	// Unschedule this site's recurring events. Deactivation normally clears
-	// these and WordPress deactivates before it deletes, but uninstall must not
-	// rely on that: Deactivator deliberately skips walking every site of a large
-	// network, and delete_plugins() also runs against a plugin that was already
-	// inactive. An orphan schedule is inert (no callback is registered once the
-	// files are gone) but it stays in the cron array forever.
-	//
-	// wp_unschedule_hook() because a hook holds a separate event per ARGUMENT
-	// signature: the retention and expiry catch-up chains schedule themselves as
-	// `array( $chain )`, which `wp_next_scheduled( $hook )` cannot see at all
-	// (WordPress keys events by md5(serialize($args))). The loop this replaces
-	// walked straight past every one of them. Same fix, same reason, as
-	// Deactivator::clear_cron().
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::cron_hooks() as $vakanssi_cron_hook ) {
-		wp_unschedule_hook( $vakanssi_cron_hook );
-	}
-
-	// Determine whether THIS site's owner opted into a full data purge. Each site
-	// on a network decides for itself; one site's opt-in must never destroy
-	// another site's candidate records or CVs.
-	$settings = (array) get_option( 'vakanssi_settings', array() );
-
-	if ( ! empty( $settings['purge_on_uninstall'] ) ) {
-		// Recursively delete the protected storage directory. The deletion is hardened
-		// inside ProtectedStorage (ownership sentinel + realpath/root containment +
-		// symlink rejection) so a hostile base_dir filter can't target an arbitrary
-		// directory. On multisite base_dir() is this site's own `site-<id>` folder,
-		// so only this site's CVs are removed. It also deletes this site's CVs in
-		// a previous storage folder (the location changed), file by file from the
-		// names in the files table, so it runs BEFORE the tables are dropped.
-		// A storage failure must never stop the tables (candidate records)
-		// from being dropped below.
-		try {
-			( new \Vakanssi\Security\ProtectedStorage() )->delete_storage();
-		} catch ( \Throwable $vakanssi_storage_error ) {
-			unset( $vakanssi_storage_error );
-		}
-
-		// Drop this site's custom tables.
-		( new \Vakanssi\Database\Migrator() )->drop_all();
-
-		// The one piece of content the purge removes: the careers page the
-		// setup wizard created for this site, whose _vakanssi_created_page mark
-		// holds its own ID. It goes to the Trash, where the owner can still
-		// restore it. A page the owner picked from their own pages has no mark,
-		// and a duplicate of the wizard's page carries a copied mark naming
-		// another ID; neither is touched. Read before the meta sweep below
-		// removes the mark.
-		$vakanssi_careers_page = (int) vakanssi_option( 'careers_page_id', 0 );
-		if ( $vakanssi_careers_page > 0
-			&& 'page' === get_post_type( $vakanssi_careers_page )
-			&& (string) get_post_meta( $vakanssi_careers_page, \Vakanssi\Core\Uninstall\Inventory::CREATED_PAGE_META, true ) === (string) $vakanssi_careers_page ) {
-			wp_trash_post( $vakanssi_careers_page );
-		}
-
-		// The plugin's metadata on the site's own objects: every `_vakanssi_*`
-		// job field (salary, location, closing date, the hiring manager's
-		// notification address, any per-job question set, the importer's
-		// provenance markers) and the country code on location terms. The posts
-		// and terms themselves are content and stay; see the note above.
-		//
-		// Keys are collected first and deleted through delete_metadata(), not
-		// with one prefix DELETE, so an external object cache drops its cached
-		// copies too. A bare SQL delete leaves a persistent cache serving meta
-		// for rows that no longer exist.
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named post meta.
-		$vakanssi_post_meta_keys = $wpdb->get_col(
-			$wpdb->prepare(
-				'SELECT DISTINCT meta_key FROM %i WHERE meta_key LIKE %s',
-				$wpdb->postmeta,
-				$wpdb->esc_like( \Vakanssi\Core\Uninstall\Inventory::post_meta_prefix() ) . '%'
-			)
-		);
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-		foreach ( $vakanssi_post_meta_keys as $vakanssi_meta_key ) {
-			delete_metadata( 'post', 0, $vakanssi_meta_key, '', true );
-		}
-
-		foreach ( \Vakanssi\Core\Uninstall\Inventory::term_meta_keys() as $vakanssi_meta_key ) {
-			delete_metadata( 'term', 0, $vakanssi_meta_key, '', true );
-		}
-	}
-
-	// Per-user interface state: the plugin's own saved views and dismissed
-	// notices, plus the screen state WordPress core created for the job post
-	// type (collapsed meta boxes, editor layout, hidden list columns). Removed
-	// unconditionally — it is preference cruft with no content value, and it
-	// survived every previous uninstall.
-	//
-	// User meta is a GLOBAL table, but the blog-prefixed spellings that
-	// update_user_option() writes are per site, so this runs inside the per-site
-	// walk. Deleting a key that is already gone is a no-op, so repeating the
-	// unprefixed sweep once per site is harmless.
-	$vakanssi_user_meta_keys = \Vakanssi\Core\Uninstall\Inventory::user_meta_keys();
-
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::post_type_screen_meta_keys() as $vakanssi_screen_key ) {
-		$vakanssi_user_meta_keys[] = $vakanssi_screen_key;
-		$vakanssi_user_meta_keys[] = $wpdb->get_blog_prefix() . $vakanssi_screen_key;
-	}
-
-	foreach ( array_unique( $vakanssi_user_meta_keys ) as $vakanssi_meta_key ) {
-		delete_metadata( 'user', 0, $vakanssi_meta_key, '', true );
-	}
-
-	// Always remove the plugin's own options. The list (and the dynamic-name
-	// prefixes below) live in Inventory so this file and the test that polices
-	// it read from one place; see that class for why they are literals.
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::options() as $option ) {
-		delete_option( $option );
-	}
-
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::option_prefixes() as $prefix ) {
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named options.
-		$prefixed = $wpdb->get_col(
-			$wpdb->prepare(
-				'SELECT option_name FROM %i WHERE option_name LIKE %s',
-				$wpdb->options,
-				$wpdb->esc_like( $prefix ) . '%'
-			)
-		);
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-		foreach ( $prefixed as $option ) {
-			delete_option( $option );
-		}
-	}
-
-	// Transients. The public apply intake's rate limiter keys its transients by a
-	// hash of the client IP (`vakanssi_intake_<md5>`, `vakanssi_intake_att_<md5>`,
-	// plus the global `vakanssi_intake_burst` — see Modules\Intake\SpamGuard), so no
-	// named list can ever reach them and a real uninstall left them behind along
-	// with their `_timeout_` twins. They are option rows, but must be removed via
-	// delete_transient() so an external object cache drops its cached copy too —
-	// the timeout twin goes with them.
-	//
-	// SITE transients are deliberately NOT handled here: on multisite they live in
-	// `wp_sitemeta`, not in any site's options table, so a per-site sweep can never
-	// reach them. {@see vakanssi_uninstall_network()}.
-	$row_prefix = '_transient_';
-
-	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named transients.
-	$transient_rows = $wpdb->get_col(
-		$wpdb->prepare(
-			'SELECT option_name FROM %i WHERE option_name LIKE %s',
-			$wpdb->options,
-			$wpdb->esc_like( $row_prefix . 'vakanssi_' ) . '%'
-		)
-	);
-	// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-	foreach ( $transient_rows as $row ) {
-		delete_transient( substr( $row, strlen( $row_prefix ) ) );
-	}
-
-	// Timeout rows whose value row was already gone (an expired transient leaves
-	// the pair only partly cleaned) are not reachable through the deleter above,
-	// so sweep the leftovers directly.
-	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named transients.
-	$timeout_rows = $wpdb->get_col(
-		$wpdb->prepare(
-			'SELECT option_name FROM %i WHERE option_name LIKE %s',
-			$wpdb->options,
-			$wpdb->esc_like( $row_prefix . 'timeout_vakanssi_' ) . '%'
-		)
-	);
-	// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-	foreach ( $timeout_rows as $row ) {
-		delete_option( $row );
-	}
-
-	// On single-site installs site transients ARE option rows, so the same sweep
-	// applies. On multisite they are handled once at network level instead.
-	if ( ! is_multisite() ) {
-		$site_prefix = '_site_transient_';
-
-		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named transients.
-		$site_rows     = $wpdb->get_col(
-			$wpdb->prepare(
-				'SELECT option_name FROM %i WHERE option_name LIKE %s',
-				$wpdb->options,
-				$wpdb->esc_like( $site_prefix . 'vakanssi_' ) . '%'
-			)
-		);
-		$site_timeouts = $wpdb->get_col(
-			$wpdb->prepare(
-				'SELECT option_name FROM %i WHERE option_name LIKE %s',
-				$wpdb->options,
-				$wpdb->esc_like( $site_prefix . 'timeout_vakanssi_' ) . '%'
-			)
-		);
-		// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-		foreach ( $site_rows as $row ) {
-			delete_site_transient( substr( $row, strlen( $site_prefix ) ) );
-		}
-		foreach ( $site_timeouts as $row ) {
-			delete_option( $row );
-		}
-	}
-}
-
-/**
- * Remove the network-level leftovers that no per-site sweep can reach.
- *
- * On multisite `set_site_transient()` writes to `wp_sitemeta`, so the previous
- * `wp_options`-only sweep never removed them.
- *
- * @return void
- */
-function vakanssi_uninstall_network() {
-	global $wpdb;
-
-	$prefix = '_site_transient_';
-
-	// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named network transients.
-	$rows = $wpdb->get_col(
-		$wpdb->prepare(
-			'SELECT meta_key FROM %i WHERE site_id = %d AND meta_key LIKE %s',
-			$wpdb->sitemeta,
-			get_current_network_id(),
-			$wpdb->esc_like( $prefix . 'vakanssi_' ) . '%'
-		)
-	);
-
-	$timeouts = $wpdb->get_col(
-		$wpdb->prepare(
-			'SELECT meta_key FROM %i WHERE site_id = %d AND meta_key LIKE %s',
-			$wpdb->sitemeta,
-			get_current_network_id(),
-			$wpdb->esc_like( $prefix . 'timeout_vakanssi_' ) . '%'
-		)
-	);
-	// phpcs:enable WordPress.DB.DirectDatabaseQuery
-
-	foreach ( $rows as $row ) {
-		delete_site_transient( substr( $row, strlen( $prefix ) ) );
-	}
-
-	// Timeout twins whose value row was already gone.
-	foreach ( $timeouts as $row ) {
-		delete_site_option( $row );
-	}
-}
 
 if ( ! is_multisite() ) {
-	vakanssi_uninstall_current_site();
+	vakanssi_uninstall_clean_site();
 	return;
 }
 
 // Multisite: clean EVERY site on EVERY network, paginated so a large network
 // does not build one huge array. Each site's own purge_on_uninstall setting is
-// honoured inside vakanssi_uninstall_current_site().
+// honoured inside vakanssi_uninstall_clean_site().
 foreach ( get_networks( array( 'fields' => 'ids' ) ) as $vakanssi_network_id ) {
 	$vakanssi_offset = 0;
 
@@ -351,7 +181,7 @@ foreach ( get_networks( array( 'fields' => 'ids' ) ) as $vakanssi_network_id ) {
 
 		foreach ( $vakanssi_site_ids as $vakanssi_site_id ) {
 			switch_to_blog( $vakanssi_site_id );
-			vakanssi_uninstall_current_site();
+			vakanssi_uninstall_clean_site();
 			restore_current_blog();
 		}
 
@@ -359,4 +189,4 @@ foreach ( get_networks( array( 'fields' => 'ids' ) ) as $vakanssi_network_id ) {
 	} while ( 100 === $vakanssi_batch_size );
 }
 
-vakanssi_uninstall_network();
+vakanssi_uninstall_clean_network();

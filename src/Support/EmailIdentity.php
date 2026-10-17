@@ -80,4 +80,34 @@ final class EmailIdentity {
 		 */
 		return (string) apply_filters( 'vakanssi/candidate/email_identity', $normalized, $email );
 	}
+
+	/**
+	 * Whether a stored text holds this exact address, not a longer one that
+	 * contains it: `ann@company.com` is in `"email":"ann@company.com"` and in
+	 * `<mailto:ann@company.com|...>`, but not in `joann@company.com` or
+	 * `ann@company.com.au`. Case-insensitive, like the `LIKE` that finds the
+	 * candidate rows, and byte-wise, so text that is not valid UTF-8 is still
+	 * searched.
+	 *
+	 * A stored address holds only ASCII and never a backslash
+	 * (`sanitize_email()` strips both), so a JSON escape just before it
+	 * (`\u201c` for a curly quote, `\n`, `\t`) ends whatever came before,
+	 * even though it ends in a letter or digit; so does a hyphen after a
+	 * `\uXXXX` escape (`\u05dc-ann@`, a Hebrew prefix).
+	 *
+	 * @param string $text  Stored text, such as a JSON payload.
+	 * @param string $email The address being erased.
+	 * @return bool
+	 */
+	public static function appears_in( $text, $email ) {
+		$email = trim( (string) $email );
+		if ( '' === $email ) {
+			return false;
+		}
+
+		$before = '(?:(?<![A-Za-z0-9_.+\-])|(?<=\\\\u[0-9a-fA-F]{4})|(?<=\\\\u[0-9a-fA-F]{4}-)|(?<=\\\\[nrtbf]))';
+		$after  = '(?![A-Za-z0-9_\-]|\.[A-Za-z0-9])';
+
+		return 1 === preg_match( '/' . $before . preg_quote( $email, '/' ) . $after . '/i', (string) $text );
+	}
 }

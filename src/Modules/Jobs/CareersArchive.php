@@ -234,7 +234,7 @@ class CareersArchive {
 
 		// Every shortcode and block that enqueues `vakanssi-careers` while it
 		// renders. Miss one here and that surface keeps the flash.
-		foreach ( array( 'vakanssi_jobs', 'vakanssi_job_apply', 'vakanssi_job_details' ) as $tag ) {
+		foreach ( array( 'vakanssi_jobs', 'vakanssi_divi_jobs', 'vakanssi_job_apply', 'vakanssi_job_details' ) as $tag ) {
 			if ( has_shortcode( $post->post_content, $tag ) ) {
 				return true;
 			}

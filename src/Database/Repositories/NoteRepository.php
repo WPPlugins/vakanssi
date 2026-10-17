@@ -65,6 +65,27 @@ class NoteRepository extends Repository {
 	}
 
 	/**
+	 * Rewrite a note's body only if neither the body nor the mention list changed
+	 * since the caller read them. Both are compared as BINARY: the column
+	 * collation is case- and accent-insensitive, so a plain comparison would take
+	 * "ask" for "ASK" and overwrite a concurrent edit that only changed case.
+	 * The mention list is not written, only checked.
+	 *
+	 * @param int    $id               Note id.
+	 * @param string $body             New body.
+	 * @param string $expected_body    Body the caller read.
+	 * @param string $expected_mention Mention list (JSON) the caller read.
+	 * @return int Rows affected: 1 on success, 0 when the note changed meanwhile.
+	 */
+	public function claim_body_rewrite( $id, $body, $expected_body, $expected_mention ) {
+		global $wpdb;
+
+		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_notes; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+			$wpdb->prepare( 'UPDATE %i SET body = %s WHERE id = %d AND BINARY body = %s AND BINARY mentions = %s', array( $this->full_table(), (string) $body, (int) $id, (string) $expected_body, (string) $expected_mention ) )
+		);
+	}
+
+	/**
 	 * All notes for an application, newest first.
 	 *
 	 * @param int $application_id Application id.

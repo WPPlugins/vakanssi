@@ -385,6 +385,14 @@ class RetentionService {
 		// still pending — see the scrub above), so it always drops out of this
 		// count once processed; nothing here depends on retention_until at all.
 		foreach ( array_keys( $candidate_ids ) as $candidate_id ) {
+			// Captured BEFORE the blanking UPDATE below, so it can still be used
+			// afterwards to clear stored copies of the same address, mirroring
+			// what the manual erasure path (PrivacyEraser) does. Read with a raw
+			// SELECT (only the one column needed) rather than
+			// CandidateRepository::find()'s `SELECT *`.
+			$email = (string) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+				$wpdb->prepare( 'SELECT email FROM %i WHERE id = %d', array( $candidates, $candidate_id ) )
+			);
 
 			// "Has no live application" is the PRECONDITION of the blanking, so
 			// it is bound inside the write rather than read first and acted on
@@ -432,9 +440,22 @@ class RetentionService {
 				// PII-adjacent, so it must be cleared too.
 				( new CandidateRepository() )->set_meta( $candidate_id, array_fill_keys( CandidateRepository::META_KEYS, '' ) );
 
+				// The candidate's rows in plugin tables no application cascade
+				// reaches, and stored copies of their details. See
+				// AdditionalRecords.
+				// A failure is not retried here (the candidate is already
+				// blanked), so it is recorded: ids only, no personal data.
+				if ( ! ( new AdditionalRecords() )->clear_candidate( $candidate_id, $email ) ) {
+					$this->audit->log( 'candidate', $candidate_id, 'candidate_leftovers_retained', array() );
+				}
+
 				$this->audit->log( 'candidate', $candidate_id, 'candidate_anonymized', array() );
 			}
 		}
+
+		// Once per run: clear stored copies of applicant details past their
+		// hold. See AdditionalRecords::clear_old_copies().
+		( new AdditionalRecords() )->clear_old_copies();
 
 		if ( $held_for_storage > 0 ) {
 			$this->audit->log( 'system', 0, 'retention_held_storage_invalid', array( 'count' => $held_for_storage ) );

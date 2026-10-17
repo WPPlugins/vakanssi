@@ -9,6 +9,7 @@ namespace Vakanssi\Modules\Core;
 
 use Vakanssi\Admin\HiringWorkspace;
 use Vakanssi\Admin\SharedAdminAssets;
+use Vakanssi\Admin\StoredSettingNotices;
 use Vakanssi\Core\Container;
 use Vakanssi\Core\LegacyCleanup;
 use Vakanssi\Core\Modules\AbstractModule;
@@ -74,6 +75,11 @@ final class CoreModule extends AbstractModule {
 		// The shared vakanssi.api / vakanssi.ui seam every conflict-safe island
 		// depends on (register-only; see SharedAdminAssets's own doc comment).
 		( new SharedAdminAssets() )->register();
+
+		// Warn admins when a stored setting is not in effect on this site
+		// (an anti-spam provider it cannot run, a visibility setting nothing
+		// enforces), so the site's real behaviour is never silent.
+		( new StoredSettingNotices() )->register();
 
 		// Land hiring-only staff (a Vakanssi role and nothing more) in Hiring HQ
 		// at login and quiet the generic WordPress dashboard for them, so the

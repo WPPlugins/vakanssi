@@ -206,6 +206,7 @@ class DownloadEndpoint {
 		$name    = '' !== $row['filename'] ? $row['filename'] : ( 'cv-' . (int) $row['id'] );
 
 		nocache_headers();
+		\Vakanssi\Support\PageCache::bypass();
 		header( 'Content-Type: ' . $mime );
 		header( 'Content-Disposition: ' . self::disposition_header( $mime, $requested, $name ) );
 		header( 'Content-Length: ' . (string) filesize( $path ) );

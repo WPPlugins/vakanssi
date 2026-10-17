@@ -240,6 +240,6 @@ class CareersPageCanonical {
 			return false;
 		}
 
-		return has_shortcode( $post->post_content, 'vakanssi_jobs' ) || has_block( 'vakanssi/jobs', $post );
+		return has_shortcode( $post->post_content, 'vakanssi_jobs' ) || has_shortcode( $post->post_content, 'vakanssi_divi_jobs' ) || has_block( 'vakanssi/jobs', $post );
 	}
 }

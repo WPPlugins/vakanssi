@@ -152,6 +152,28 @@ class Shortcodes {
 	}
 
 	/**
+	 * Normalise a yes/no shortcode attribute to 'true' or 'false'.
+	 *
+	 * Accepts the builder spellings on/off and yes/no and 0/1 besides true/false;
+	 * anything else is left for wp_validate_boolean() as before.
+	 *
+	 * @param mixed $value    Raw attribute.
+	 * @param mixed $fallback Returned unchanged when the value is none of those.
+	 * @return mixed
+	 */
+	private static function switch_to_bool_string( $value, $fallback ) {
+		$v = is_string( $value ) ? strtolower( trim( $value ) ) : '';
+		if ( in_array( $v, array( 'off', 'no', '0' ), true ) ) {
+			return 'false';
+		}
+		if ( in_array( $v, array( 'on', 'yes', '1' ), true ) ) {
+			return 'true';
+		}
+
+		return $fallback;
+	}
+
+	/**
 	 * Build the jobs board markup, unescaped as a whole.
 	 *
 	 * Every value inside is escaped as it is built, but the result carries
@@ -188,6 +210,14 @@ class Shortcodes {
 			$atts,
 			'vakanssi_jobs'
 		);
+
+		// Page builders save yes/no switches as on/off, and the builder module
+		// writes only the values that differ from its defaults, so an "off" is
+		// exactly what a saved layout carries. wp_validate_boolean() reads only
+		// "false" as false, which made "off" and "no" mean ON.
+		foreach ( array( 'paginate', 'show_location', 'show_type', 'show_workplace', 'include_expired' ) as $switch ) {
+			$atts[ $switch ] = self::switch_to_bool_string( $atts[ $switch ], $atts[ $switch ] );
+		}
 
 		// Resolve the Apply control once, not per row: unset means "follow the
 		// site setting", an explicit value overrides it. Normalising here also

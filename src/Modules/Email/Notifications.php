@@ -400,12 +400,11 @@ class Notifications {
 		// message under.
 		$context = $this->context_from_records( $application, $candidate, (int) $application['stage_id'], (int) $application_id, 'custom' );
 
-		// The candidate's own contact details are theirs, so they resolve. The two
-		// STAFF_ONLY_TAGS stay empty: render_custom_*() scrubs them anyway, because
-		// this message is composed by staff but ADDRESSED to the candidate, and a
-		// wp-admin deep link must never reach one.
-		$context['candidate_email'] = sanitize_email( (string) $candidate['email'] );
-		$context['candidate_phone'] = (string) ( $candidate['phone'] ?? '' );
+		// The candidate's own contact details are already in the context (see
+		// context_from_records()). The two STAFF_ONLY_TAGS stay empty:
+		// render_custom_*() scrubs them anyway, because this message is composed
+		// by staff but ADDRESSED to the candidate, and a wp-admin deep link must
+		// never reach one.
 
 		// The recruiter's own words are their own words, but the shell around them
 		// (the branded wrapper, its footer, the RTL direction) is rendered here,
@@ -792,13 +791,22 @@ class Notifications {
 		$job   = ! empty( $application['job_title'] ) ? $application['job_title'] : get_the_title( (int) $application['job_id'] );
 		$stage = $this->stages->find( $stage_id );
 
+		// The candidate's own contact details go in BEFORE the placeholders filter
+		// runs, so a callback sees them and can override them, as it already can
+		// in the other context builder. The Emails screen advertises both
+		// tags for every template and this builder serves the Rejection and Offer
+		// sends, so leaving them empty mailed the candidate a blank gap. They are
+		// the recipient's own details (not STAFF_ONLY_TAGS), so any template may
+		// use them.
 		return $this->context(
 			(string) $candidate['first_name'],
 			(string) $candidate['last_name'],
 			(string) $job,
 			$stage ? (string) $stage['name'] : '',
 			(int) $application_id,
-			(string) $template_key
+			(string) $template_key,
+			sanitize_email( (string) ( $candidate['email'] ?? '' ) ),
+			(string) ( $candidate['phone'] ?? '' )
 		);
 	}
 
@@ -813,9 +821,11 @@ class Notifications {
 	 *                               {@see context_from_data()}.
 	 * @param string $template_key   The template this context is being built
 	 *                               for — see {@see context_from_data()}.
+	 * @param string $email          The candidate's email, when the caller has the record.
+	 * @param string $phone          The candidate's phone, when the caller has the record.
 	 * @return array<string, string>
 	 */
-	private function context( $first, $last, $job, $stage, $application_id = 0, $template_key = '' ) {
+	private function context( $first, $last, $job, $stage, $application_id = 0, $template_key = '', $email = '', $phone = '' ) {
 		$company = (string) vakanssi_setting( 'company_name', '' );
 		if ( '' === $company ) {
 			$company = get_bloginfo( 'name' );
@@ -831,7 +841,8 @@ class Notifications {
 			'stage'           => $stage,
 			'site_name'       => get_bloginfo( 'name' ),
 			// Every remaining tag the Emails settings screen advertises, declared
-			// here even though only the staff paths fill them in.
+			// here; context_from_records() passes the candidate's contact details
+			// in, and the staff paths fill all four in.
 			//
 			// `merge()` is strtr(), which leaves a tag it was not given completely
 			// alone, and `scrub_staff_tags()` can only blank a key that EXISTS. So
@@ -844,8 +855,8 @@ class Notifications {
 			// nothing, and the two STAFF_ONLY_TAGS are still blanked for every
 			// candidate-facing template by scrub_staff_tags(). recruiter_context()
 			// overwrites all four for the staff paths that are allowed them.
-			'candidate_email' => '',
-			'candidate_phone' => '',
+			'candidate_email' => (string) $email,
+			'candidate_phone' => (string) $phone,
 			'source'          => '',
 			'application_url' => '',
 		);
@@ -862,10 +873,14 @@ class Notifications {
 		 * Those four keys (`application_url`, `candidate_email`, `candidate_phone`,
 		 * `source`) are always PRESENT in the context a callback receives, because
 		 * every tag the settings screen advertises is declared above, but on the
-		 * `on_created()` and `resend()` paths they are still empty at this point:
-		 * this filter runs BEFORE {@see recruiter_context()} fills them in, so a
-		 * value a callback sets for any of the four is silently overwritten by that
-		 * later merge.
+		 * `on_created()` path they are still empty at this point, and on `resend()`
+		 * `application_url` and `source` are, while `candidate_email` and
+		 * `candidate_phone` already hold the candidate's real values when the
+		 * application has a candidate record. Either way this filter runs BEFORE
+		 * {@see recruiter_context()} fills the four in, so a value a callback sets
+		 * for any of them on those two paths is silently overwritten by that later
+		 * merge. On the stage-change and custom-message paths the two contact tags
+		 * are real when the callback runs and its override stands.
 		 *
 		 * @since 0.32.0
 		 *

@@ -33,6 +33,13 @@ class Mailer {
 	private $log;
 
 	/**
+	 * The transport's error text from the last dispatch() call, if wp_mail reported one.
+	 *
+	 * @var string
+	 */
+	private static $last_failure = '';
+
+	/**
 	 * Constructor.
 	 *
 	 * @param EmailTemplates|null  $templates Templates.
@@ -199,7 +206,7 @@ class Mailer {
 
 		$update = array(
 			'status'  => $ok ? 'sent' : 'failed',
-			'error'   => $ok ? null : 'wp_mail returned false',
+			'error'   => $ok ? null : self::failure_text(),
 			'sent_at' => $ok ? current_time( 'mysql', true ) : null,
 		);
 		if ( ! $ok ) {
@@ -227,7 +234,7 @@ class Mailer {
 			 * @param string $error          Error string logged for this failure.
 			 * @param int    $application_id Application id.
 			 */
-			do_action( 'vakanssi/email/failed', $key, $to, 'wp_mail returned false', (int) $application_id );
+			do_action( 'vakanssi/email/failed', $key, $to, (string) $update['error'], (int) $application_id );
 		}
 
 		/**
@@ -330,7 +337,7 @@ class Mailer {
 					'recipient'      => $to,
 					'subject'        => $subject,
 					'status'         => $ok ? 'sent' : 'failed',
-					'error'          => $ok ? null : 'wp_mail returned false',
+					'error'          => $ok ? null : self::failure_text(),
 					'sent_at'        => $ok ? current_time( 'mysql', true ) : null,
 				)
 			);
@@ -342,7 +349,7 @@ class Mailer {
 			 *
 			 * @since 0.32.0
 			 */
-			do_action( 'vakanssi/email/failed', (string) $template, $to, 'wp_mail returned false', (int) $application_id );
+			do_action( 'vakanssi/email/failed', (string) $template, $to, self::failure_text(), (int) $application_id );
 		}
 
 		/** This action documented in {@see send()}. */
@@ -611,14 +618,42 @@ class Mailer {
 
 		add_action( 'phpmailer_init', $inject );
 
+		// Scoped to this one wp_mail() call, like the phpmailer_init hook above,
+		// so a failure from another plugin's mail is never booked against ours.
+		self::$last_failure = '';
+		$capture            = static function ( $error ) {
+			if ( is_wp_error( $error ) ) {
+				self::$last_failure = trim( wp_strip_all_tags( $error->get_error_message() ) );
+			}
+		};
+		add_action( 'wp_mail_failed', $capture );
+
 		try {
 			return (bool) wp_mail( $to, $subject, $body, $headers );
 		} finally {
+			remove_action( 'wp_mail_failed', $capture );
 			// `finally` is safe here in a way it is not around a redirect: nothing
 			// in wp_mail() calls exit(). Leaving this hook registered would put an
 			// AltBody on every OTHER plugin's mail for the rest of the request.
 			remove_action( 'phpmailer_init', $inject );
 		}
+	}
+
+	/**
+	 * What to store in the log's `error` column for the send that just failed.
+	 *
+	 * The transport's own reason when it reported one (for example the SMTP
+	 * connection error), otherwise the generic fallback. Capped, because the
+	 * column is read back into the timeline.
+	 *
+	 * @return string
+	 */
+	private static function failure_text() {
+		if ( '' === self::$last_failure ) {
+			return 'wp_mail returned false';
+		}
+
+		return function_exists( 'mb_substr' ) ? mb_substr( self::$last_failure, 0, 500 ) : substr( self::$last_failure, 0, 500 );
 	}
 
 	/**

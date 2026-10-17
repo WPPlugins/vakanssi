@@ -159,6 +159,18 @@ class Admin {
 	}
 
 	/**
+	 * Visually hidden text telling a screen-reader user that a link opens a new tab.
+	 *
+	 * @return string Escaped markup for the end of a link's label.
+	 */
+	private static function new_tab_hint() {
+		return sprintf(
+			' <span class="screen-reader-text">%s</span>',
+			esc_html__( '(opens in a new tab)', 'vakanssi' )
+		);
+	}
+
+	/**
 	 * Add Documentation and Troubleshooting links to the plugin's row on the
 	 * Plugins screen, in the meta line under the description.
 	 *
@@ -172,14 +184,16 @@ class Admin {
 		}
 
 		$meta[] = sprintf(
-			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s%s</a>',
 			esc_url( vakanssi_docs_url() ),
-			esc_html__( 'Documentation', 'vakanssi' )
+			esc_html__( 'Documentation', 'vakanssi' ),
+			self::new_tab_hint()
 		);
 		$meta[] = sprintf(
-			'<a href="%s" target="_blank" rel="noopener noreferrer">%s</a>',
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s%s</a>',
 			esc_url( vakanssi_docs_url( 'help/troubleshooting' ) ),
-			esc_html__( 'Troubleshooting', 'vakanssi' )
+			esc_html__( 'Troubleshooting', 'vakanssi' ),
+			self::new_tab_hint()
 		);
 
 		return $meta;
@@ -190,7 +204,8 @@ class Admin {
 	 * the Activate/Deactivate action.
 	 *
 	 * @param mixed $links Existing action links (array of HTML strings).
-	 * @return mixed Links with a Settings link prepended.
+	 * @return mixed Links with a Settings link prepended (and, on the wordpress.org
+	 *               edition, a Pricing link appended).
 	 */
 	public function add_settings_action_link( $links ) {
 		if ( ! is_array( $links ) || ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
@@ -203,8 +218,56 @@ class Admin {
 			esc_html__( 'Settings', 'vakanssi' )
 		);
 		array_unshift( $links, $settings_link );
+		$links[] = sprintf(
+			'<a href="%s" target="_blank" rel="noopener noreferrer">%s%s</a>',
+			esc_url( self::PRICING_URL ),
+			esc_html__( 'Pricing', 'vakanssi' ),
+			self::new_tab_hint()
+		);
 
 		return $links;
+	}
+
+	/**
+	 * Where the separate plugin with more features is described: our own site,
+	 * with no tracking parameters.
+	 */
+	const PRICING_URL = 'https://vakanssi.com/#pricing';
+
+	/**
+	 * Render the one static line at the foot of the Settings screen that says a
+	 * separate plugin with more features exists. Not shown on any other screen,
+	 * not a notice, and nothing in this plugin is locked or limited by it.
+	 *
+	 * @return void
+	 */
+	private function render_more_features_line() {
+		?>
+		<p class="vakanssi-more-features">
+			<?php
+			echo wp_kses(
+				sprintf(
+					/* translators: %s: link to the Vakanssi pricing page. */
+					__( 'A separate plugin with more features is on the way. Everything here stays free. %s', 'vakanssi' ),
+					sprintf(
+						'<a href="%s" target="_blank" rel="noopener noreferrer">%s%s</a>',
+						esc_url( self::PRICING_URL ),
+						esc_html__( 'See what it adds', 'vakanssi' ),
+						self::new_tab_hint()
+					)
+				),
+				array(
+					'a'    => array(
+						'href'   => true,
+						'target' => true,
+						'rel'    => true,
+					),
+					'span' => array( 'class' => true ),
+				)
+			);
+			?>
+		</p>
+		<?php
 	}
 
 	/**
@@ -3770,6 +3833,7 @@ class Admin {
 					'icons'          => $tab_icons,
 				)
 			);
+			$this->render_more_features_line();
 			?>
 		</div>
 		<?php

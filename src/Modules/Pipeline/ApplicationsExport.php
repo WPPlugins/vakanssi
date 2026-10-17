@@ -80,7 +80,9 @@ final class ApplicationsExport {
 	public static function url() {
 		$args = array( 'action' => self::ACTION );
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only filter passthrough; the handler re-checks its own nonce.
-		foreach ( array( 'job', 'stage', 's' ) as $key ) {
+		// `candidate` is the person filter behind the drawer's "See all N
+		// applications": the screen applies it, so the export must too.
+		foreach ( array( 'job', 'stage', 's', 'candidate' ) as $key ) {
 			if ( isset( $_GET[ $key ] ) && '' !== $_GET[ $key ] ) {
 				// add_query_arg() does not encode values itself — pre-encode so
 				// reserved characters (e.g. "&" in a "R&D" search) survive intact
@@ -91,6 +93,27 @@ final class ApplicationsExport {
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		return wp_nonce_url( add_query_arg( $args, admin_url( 'admin-post.php' ) ), self::ACTION );
+	}
+
+	/**
+	 * The filters of the current export request: job, stage, search and
+	 * candidate, the same four {@see url()} carries from the list screen.
+	 *
+	 * Verifies the export nonce itself, so the `$_GET` reads below sit behind
+	 * their own check (and the handler's flow is: capability, then this).
+	 * Each value is unslashed and sanitized here.
+	 *
+	 * @return array{job: int, stage: int, search: string, candidate: int}
+	 */
+	public function request_filters() {
+		check_admin_referer( self::ACTION );
+
+		return array(
+			'job'       => isset( $_GET['job'] ) ? absint( wp_unslash( $_GET['job'] ) ) : 0,
+			'stage'     => isset( $_GET['stage'] ) ? absint( wp_unslash( $_GET['stage'] ) ) : 0,
+			'search'    => isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '',
+			'candidate' => isset( $_GET['candidate'] ) ? absint( wp_unslash( $_GET['candidate'] ) ) : 0,
+		);
 	}
 
 	/**
@@ -301,15 +324,7 @@ final class ApplicationsExport {
 			// error-rate alerting.
 			wp_die( esc_html__( 'You do not have permission.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
-		check_admin_referer( self::ACTION );
-
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- verified just above.
-		$args = array(
-			'job'    => isset( $_GET['job'] ) ? absint( wp_unslash( $_GET['job'] ) ) : 0,
-			'stage'  => isset( $_GET['stage'] ) ? absint( wp_unslash( $_GET['stage'] ) ) : 0,
-			'search' => isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '',
-		);
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+		$args = $this->request_filters();
 
 		CsvDownload::stream( 'vakanssi-applications-' . gmdate( 'Ymd-His' ) . '.csv', $this->stream_rows( $args ) );
 	}
