@@ -114,6 +114,23 @@
 		var openState = useState( false );
 		var whenState = useState( '' );
 
+		// A new time picked but not confirmed is unsaved work: closing the drawer
+		// or stepping to the next candidate would drop it without a word. Reported
+		// under its own key (one per row) because this control owns the state, and
+		// cleared on unmount, when the row goes away with it.
+		var dirtyKey = props.dirtyKey;
+		var report = props.setDirty;
+		var picked = val( openState ) && '' !== val( whenState );
+		useEffect( function () {
+			if ( report && dirtyKey ) { report( dirtyKey, picked ); }
+		} );
+		useEffect( function () {
+			return function () {
+				if ( report && dirtyKey ) { report( dirtyKey, false ); }
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps
+		}, [] );
+
 		if ( ! val( openState ) ) {
 			return el( Button, { variant: 'link', isSmall: true, isBusy: props.disabled, disabled: props.disabled, onClick: function () { set( openState )( true ); } }, __( 'Reschedule', 'vakanssi' ) );
 		}
@@ -226,7 +243,7 @@
 						? el( Button, { variant: 'link', isSmall: true, disabled: busy, onClick: function () { props.onEdit( iv ); } }, __( 'Edit', 'vakanssi' ) )
 						: null,
 					( settings.canSchedule && iv.can_reschedule )
-						? el( RescheduleControl, { key: 'reschedule', disabled: busy, onReschedule: function ( when ) { props.onReschedule( iv.id, when, iv.status ); } } )
+						? el( RescheduleControl, { key: 'reschedule', disabled: busy, setDirty: props.setDirty, dirtyKey: 'interviews-reschedule-' + iv.id, onReschedule: function ( when ) { props.onReschedule( iv.id, when, iv.status ); } } )
 						: null,
 					( settings.canSchedule && 'scheduled' === iv.status )
 						? el( Button, { variant: 'link', isSmall: true, isBusy: busy, disabled: busy, onClick: function () { props.onResend( iv.id ); } }, __( 'Resend invite', 'vakanssi' ) )
@@ -317,6 +334,51 @@
 
 		function set( s ) { return s[ 1 ]; }
 		function val( s ) { return s[ 0 ]; }
+
+		/**
+		 * The scheduling form's fields as one comparable value.
+		 *
+		 * The time is left out while editing: the edit form neither shows nor
+		 * sends it (rescheduling is its own control), so a value lingering in
+		 * that state is not something the operator could lose.
+		 *
+		 * @param {Object}  f       Field values.
+		 * @param {boolean} editing Whether the form is editing an existing interview.
+		 * @return {string} Snapshot.
+		 */
+		function formSnapshot( f, editing ) {
+			return JSON.stringify( [
+				f.type,
+				editing ? '' : f.when,
+				String( f.dur ),
+				f.mode,
+				f.loc,
+				f.notes,
+				Object.keys( f.people ).filter( function ( k ) { return f.people[ k ]; } ).sort(),
+			] );
+		}
+
+		// What a fresh "Schedule interview" form holds. resetForm() and the
+		// initial state both start here.
+		function defaultFields() {
+			return {
+				type: ( settings.types && settings.types[ 0 ] ) || __( 'Interview', 'vakanssi' ),
+				when: '',
+				dur: ( settings.defaults && settings.defaults.duration ) || 45,
+				mode: ( settings.defaults && settings.defaults.mode ) || 'video',
+				loc: '',
+				notes: '',
+				people: {},
+			};
+		}
+
+		// The form as it was opened (defaults for a new interview, the stored
+		// values for an edit), so "unsaved" means a field the operator actually
+		// changed, never merely an open form.
+		var baselineRef = useRef( null );
+		if ( null === baselineRef.current ) {
+			baselineRef.current = formSnapshot( defaultFields(), false );
+		}
 
 		function refreshTo( res ) {
 			setItems( ( res && res.interviews ) || [] );
@@ -572,6 +634,16 @@
 			// invite (the row lists them) and still has no way to remove them.
 			set( extraPeopleState )( options );
 
+			baselineRef.current = formSnapshot( {
+				type: iv.title || __( 'Interview', 'vakanssi' ),
+				when: '',
+				dur: iv.duration || 45,
+				mode: iv.mode || 'video',
+				loc: iv.location || '',
+				notes: iv.notes || '',
+				people: people,
+			}, true );
+
 			editingStatusRef.current = iv.status;
 			set( editingState )( iv.id );
 			set( showFormState )( true );
@@ -590,13 +662,15 @@
 		 * not the ones that happened to look stale.
 		 */
 		function resetForm() {
-			set( typeState )( ( settings.types && settings.types[ 0 ] ) || __( 'Interview', 'vakanssi' ) );
-			set( durState )( ( settings.defaults && settings.defaults.duration ) || 45 );
-			set( modeState )( ( settings.defaults && settings.defaults.mode ) || 'video' );
-			set( locState )( '' );
-			set( notesState )( '' );
-			set( whenState )( '' );
-			set( peopleState )( {} );
+			var fresh = defaultFields();
+			set( typeState )( fresh.type );
+			set( durState )( fresh.dur );
+			set( modeState )( fresh.mode );
+			set( locState )( fresh.loc );
+			set( notesState )( fresh.notes );
+			set( whenState )( fresh.when );
+			set( peopleState )( fresh.people );
+			baselineRef.current = formSnapshot( fresh, false );
 			set( extraPeopleState )( NO_EXTRA_PEOPLE );
 			set( editingState )( 0 );
 			set( noticeState )( '' );
@@ -671,8 +745,36 @@
 				} );
 		}
 
+		// Tell the drawer when the scheduling or edit form holds changes a close or
+		// a step to the next candidate would throw away. Without this the drawer
+		// could not see them and discarded a half-filled form with no prompt.
+		// Same contract as every other drawer panel: reported on every render, cleared
+		// on unmount. A save resets the form, which clears it; so does closing it.
+		var formDirty = val( showFormState ) && formSnapshot( {
+			type: val( typeState ),
+			when: val( whenState ),
+			dur: val( durState ),
+			mode: val( modeState ),
+			loc: val( locState ),
+			notes: val( notesState ),
+			people: val( peopleState ),
+		}, !! val( editingState ) ) !== baselineRef.current;
+		useEffect( function () {
+			if ( props.setDirty ) { props.setDirty( 'interviews', formDirty ); }
+		} );
+
+		// Captured outside the effect: depending on `props` would re-run this on
+		// every prop change, which for a mount/unmount cleanup is exactly wrong.
+		var reportDirty = props.setDirty;
+		useEffect( function () {
+			return function () {
+				if ( reportDirty ) { reportDirty( 'interviews', false ); }
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps
+		}, [] );
+
 		var header = el( 'h3', { className: 'vakanssi-iv-h' }, __( 'Interviews', 'vakanssi' ) );
-		var list = el( InterviewList, { items: items, busyIds: val( busyIvsState ), onCancel: onCancel, onReschedule: onReschedule, onResend: onResend, onComplete: onComplete, onEdit: onEdit } );
+		var list = el( InterviewList, { items: items, busyIds: val( busyIvsState ), setDirty: props.setDirty, onCancel: onCancel, onReschedule: onReschedule, onResend: onResend, onComplete: onComplete, onEdit: onEdit } );
 
 		var stageMoveButton = null;
 		var interviewStage = val( interviewStageState );
@@ -803,7 +905,13 @@
 			return panels.concat( [ {
 				id: 'interviews',
 				title: __( 'Interviews', 'vakanssi' ),
-				node: el( InterviewsPanel, { key: 'interviews', data: data, reload: helpers && helpers.reload } ),
+				node: el( InterviewsPanel, {
+					key: 'interviews',
+					data: data,
+					reload: helpers && helpers.reload,
+					// Lets the drawer warn before it discards a half-filled form.
+					setDirty: helpers && helpers.setDirty,
+				} ),
 			} ] );
 		}
 	);

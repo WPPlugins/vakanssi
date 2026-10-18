@@ -179,6 +179,20 @@ final class CandidateContactService {
 			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
 		}
 
+		// The address being replaced stays on file, so a later erasure, export
+		// or retention run for this person still reaches what is held under it:
+		// emails sent to it, stored copies of their details. It is not an address a
+		// privacy request can find them by: the edit most often corrects a
+		// typo, and the typo address is someone else's (see
+		// CandidateRepository::REPLACED_EMAILS_KEY). Changing back removes it;
+		// if someone else applies with it, erasable_emails() leaves it to them.
+		if ( isset( $row_update['email'] ) && '' !== (string) $candidate['email']
+			&& false === $repo->add_replaced_emails( (int) $candidate['id'], array( (string) $candidate['email'] ) )
+		) {
+			$tx->rollback();
+			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
+		}
+
 		if ( $meta_patch && false === $repo->set_meta( (int) $candidate['id'], $meta_patch ) ) {
 			$tx->rollback();
 			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );

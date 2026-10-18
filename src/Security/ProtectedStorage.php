@@ -192,8 +192,14 @@ class ProtectedStorage {
 		// sites share one uploads directory, and a VAKANSSI_STORAGE_DIR constant
 		// is one path for the whole network: without the segment, an uninstall
 		// purge on ONE site would recursively delete EVERY site's CVs.
-		if ( is_multisite() ) {
-			$dir = trailingslashit( $dir ) . self::SITE_PREFIX . get_current_blog_id();
+		//
+		// Never onto a filesystem root: a VAKANSSI_STORAGE_DIR of `/` trims to
+		// '' (and `C:\` to `C:`), and the segment would make it `/site-<id>`
+		// (`C:/site-<id>`), a folder at the root that reads as a valid absolute
+		// path. Left as it is, it is refused as on a single site.
+		$segment = $this->site_segment();
+		if ( '' !== $segment && ! self::is_filesystem_root( $dir ) ) {
+			$dir = trailingslashit( $dir ) . $segment;
 		}
 
 		/**
@@ -279,6 +285,48 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * Whether a path is a filesystem root and nothing more: `/` (or empty,
+	 * which is what `/` trims to), a bare drive root (`C:`, `C:\`, `C:/`), or
+	 * one of those spelt with `.` and `..` segments that resolve back to it
+	 * (`/.`, `/tmp/..`, `C:\.`).
+	 * A drive root is treated as one on any host: off Windows `C:` is not an
+	 * absolute path anyway, so the answer changes nothing there.
+	 *
+	 * @param string $path Path to test.
+	 * @return bool
+	 */
+	public static function is_filesystem_root( $path ) {
+		$path  = (string) $path;
+		$drive = '';
+		if ( 1 === preg_match( '#^([A-Za-z]:)(.*)$#s', $path, $m ) ) {
+			$drive = $m[1];
+			$path  = $m[2];
+		}
+
+		// Resolve `.` and `..` the way the filesystem would, without touching
+		// it: `/.`, `/./` and `/tmp/..` name the root as surely as `/` does.
+		$depth = 0;
+		foreach ( preg_split( '#[/\\\\]+#', $path ) as $segment ) {
+			if ( '' === $segment || '.' === $segment ) {
+				continue;
+			}
+			$depth = '..' === $segment ? max( 0, $depth - 1 ) : $depth + 1;
+		}
+
+		return 0 === $depth && ( '' !== $drive || '' === $path || 1 === preg_match( '#^[/\\\\]#', $path ) );
+	}
+
+	/**
+	 * Whether this host takes Windows paths, as {@see is_absolute_path()}
+	 * decides when it is not told. A seam so a test can stand in for one.
+	 *
+	 * @return bool
+	 */
+	protected function on_windows() {
+		return '\\' === DIRECTORY_SEPARATOR;
+	}
+
+	/**
 	 * Whether the storage location is usable at all: an absolute path (or, for
 	 * the default folder only, a registered stream wrapper), after the
 	 * `vakanssi/storage/base_dir` filter. A relative VAKANSSI_STORAGE_DIR is
@@ -290,8 +338,10 @@ class ProtectedStorage {
 	public function has_valid_location() {
 		$dir = (string) $this->base_dir();
 
-		if ( self::is_absolute_path( $dir ) ) {
-			return true;
+		// The filesystem root itself is never a storage folder, however it is
+		// spelt (`/.`, `/tmp/..`, `C:\.`): see is_filesystem_root().
+		if ( self::is_absolute_path( $dir, $this->on_windows() ) ) {
+			return ! self::is_filesystem_root( $dir );
 		}
 
 		// The default folder follows WordPress's own uploads location, which a
@@ -416,7 +466,7 @@ class ProtectedStorage {
 	private function configured_value_usable() {
 		$value = $this->configured_dir();
 
-		return self::is_absolute_path( $value ) && '' !== untrailingslashit( $value );
+		return self::is_absolute_path( $value, $this->on_windows() ) && ! self::is_filesystem_root( $value );
 	}
 
 	/**
@@ -1993,7 +2043,7 @@ class ProtectedStorage {
 	private static function usable_root_value( $value ) {
 		return is_string( $value )
 			&& self::is_absolute_path( $value )
-			&& '' !== untrailingslashit( $value )
+			&& ! self::is_filesystem_root( $value )
 			&& 1 !== preg_match( '#(?:^|[/\\\\])\.\.(?:[/\\\\]|$)#', $value );
 	}
 

@@ -66,6 +66,15 @@ class JobFields {
 	const META_NOTIFY_EMAIL      = '_vakanssi_job_notify_email';
 
 	/**
+	 * ISO 4217 currencies whose amounts are written with three decimals, so an
+	 * imported "800.000" is 800, not 800,000 ({@see parse_salary_amount()}).
+	 * Not IQD: its minor unit is never used, and "750.000" there is 750,000.
+	 *
+	 * @var string[]
+	 */
+	const THREE_DECIMAL_CURRENCIES = array( 'BHD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND' );
+
+	/**
 	 * Plain-text scalar fields the Job details meta box posts. {@see save()}
 	 * reads these by name; `vakanssi_employment` (an array),
 	 * `vakanssi_apply_url` and `vakanssi_notify_email` are read on their own.
@@ -1457,10 +1466,16 @@ class JobFields {
 	 * grouping around ONE number. Anything else (two numbers, prose, a
 	 * malformed grouping) is rejected.
 	 *
-	 * @param string $raw Raw amount.
+	 * Dot grouping ("45.000") is read only when `$dot_grouping` is true: for
+	 * free text arriving from an import. Never for a stored value or the job
+	 * editor's field, which hold this method's own canonical output: "12.125"
+	 * stored for a three-decimal amount would come back as 12125.
+	 *
+	 * @param string $raw          Raw amount.
+	 * @param bool   $dot_grouping Whether "45.000" means forty-five thousand.
 	 * @return string Canonical decimal string, or ''.
 	 */
-	private static function normalize_number( $raw ) {
+	private static function normalize_number( $raw, $dot_grouping = false ) {
 		$v = trim( (string) $raw );
 		if ( '' === $v ) {
 			return '';
@@ -1498,6 +1513,16 @@ class JobFields {
 		// Comma thousands grouping ("60,000", "1,250.75") — unambiguous.
 		if ( 1 === preg_match( '/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/', $v ) ) {
 			$v = str_replace( ',', '', $v );
+		} elseif ( $dot_grouping && 1 === $multiplier && 1 === preg_match( '/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d{1,2})?$/', $v ) ) {
+			// Dot thousands grouping, as most of Europe writes it ("45.000",
+			// "1.250.000", "45.000,50"); a comma after the groups is the
+			// decimal. "€45.000" used to import as the salary 45. Not with a
+			// k suffix ("1.500k" is 1,500) or a leading zero ("0.500").
+			$v = str_replace( array( '.', ',' ), array( '', '.' ), $v );
+		} elseif ( $dot_grouping && 1 === preg_match( '/^\d+,\d{1,2}$/', $v ) ) {
+			// A decimal comma with no grouping ("45,50"). Three digits after a
+			// lone comma stay grouping ("60,000"), handled above.
+			$v = str_replace( ',', '.', $v );
 		}
 
 		if ( 1 !== preg_match( '/^\d+(?:\.\d+)?$/', $v ) ) {
@@ -1516,12 +1541,17 @@ class JobFields {
 	 * mapped onto `range` mode rather than thrown away. A single amount maps
 	 * to `exact`. Anything unusable ("Negotiable DOE") returns null so the
 	 * caller can log it and skip the salary instead of storing a wrong number.
+	 * Imported text may group thousands with dots ("€45.000", "45.000,50"),
+	 * except in a currency written with three decimals (KWD, say), where
+	 * "800.000" is 800.
 	 *
-	 * @param mixed $raw Raw free-text amount.
+	 * @param mixed  $raw      Raw free-text amount.
+	 * @param string $currency ISO 4217 code of the amount, when known.
 	 * @return array{mode:string, min:string, max:string}|null
 	 */
-	public static function parse_salary_amount( $raw ) {
-		$v = trim( (string) $raw );
+	public static function parse_salary_amount( $raw, $currency = '' ) {
+		$dots = ! in_array( strtoupper( (string) $currency ), self::THREE_DECIMAL_CURRENCIES, true );
+		$v    = trim( (string) $raw );
 		if ( '' === $v ) {
 			return null;
 		}
@@ -1534,8 +1564,8 @@ class JobFields {
 		// Exactly two parts around a single "-" is a range; anything else must
 		// resolve to one number or be rejected.
 		if ( 1 === preg_match( '/^([^-]+)-([^-]+)$/', $v, $m ) ) {
-			$min = self::normalize_number( $m[1] );
-			$max = self::normalize_number( $m[2] );
+			$min = self::normalize_number( $m[1], $dots );
+			$max = self::normalize_number( $m[2], $dots );
 			if ( '' === $min || '' === $max ) {
 				return null;
 			}
@@ -1556,7 +1586,7 @@ class JobFields {
 			);
 		}
 
-		$exact = self::normalize_number( $v );
+		$exact = self::normalize_number( $v, $dots );
 		if ( '' === $exact ) {
 			return null;
 		}

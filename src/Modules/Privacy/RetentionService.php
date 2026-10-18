@@ -393,7 +393,7 @@ class RetentionService {
 			$email = (string) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 				$wpdb->prepare( 'SELECT email FROM %i WHERE id = %d', array( $candidates, $candidate_id ) )
 			);
-			// The addresses of duplicates merged into this person, read before
+			// This person's earlier addresses (merged duplicates', or ones staff replaced), read before
 			// the meta clear below removes them; their stored copies are cleared
 			// alongside the current address's, except an address another
 			// candidate now holds (see CandidateRepository::erasable_emails()).

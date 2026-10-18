@@ -215,7 +215,9 @@ final class RateCounter {
 	 * SqliteSupportBranchesTest's parity test, run against MySQL 8.0.44:
 	 * `<future>:abc`, no colon, leading spaces, two colons, digits then junk,
 	 * garbage, and a leading `+`, tab or newline (like MySQL it skips only
-	 * spaces and tabs). It does NOT match MySQL on these, measured by review
+	 * spaces and tabs; MariaDB skips a leading newline too, measured on
+	 * 10.11.19, so there a hand-edited `\n<expiry>:<n>` row keeps its window
+	 * where this starts a fresh one). It does NOT match MySQL on these, measured by review
 	 * against 8.0.44; none can come from this class:
 	 *
 	 * - a negative count (`<future>:-3`): MySQL wraps it to an unsigned value

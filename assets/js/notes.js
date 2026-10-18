@@ -212,6 +212,39 @@
 				.catch( function () { set( busyState )( false ); notify( __( 'Could not post the note.', 'vakanssi' ), 'composer' ); } );
 		}
 
+		// Tell the drawer when this panel holds something a close or a step to
+		// the next candidate would throw away: a half-typed note in the composer,
+		// or an open edit whose text differs from the note as loaded. An edit
+		// form merely open, unchanged, is not unsaved work.
+		//
+		// The drawer cannot see this state, so without the report it closed and
+		// stepped on with no prompt and the text was gone. Same contract as every
+		// other drawer panel: reported on every render, cleared on unmount so a
+		// panel that has gone away never keeps the guard armed.
+		//
+		// An edit counts only while its note is still in the thread. A note a
+		// moderator deleted elsewhere drops out on the next refresh and takes its
+		// edit form off screen; still counting it would prompt on every close
+		// with nothing left to keep editing.
+		var openEdit = val( editState );
+		if ( openEdit && ! ( state.notes || [] ).some( function ( n ) { return n.id === openEdit.id; } ) ) {
+			openEdit = null;
+		}
+		var unsaved = '' !== val( bodyState ).trim() || ( !! openEdit && openEdit.body !== openEdit.original );
+		useEffect( function () {
+			if ( props.setDirty ) { props.setDirty( 'notes', unsaved ); }
+		} );
+
+		// Captured outside the effect: depending on `props` would re-run this on
+		// every prop change, which for a mount/unmount cleanup is exactly wrong.
+		var reportDirty = props.setDirty;
+		useEffect( function () {
+			return function () {
+				if ( reportDirty ) { reportDirty( 'notes', false ); }
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps
+		}, [] );
+
 		var header = el( 'h3', { className: 'vakanssi-notes-h' }, __( 'Notes', 'vakanssi' ) );
 
 		// Exactly one notice on screen, next to the form that raised it. An edit
@@ -298,7 +331,13 @@
 				// would freeze at whatever the count was when the drawer opened,
 				// and a number that looks exact but is not is worse than none.
 				count: ( collab.notes && collab.notes.length ) || null,
-				node: el( NotesPanel, { key: 'notes', data: data, reload: helpers && helpers.reload } ),
+				node: el( NotesPanel, {
+					key: 'notes',
+					data: data,
+					reload: helpers && helpers.reload,
+					// Lets the drawer warn before it discards a half-typed note.
+					setDirty: helpers && helpers.setDirty,
+				} ),
 			} ] );
 		}
 	);

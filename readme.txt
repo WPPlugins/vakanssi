@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.1
+Stable tag: 1.1.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,21 +217,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.1.2 =
+* Fixed: when staff change a candidate's email address, the old address stays on file for the privacy tools. Erasing, exporting or expiring that person also covers emails sent to the old address and stored copies of their details. A privacy request made with the old address does not find them, because the change is often a typo fix and that address may be someone else's.
+* Fixed: the application drawer asks before discarding a half-typed note or a half-filled interview form, when closing, stepping to another candidate, moving a stage in the List view or following a link out.
+* Fixed: imported salaries written with dots between thousands, such as "€45.000", keep their full amount. Currencies written with three decimals, such as KWD, still read "800.000" as 800.
+* Fixed: on MariaDB, updating Vakanssi no longer alters its database tables again on every update.
+* Fixed: the Applications list no longer looks up each row's job separately.
+* Fixed: a VAKANSSI_STORAGE_DIR that points at the root of the server's file system, such as / or C:\, is refused, on multisite too.
+* Changed: the Applications screen carries its job, stage and candidate filters as whole numbers only.
+
 = 1.1.1 =
 * Changed: the Emails settings tab lists what each merge tag fills in, instead of showing it only on hover.
 * Fixed: erasing an address that contains a "/" now clears every stored copy that names it.
-
-= 1.1.0 =
-* Fixed: deleting one copy of Vakanssi no longer wipes the settings, roles and data that another installed copy still uses. The last copy deleted still cleans up, honouring your delete-data choice.
-* Fixed: the {candidate_email} and {candidate_phone} tags were blank in Rejection and Offer emails. They now fill in.
-* Fixed: the Applications CSV export now respects the person filter, so "See all applications" for one person exports only that person's applications.
-* Fixed: the Job Details shortcode and Elementor widget showed draft and private jobs, and other post types, to anyone. They now show only published jobs, or jobs the viewer may read.
-* Fixed: the Divi module is now called vakanssi_divi_jobs, so it no longer takes over the [vakanssi_jobs] shortcode. [vakanssi_jobs] now reads "off" and "no" as off in its yes/no options, which also fixes saved Divi layouts.
-* Fixed: applicants marked hired in WP Job Openings are imported as hired, not New.
-* Fixed: a personal-data export no longer shows the names of teammates mentioned in notes, and deleting a teammate removes their @name from notes that recorded the mention. If someone edits that note at the same moment, the name can stay, and the audit log records which note.
-* Fixed: the Apply result pages are no longer stored by page-caching plugins, so one applicant's confirmation is not shown to another.
-* Changed: privacy export, erase and retention now also cover extra application data kept in the database. The export lists it under "Additional application data".
-* Changed: when Vakanssi cannot send an email, the mail system's reason is saved with the email. It is not shown anywhere yet.
-* Added: a notice when the saved spam protection provider is not available, and one when a saved setting limiting which candidates staff can see is not being enforced.
-* Added: a Pricing link on the Plugins screen and one line at the foot of Settings pointing to the separate plugin. The Documentation, Troubleshooting and Pricing links on the Plugins screen, and the Settings line, now tell screen readers they open in a new tab.
 

@@ -33,9 +33,22 @@ class CandidateRepository extends Repository {
 	 * address of each duplicate merged into this candidate. Not enrichment, so
 	 * not in {@see META_KEYS}: never shown or edited, only read by the privacy
 	 * tools so erasure, export and retention also reach data held under those
-	 * addresses. Written only by {@see add_other_emails()}.
+	 * addresses, and a request made with one finds the person. Written only by
+	 * {@see add_other_emails()}.
 	 */
 	const OTHER_EMAILS_KEY = 'other_emails';
+
+	/**
+	 * Key in the `meta` JSON blob for the addresses staff replaced when editing
+	 * the person's email. Erasure, export and retention of this person also
+	 * reach data held under them (emails sent there, stored copies of their details),
+	 * but unlike {@see OTHER_EMAILS_KEY} a request made WITH one does not find
+	 * the person: the edit most often corrects a typo, and the typo address
+	 * belongs to someone else. Kept as typed, so a plus tag or Gmail dots
+	 * dropped by the edit are still covered. Written only by
+	 * {@see add_replaced_emails()}.
+	 */
+	const REPLACED_EMAILS_KEY = 'replaced_emails';
 
 	/**
 	 * {@inheritDoc}
@@ -284,6 +297,10 @@ class CandidateRepository extends Repository {
 		if ( $others ) {
 			$current[ self::OTHER_EMAILS_KEY ] = $others;
 		}
+		$replaced = self::decode_emails( $row, self::REPLACED_EMAILS_KEY );
+		if ( $replaced ) {
+			$current[ self::REPLACED_EMAILS_KEY ] = $replaced;
+		}
 
 		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( $current ) ) );
 	}
@@ -301,16 +318,98 @@ class CandidateRepository extends Repository {
 	}
 
 	/**
+	 * The addresses staff replaced on this person ({@see REPLACED_EMAILS_KEY}).
+	 *
+	 * @param int $candidate_id Candidate id.
+	 * @return string[]
+	 */
+	public function replaced_emails( $candidate_id ) {
+		$row = $this->find( (int) $candidate_id );
+
+		return $row ? self::replaced_emails_of( $row ) : array();
+	}
+
+	/**
+	 * The addresses staff replaced, read from a candidate row.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return string[]
+	 */
+	public static function replaced_emails_of( array $row ) {
+		return self::decode_emails( $row, self::REPLACED_EMAILS_KEY );
+	}
+
+	/**
 	 * Every address the privacy tools must cover for this candidate row: the
-	 * current one first, then the earlier ones. Empty values are left out.
+	 * current one first, then the earlier ones, then the ones staff replaced.
+	 * Empty values and repeats (ignoring case) are left out.
 	 *
 	 * @param array<string, mixed> $row Candidate row.
 	 * @return string[]
 	 */
 	public static function privacy_emails( array $row ) {
+		$out  = array();
+		$seen = array();
+		foreach ( array_merge( self::findable_emails( $row ), self::decode_emails( $row, self::REPLACED_EMAILS_KEY ) ) as $email ) {
+			if ( ! in_array( strtolower( $email ), $seen, true ) ) {
+				$seen[] = strtolower( $email );
+				$out[]  = $email;
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The addresses a privacy request can find this person by: the current one
+	 * and the earlier ones (merged duplicates'), never the ones staff replaced.
+	 * A merge carries these over as earlier addresses.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return string[]
+	 */
+	public static function findable_emails( array $row ) {
 		$current = trim( (string) ( $row['email'] ?? '' ) );
 
 		return array_values( array_filter( array_merge( array( $current ), self::decode_other_emails( $row ) ), 'strlen' ) );
+	}
+
+	/**
+	 * Record an address staff replaced on this person, keeping the ones
+	 * already there. Kept as typed; repeats are matched ignoring case. An
+	 * address that is now the current one again is removed from the list, so
+	 * changing back undoes the record. Other keys are untouched.
+	 *
+	 * @param int      $candidate_id Candidate id.
+	 * @param string[] $emails       Replaced addresses.
+	 * @return bool False when the row is missing or the write failed.
+	 */
+	public function add_replaced_emails( $candidate_id, array $emails ) {
+		$row = $this->find( (int) $candidate_id );
+		if ( ! $row ) {
+			return false;
+		}
+
+		$seen     = array( strtolower( trim( (string) ( $row['email'] ?? '' ) ) ) );
+		$replaced = array();
+		foreach ( array_merge( self::decode_emails( $row, self::REPLACED_EMAILS_KEY ), $emails ) as $email ) {
+			$email = trim( (string) $email );
+			if ( '' === $email || in_array( strtolower( $email ), $seen, true ) ) {
+				continue;
+			}
+			$seen[]     = strtolower( $email );
+			$replaced[] = $email;
+		}
+
+		$meta = json_decode( (string) ( $row['meta'] ?? '' ), true );
+		$meta = is_array( $meta ) ? $meta : array();
+		if ( $replaced ) {
+			$meta[ self::REPLACED_EMAILS_KEY ] = $replaced;
+		} else {
+			unset( $meta[ self::REPLACED_EMAILS_KEY ] );
+		}
+
+		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( $meta ) ) );
 	}
 
 	/**
@@ -370,7 +469,8 @@ class CandidateRepository extends Repository {
 	 * Every candidate a privacy request for this address is about, in the
 	 * order the privacy tools handle them: the one whose current address has
 	 * this identity first, then each that recorded it as an earlier address (a
-	 * merged duplicate's). Matched by identity ({@see EmailIdentity::normalize()}),
+	 * merged duplicate's). An address staff replaced does not count: see
+	 * {@see REPLACED_EMAILS_KEY}. Matched by identity ({@see EmailIdentity::normalize()}),
 	 * as the current address is, so a plus tag or Gmail dots still match. One
 	 * address can be both: a merged duplicate's address that later applied
 	 * again as a new candidate.
@@ -420,9 +520,10 @@ class CandidateRepository extends Repository {
 	/**
 	 * The addresses the privacy tools may clear stored copies for when
 	 * erasing or expiring this candidate: the current one, and each earlier
-	 * one no other candidate holds. A merged duplicate's address that later
-	 * applied again belongs to that new, live candidate too, and copies under
-	 * it cannot be told apart, so it is left to them.
+	 * one no other candidate holds. An earlier address (a merged duplicate's,
+	 * or one staff replaced) that later applied again belongs to that new, live
+	 * candidate too, and copies under it cannot be told apart, so it is left
+	 * to them. The same goes for an address staff replaced on someone else too.
 	 *
 	 * @param array<string, mixed> $row Candidate row.
 	 * @return string[]
@@ -431,23 +532,60 @@ class CandidateRepository extends Repository {
 		$id        = (int) ( $row['id'] ?? 0 );
 		$addresses = self::privacy_emails( $row );
 		$current   = trim( (string) ( $row['email'] ?? '' ) );
+		$elsewhere = count( $addresses ) > 1 ? $this->replaced_by_others( $id ) : array();
 
 		return array_values(
 			array_filter(
 				$addresses,
-				function ( $address ) use ( $id, $current ) {
+				function ( $address ) use ( $id, $current, $elsewhere ) {
 					if ( $address === $current ) {
 						return true;
 					}
+					// Another candidate holds it only when they have the same
+					// address as written: stored copies are matched that way
+					// (ignoring case), so jane+b@ does not shield jane+a@.
+					$written = strtolower( trim( $address ) );
 					foreach ( $this->find_all_for_privacy( $address ) as $holder ) {
-						if ( (int) $holder['id'] !== $id ) {
+						if ( (int) $holder['id'] !== $id && in_array( $written, array_map( 'strtolower', self::findable_emails( $holder ) ), true ) ) {
 							return false;
 						}
 					}
-					return true;
+					return ! in_array( strtolower( trim( $address ) ), $elsewhere, true );
 				}
 			)
 		);
+	}
+
+	/**
+	 * The addresses other candidates have among the ones staff replaced,
+	 * lower-cased: a placeholder corrected on two people, say. Stored copies
+	 * are matched by the address as written, ignoring case, so copies under the
+	 * same written address cannot be told apart and erasing one of them must
+	 * leave it alone. Read in one pass per erasure. Not a lookup a privacy
+	 * request uses ({@see REPLACED_EMAILS_KEY}).
+	 *
+	 * @param int $candidate_id The candidate being erased or expired.
+	 * @return string[]
+	 */
+	private function replaced_by_others( $candidate_id ) {
+		global $wpdb;
+
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads plugin tables, and a privacy decision must read fresh rows.
+			$wpdb->prepare(
+				'SELECT id, meta FROM %i WHERE id <> %d AND meta LIKE %s',
+				array( $this->full_table(), (int) $candidate_id, '%' . $wpdb->esc_like( '"' . self::REPLACED_EMAILS_KEY . '"' ) . '%' )
+			),
+			ARRAY_A
+		);
+
+		$out = array();
+		foreach ( (array) $rows as $row ) {
+			foreach ( self::replaced_emails_of( $row ) as $replaced ) {
+				$out[] = strtolower( trim( $replaced ) );
+			}
+		}
+
+		return array_values( array_unique( $out ) );
 	}
 
 	/**
@@ -457,12 +595,23 @@ class CandidateRepository extends Repository {
 	 * @return string[]
 	 */
 	private static function decode_other_emails( array $row ) {
+		return self::decode_emails( $row, self::OTHER_EMAILS_KEY );
+	}
+
+	/**
+	 * A list of addresses stored under one key of a candidate row's meta.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @param string               $key Meta key.
+	 * @return string[]
+	 */
+	private static function decode_emails( array $row, $key ) {
 		$meta = json_decode( (string) ( $row['meta'] ?? '' ), true );
-		if ( ! is_array( $meta ) || ! isset( $meta[ self::OTHER_EMAILS_KEY ] ) || ! is_array( $meta[ self::OTHER_EMAILS_KEY ] ) ) {
+		if ( ! is_array( $meta ) || ! isset( $meta[ $key ] ) || ! is_array( $meta[ $key ] ) ) {
 			return array();
 		}
 
-		return array_values( array_filter( array_filter( $meta[ self::OTHER_EMAILS_KEY ], 'is_string' ), 'strlen' ) );
+		return array_values( array_filter( array_filter( $meta[ $key ], 'is_string' ), 'strlen' ) );
 	}
 
 	/**

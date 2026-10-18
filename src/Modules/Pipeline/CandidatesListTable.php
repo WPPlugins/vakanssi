@@ -56,6 +56,16 @@ class CandidatesListTable extends \WP_List_Table {
 	private $file_map = array();
 
 	/**
+	 * Whether each job on the current page still exists (job id => bool),
+	 * settled once in prepare_items() so the job column never looks a job up
+	 * per row. WordPress caches only the posts it found, so a deleted job's
+	 * rows would each query the posts table again.
+	 *
+	 * @var array<int, bool>
+	 */
+	private $job_exists = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param StageService $stages Stage service.
@@ -155,6 +165,17 @@ class CandidatesListTable extends \WP_List_Table {
 		// rendered row. Rows with no file are primed as null so they don't fall back.
 		$row_ids        = array_map( 'intval', wp_list_pluck( (array) $this->items, 'id' ) );
 		$this->file_map = ( new FileRepository() )->first_for_applications( $row_ids ) + array_fill_keys( $row_ids, null );
+
+		// Load every job on the page in one query for the job column's title and
+		// edit link. A job that is gone is looked up once here, not once per row.
+		$job_ids = array_values( array_unique( array_filter( array_map( 'intval', wp_list_pluck( (array) $this->items, 'job_id' ) ) ) ) );
+		if ( array() !== $job_ids ) {
+			_prime_post_caches( $job_ids, false, false );
+		}
+		$this->job_exists = array();
+		foreach ( $job_ids as $job_id ) {
+			$this->job_exists[ $job_id ] = null !== get_post( $job_id );
+		}
 
 		$this->set_pagination_args(
 			array(
@@ -481,11 +502,15 @@ class CandidatesListTable extends \WP_List_Table {
 	 * @return string
 	 */
 	public function column_job( $item ) {
-		$title = $item['job_title'] ? $item['job_title'] : get_the_title( (int) $item['job_id'] );
+		$job_id = (int) $item['job_id'];
+		// Settled in prepare_items(); a row rendered without it is looked up.
+		$exists = isset( $this->job_exists[ $job_id ] ) ? $this->job_exists[ $job_id ] : ( $job_id && null !== get_post( $job_id ) );
+
+		$title = $item['job_title'] ? $item['job_title'] : ( $exists ? get_the_title( $job_id ) : '' );
 		$title = $title ? $title : __( '(unspecified)', 'vakanssi' );
 
-		if ( $item['job_id'] && current_user_can( Capabilities::MANAGE_JOBS ) ) {
-			$edit = get_edit_post_link( (int) $item['job_id'] );
+		if ( $exists && current_user_can( Capabilities::MANAGE_JOBS ) ) {
+			$edit = get_edit_post_link( $job_id );
 			if ( $edit ) {
 				return sprintf( '<a href="%s">%s</a>', esc_url( $edit ), esc_html( $title ) );
 			}

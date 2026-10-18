@@ -782,7 +782,10 @@
 			var message = __( 'Discard unsaved changes?', 'vakanssi' );
 			if ( editing && drafting ) {
 				message = __( 'Discard your unsaved changes and your unsent message?', 'vakanssi' );
-			} else if ( drafting ) {
+			} else if ( drafting && ! panelsDirty() ) {
+				// Only when the message is ALL that would be lost: naming just the
+				// message while a panel's note or form goes with it undersells the
+				// discard.
 				message = __( 'Discard the message you have not sent yet?', 'vakanssi' );
 			}
 			requestConfirm( setConfirmPending, {
@@ -796,6 +799,24 @@
 
 		function requestClose() {
 			requestLeave( function () { props.onClose(); } );
+		}
+
+		/**
+		 * onClick for a same-tab link that leaves the page from inside the drawer
+		 * (the job title, the full profile, "See all"). Following one abandons
+		 * the application as surely as closing does, and the page has no unload
+		 * prompt, so with unsaved work it goes through the same guard and only
+		 * navigates once confirmed. With nothing to lose, or on a modified click
+		 * (new tab or window), the link behaves as a plain link.
+		 *
+		 * @param {Event} e Click event.
+		 */
+		function leaveByLink( e ) {
+			if ( e.defaultPrevented || 0 !== e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey ) { return; }
+			if ( ! hasUnsavedWork() ) { return; }
+			var href = e.currentTarget.href;
+			e.preventDefault();
+			requestLeave( function () { window.location.assign( href ); } );
 		}
 
 		function load() {
@@ -1260,7 +1281,7 @@
 						el( 'div', { className: 'vakanssi-rail-name' }, data.application.candidate_name || __( 'Candidate', 'vakanssi' ) ),
 						data.application.job_title ? el( 'div', { className: 'vakanssi-rail-role' },
 							data.application.job_url
-								? el( 'a', { href: data.application.job_url }, data.application.job_title )
+								? el( 'a', { href: data.application.job_url, onClick: leaveByLink }, data.application.job_title )
 								: data.application.job_title
 						) : null
 					)
@@ -1614,7 +1635,7 @@
 							? el( 'div', { className: 'vakanssi-drawer-personline' },
 								el( 'span', null, pBits.join( ' \u00b7 ' ) ),
 								( pCandidateId && settings.candidatesUrl )
-									? el( 'a', { className: 'vakanssi-person-seeall', href: settings.candidatesUrl + '&view=list&candidate=' + pCandidateId }, sprintf( /* translators: %d: total applications by this person. */ __( 'See all %d \u2192', 'vakanssi' ), pTotal ) )
+									? el( 'a', { className: 'vakanssi-person-seeall', href: settings.candidatesUrl + '&view=list&candidate=' + pCandidateId, onClick: leaveByLink }, sprintf( /* translators: %d: total applications by this person. */ __( 'See all %d \u2192', 'vakanssi' ), pTotal ) )
 									: null )
 							: null,
 						el( 'div', { className: 'vakanssi-drawer-subtitle' },
@@ -1696,7 +1717,20 @@
 									// exact card hydrated, e.g. reached via a deep link). A live
 									// mismatch still just 409s; the server is the actual
 									// authority either way.
-									onClick: function () { props.onMove( props.id, s.id, drawerStageId ); },
+									//
+									// The List host closes the drawer on a move, so there the
+									// move abandons the application exactly as closing does and
+									// goes through the same guard. The Board stays open, so a
+									// move there loses nothing and is never interrupted.
+									onClick: function () {
+										var targetId = props.id;
+										function doMove() { props.onMove( targetId, s.id, drawerStageId ); }
+										if ( props.closesOnMove ) {
+											requestLeave( doMove );
+										} else {
+											doMove();
+										}
+									},
 								},
 								s.name
 							);
@@ -3585,6 +3619,9 @@
 					navPosition: ( listIdx >= 0 && listSeq.length > 1 )
 						? { index: listIdx + 1, total: listSeq.length, stage: '' }
 						: null,
+					// Tells the drawer a move here also closes it, so a stage click
+					// asks before discarding unsaved work, as closing does.
+					closesOnMove: true,
 					onMove: function ( appId, stageId, prevStageId ) {
 						moveFlow.requestMove( appId, stageId, prevStageId, openItem.name );
 						// The List drawer keeps its close-on-move behavior — the shared

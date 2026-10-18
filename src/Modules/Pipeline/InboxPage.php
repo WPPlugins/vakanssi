@@ -402,8 +402,13 @@ class InboxPage {
 		$carry = array();
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only nav; values re-sanitised.
 		foreach ( array( 'job', 'stage', 's', 'candidate' ) as $key ) {
-			if ( isset( $_GET[ $key ] ) && '' !== $_GET[ $key ] ) {
-				$carry[ $key ] = sanitize_text_field( wp_unslash( $_GET[ $key ] ) );
+			if ( ! isset( $_GET[ $key ] ) || ! is_scalar( $_GET[ $key ] ) ) {
+				continue;
+			}
+			// Ids are read as the list reads them (absint), so a link carries the filter the list applied.
+			$value = 's' === $key ? sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) : absint( wp_unslash( $_GET[ $key ] ) );
+			if ( '' !== $value && 0 !== $value ) {
+				$carry[ $key ] = $value;
 			}
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
@@ -579,8 +584,12 @@ class InboxPage {
 	private function hidden_filters( $group ) {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only; re-sanitised.
 		foreach ( array( 'job', 'stage', 's', 'candidate' ) as $key ) {
-			if ( isset( $_GET[ $key ] ) && '' !== $_GET[ $key ] ) {
-				printf( '<input type="hidden" name="%s" value="%s" />', esc_attr( $key ), esc_attr( sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) ) );
+			if ( ! isset( $_GET[ $key ] ) || ! is_scalar( $_GET[ $key ] ) ) {
+				continue;
+			}
+			$value = 's' === $key ? sanitize_text_field( wp_unslash( $_GET[ $key ] ) ) : absint( wp_unslash( $_GET[ $key ] ) );
+			if ( '' !== $value && 0 !== $value ) {
+				printf( '<input type="hidden" name="%s" value="%s" />', esc_attr( $key ), esc_attr( (string) $value ) );
 			}
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
@@ -675,10 +684,14 @@ class InboxPage {
 	private function redirect( array $args ) {
 		$base = array( 'page' => self::SLUG );
 		// Preserving list filters across a redirect; values are sanitised and this is not a state change.
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- carries the list filters (job, stage, s, candidate), sanitize_text_field()d, into the redirect; every caller of redirect() is in handle_bulk(), after check_admin_referer().
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- carries the list filters (job, stage, candidate as absint() ids; s via sanitize_text_field()) into the redirect; every caller of redirect() is in handle_bulk(), after check_admin_referer().
 		foreach ( array( 'job', 'stage', 's', 'candidate' ) as $key ) {
-			if ( isset( $_REQUEST[ $key ] ) && '' !== $_REQUEST[ $key ] ) {
-				$base[ $key ] = sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ) );
+			if ( ! isset( $_REQUEST[ $key ] ) || ! is_scalar( $_REQUEST[ $key ] ) ) {
+				continue;
+			}
+			$value = 's' === $key ? sanitize_text_field( wp_unslash( $_REQUEST[ $key ] ) ) : absint( wp_unslash( $_REQUEST[ $key ] ) );
+			if ( '' !== $value && 0 !== $value ) {
+				$base[ $key ] = $value;
 			}
 		}
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended

@@ -83,6 +83,22 @@ class AuditLogger {
 	}
 
 	/**
+	 * Merged recent activity for an entity and a set of its child entities
+	 * (newest first), in one query. See
+	 * {@see ActivityRepository::newest_for_entity_and_children()} for the order.
+	 *
+	 * @param string          $entity_type Primary entity type, e.g. `candidate`.
+	 * @param int             $entity_id   Primary entity id.
+	 * @param string          $child_type  Child entity type, e.g. `application`.
+	 * @param array<int, int> $child_ids   Child entity ids the caller may read.
+	 * @param int             $limit       Maximum rows.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function history_with_children( $entity_type, $entity_id, $child_type, array $child_ids, $limit = 50 ) {
+		return $this->repository->newest_for_entity_and_children( sanitize_key( $entity_type ), (int) $entity_id, sanitize_key( $child_type ), $child_ids, $limit );
+	}
+
+	/**
 	 * Resolve the client IP for the audit log.
 	 *
 	 * Privacy-first: the IP is ANONYMISED by default (last octet / low bits

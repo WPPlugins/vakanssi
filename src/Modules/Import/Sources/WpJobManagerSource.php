@@ -270,7 +270,7 @@ class WpJobManagerSource extends AbstractSource {
 		// anything unusable is skipped WITH a log line — storing it raw used to
 		// publish "USD 5,000,070,000 per year", and storing an empty amount
 		// silently made the job Google-for-Jobs ineligible.
-		$parsed = JobFields::parse_salary_amount( $amount );
+		$parsed = JobFields::parse_salary_amount( $amount, $currency );
 		if ( null === $parsed ) {
 			$log->add(
 				sprintf(

@@ -271,7 +271,7 @@ class PrivacyExporter {
 			),
 		);
 
-		// Addresses of duplicates merged into this person: theirs too.
+		// Earlier addresses (merged duplicates', or ones staff replaced): theirs too.
 		$earlier = array_slice( CandidateRepository::privacy_emails( $candidate ), 1 );
 		if ( $earlier ) {
 			$profile_items[] = array(
@@ -600,8 +600,8 @@ class PrivacyExporter {
 	 * cannot decide it: `interview_invite` logs one row per recipient, so the
 	 * same label is both. The recipient address can, and does so exactly.
 	 *
-	 * Matched against the candidate's stored address, the addresses of
-	 * duplicates merged into them, AND the address the export was requested for, both normalised the same way identity de-duplication
+	 * Matched against the candidate's stored address, their earlier addresses
+	 * (merged duplicates', or ones staff replaced), AND the address the export was requested for, both normalised the same way identity de-duplication
 	 * normalises them, so a plus-tag or a case difference still matches. When
 	 * neither matches, the row is treated as somebody else's data and left out:
 	 * over-disclosing a third party's address is the worse failure.

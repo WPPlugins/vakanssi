@@ -95,11 +95,12 @@ class PrivacyEraser {
 			$candidates->set_meta( (int) $candidate['id'], array_fill_keys( CandidateRepository::META_KEYS, '' ) );
 
 			// Every address this person is on file under: the current one and
-			// those of duplicates merged into them, except one another candidate
+			// the earlier ones (merged duplicates', or ones staff replaced), except one another candidate
 			// now holds (erasable_emails()). Data held under an earlier address
 			// (a stored copy of their details) is theirs too. The earlier
 			// addresses stay on the row until it is deleted, so a later page,
-			// or a request made with an earlier address, still finds them.
+			// or a request made with a merged duplicate's address, still finds
+			// them (one staff replaced never does: REPLACED_EMAILS_KEY).
 			$addresses = $candidates->erasable_emails( $candidate );
 
 			// The candidate's rows in plugin tables that no application

@@ -179,7 +179,7 @@ final class ColumnMap {
 					$unit = '';
 				}
 
-				$amounts = self::parse_amounts( $min, $max );
+				$amounts = self::parse_amounts( $min, $max, $currency );
 				if ( null === $amounts ) {
 					$errors[] = sprintf(
 						/* translators: %s: the salary value from the CSV. */
@@ -219,21 +219,22 @@ final class ColumnMap {
 	 * Anything unusable returns null so the row reports a warning and the job
 	 * imports without a salary.
 	 *
-	 * @param string $min Raw min/salary cell.
-	 * @param string $max Raw max cell.
+	 * @param string $min      Raw min/salary cell.
+	 * @param string $max      Raw max cell.
+	 * @param string $currency ISO 4217 code.
 	 * @return array{mode:string, min:string, max:string}|null
 	 */
-	private static function parse_amounts( $min, $max ) {
+	private static function parse_amounts( $min, $max, $currency ) {
 		// Only one cell given: it may itself be a range.
 		if ( '' === $max ) {
-			return JobFields::parse_salary_amount( $min );
+			return JobFields::parse_salary_amount( $min, $currency );
 		}
 		if ( '' === $min ) {
-			return JobFields::parse_salary_amount( $max );
+			return JobFields::parse_salary_amount( $max, $currency );
 		}
 
-		$low  = JobFields::parse_salary_amount( $min );
-		$high = JobFields::parse_salary_amount( $max );
+		$low  = JobFields::parse_salary_amount( $min, $currency );
+		$high = JobFields::parse_salary_amount( $max, $currency );
 		if ( null === $low || null === $high || 'exact' !== $low['mode'] || 'exact' !== $high['mode'] ) {
 			return null;
 		}
