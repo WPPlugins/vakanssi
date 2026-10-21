@@ -13,6 +13,7 @@ use Vakanssi\Modules\Pipeline\DashboardFunnel;
 use Vakanssi\Modules\Pipeline\InboxPage;
 use Vakanssi\Modules\Pipeline\PipelineStats;
 use Vakanssi\Modules\Pipeline\StageService;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Svg;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -599,7 +600,7 @@ final class RecruiterDashboard {
 		);
 		printf(
 			'<span class="vakanssi-jobrow-title">%s</span>',
-			esc_html( $row['job_title'] )
+			esc_html( JobTitle::for_job( $row['job_title'], $row['job_id'] ) )
 		);
 		echo '<span class="vakanssi-jobrow-meta">';
 		if ( $row['unviewed'] > 0 ) {
@@ -654,7 +655,7 @@ final class RecruiterDashboard {
 				'<li><a class="vakanssi-activity-row" href="%s"><span class="vakanssi-activity-name">%s</span><span class="vakanssi-activity-meta">%s</span><span class="vakanssi-activity-time">%s</span></a></li>',
 				esc_url( $this->open_url( (int) $row['id'] ) ),
 				esc_html( $name ),
-				esc_html( $row['job_title'] ),
+				esc_html( JobTitle::for_job( $row['job_title'], $row['job_id'] ) ),
 				esc_html( $ago )
 			);
 		}

@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Pipeline;
 
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Monogram;
 use Vakanssi\Support\PlainText;
 
@@ -53,7 +54,7 @@ final class ApplicationShape {
 			'job_id'         => (int) $row['job_id'],
 			// Stored as get_the_title() returns it (`&#8217;`); the board and
 			// drawer render this JSON as text, so it is decoded once here.
-			'job_title'      => isset( $row['job_title'] ) ? PlainText::from_html( $row['job_title'] ) : '',
+			'job_title'      => PlainText::from_html( self::job_title( $row ) ),
 			'candidate_id'   => (int) $row['candidate_id'],
 			'candidate_name' => $name,
 			'email'          => isset( $row['email'] ) ? $row['email'] : '',
@@ -86,6 +87,28 @@ final class ApplicationShape {
 		}
 
 		return $shaped;
+	}
+
+	/**
+	 * The row's job title: its snapshot, or the job's current title when the
+	 * snapshot is empty.
+	 *
+	 * The snapshot is written once, when the application is created, so a job
+	 * that was untitled then and has been named since would otherwise reach
+	 * the board as an empty title (shown as "(no title)") while the list,
+	 * the drawer history and the exports show its name. Still '' when the job
+	 * has no title now either; the display fallback lives in the client.
+	 *
+	 * @param array<string, mixed> $row Application row.
+	 * @return string
+	 */
+	private static function job_title( array $row ) {
+		$title = isset( $row['job_title'] ) ? (string) $row['job_title'] : '';
+		if ( '' === trim( $title ) && ! empty( $row['job_id'] ) ) {
+			$title = JobTitle::current( (int) $row['job_id'] );
+		}
+
+		return $title;
 	}
 
 	/**

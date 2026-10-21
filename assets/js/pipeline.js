@@ -1279,10 +1279,10 @@
 						: null,
 					el( 'div', { className: 'vakanssi-rail-headtext' },
 						el( 'div', { className: 'vakanssi-rail-name' }, data.application.candidate_name || __( 'Candidate', 'vakanssi' ) ),
-						data.application.job_title ? el( 'div', { className: 'vakanssi-rail-role' },
+						jobLabel( data.application ) ? el( 'div', { className: 'vakanssi-rail-role' },
 							data.application.job_url
-								? el( 'a', { href: data.application.job_url, onClick: leaveByLink }, data.application.job_title )
-								: data.application.job_title
+								? el( 'a', { href: data.application.job_url, onClick: leaveByLink }, jobLabel( data.application ) )
+								: jobLabel( data.application )
 						) : null
 					)
 				),
@@ -1417,7 +1417,7 @@
 								},
 							},
 								el( 'span', { className: 'vakanssi-history-job' },
-									r.job_title || __( '(unspecified)', 'vakanssi' ),
+									jobLabel( r ) || __( '(unspecified)', 'vakanssi' ),
 									sameJob ? el( 'span', { className: 'vakanssi-history-tag' }, __( 'This job', 'vakanssi' ) ) : null
 								),
 								el( 'span', { className: 'vakanssi-history-metaline' },
@@ -1976,6 +1976,24 @@
 	}
 
 	/**
+	 * The job name staff see for an application: its job title, "(no title)"
+	 * when the job has none (WordPress lets a job be published untitled; the
+	 * API then sends an empty string), or '' when the application has no job
+	 * at all. Mirrors Support\JobTitle::for_job(), which also names a job
+	 * that is gone "(no title)": its snapshot is empty only if it was untitled.
+	 *
+	 * @param {Object} app Application (or related application) row.
+	 * @return {string} The name to show, or '' for an application with no job.
+	 */
+	function jobLabel( app ) {
+		var title = app && app.job_title ? String( app.job_title ) : '';
+		if ( '' !== title.trim() ) {
+			return title;
+		}
+		return app && app.job_id ? __( '(no title)', 'vakanssi' ) : '';
+	}
+
+	/**
 	 * Human label for an application status (used in the "Candidate history"
 	 * bridge — the person's other applications across jobs).
 	 *
@@ -2070,12 +2088,12 @@
 				// An aria-label REPLACES the element's inner text for assistive
 				// tech, so anything a marker renders inside the card has to be
 				// restated here or a screen reader never hears it.
-				'aria-label': ( app.candidate_name || __( '(no name)', 'vakanssi' ) ) + ( app.job_title ? ', ' + app.job_title : '' ) + ( markerLabels ? ', ' + markerLabels : '' ),
+				'aria-label': ( app.candidate_name || __( '(no name)', 'vakanssi' ) ) + ( jobLabel( app ) ? ', ' + jobLabel( app ) : '' ) + ( markerLabels ? ', ' + markerLabels : '' ),
 			},
 			monogram( app.monogram ),
 			el( 'div', { className: 'vakanssi-card-main' },
 			el( 'div', { className: 'vakanssi-card-name' }, app.candidate_name || __( '(no name)', 'vakanssi' ) ),
-			el( 'div', { className: 'vakanssi-card-meta' }, app.job_title || '' ),
+			el( 'div', { className: 'vakanssi-card-meta' }, jobLabel( app ) ),
 			'withdrawn' === app.status ? el( 'span', { className: 'vakanssi-card-withdrawn' }, __( 'Withdrawn', 'vakanssi' ) ) : null,
 			markers.map( function ( m, i ) {
 				// aria-hidden: the text is already in the card's aria-label, and
@@ -3068,7 +3086,14 @@
 			jobOptions
 		);
 
-		if ( ! settings.jobs.length ) {
+		// "Publish a job" only when there is genuinely nothing to show: no job
+		// in the selector AND no application loaded. The selector lists
+		// published (and sample) jobs only, so a real application whose job was
+		// unpublished, drafted or deleted (sample removal keeps such a job as a
+		// draft) used to vanish behind this message while the list view and
+		// the menu badge both counted it. While the first load is in flight
+		// (apps null) or failed, the board renders and says so itself.
+		if ( ! settings.jobs.length && Array.isArray( apps ) && ! apps.length ) {
 			return el( 'p', null, __( 'Publish a job to start receiving applications.', 'vakanssi' ) );
 		}
 

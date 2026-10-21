@@ -12,6 +12,7 @@ use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\Iso;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\UploadedFile;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -95,7 +96,7 @@ final class AddApplicationPage {
 								<select id="vak-add-job" name="job_id" required>
 									<option value=""><?php esc_html_e( 'Select a job', 'vakanssi' ); ?></option>
 									<?php foreach ( $jobs as $job ) : ?>
-										<option value="<?php echo esc_attr( (string) $job->ID ); ?>"><?php echo esc_html( get_the_title( $job ) ); ?></option>
+										<option value="<?php echo esc_attr( (string) $job->ID ); ?>"><?php echo esc_html( JobTitle::label( get_the_title( $job ) ) ); ?></option>
 									<?php endforeach; ?>
 								</select>
 							</td>
@@ -310,6 +311,7 @@ final class AddApplicationPage {
 			'vakanssi_invalid_job'   => $closed,
 			'vakanssi_job_password'  => $closed,
 			'vakanssi_job_closed'    => $closed,
+			'vakanssi_sample_job'    => $closed,
 			'vakanssi_no_file'       => __( 'No file was uploaded.', 'vakanssi' ),
 			'vakanssi_upload_error'  => __( 'The file failed to upload. Please try again.', 'vakanssi' ),
 			'vakanssi_file_size'     => __( 'The file is empty or larger than the allowed size.', 'vakanssi' ),

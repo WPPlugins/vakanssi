@@ -16,11 +16,18 @@
  * still submits. Their inputs are display:none when inactive, never disabled,
  * so they submit regardless of which tab is open.
  *
- * Readiness — mirrors the *field-level* rules of the PHP JobEligibility class
- * (KEEP IN SYNC with src/Modules/Jobs/JobEligibility.php) so the checklist
- * updates as you type; the post-level checks it can't recompute (description,
- * publish/password state, built-in apply path) come from the localized
- * `window.vakanssiJobEditor.snapshot`.
+ * Readiness — mirrors the rules of the PHP JobEligibility class (KEEP IN SYNC
+ * with src/Modules/Jobs/JobEligibility.php) so the checklist updates as you
+ * type. Field rules read the meta box. Title and description are read live
+ * from the block editor's `core/editor` store (or the classic editor's
+ * fields) and measured by `visibleText()`, a port of the server's
+ * JobEligibility::visible_text(); tests/fixtures/job-readiness-rules.json is
+ * the case list both sides are tested against. While the body is unchanged
+ * since load, the description row shows the server's own verdict (see
+ * bodyUnchanged()). Published comes from the editor's
+ * SAVED status, so it turns green when the publish has happened, not on the
+ * click. The page-load `window.vakanssiJobEditor.snapshot` is the fallback
+ * when no editor is readable, and the only source of the built-in apply path.
  *
  * Safe to run more than once (idempotent) and uses document-level delegation
  * because Gutenberg can relocate the meta-box DOM after this file first runs.
@@ -41,7 +48,7 @@
 	var readinessExpanded = false;
 
 	function cfg() {
-		return window.vakanssiJobEditor || { snapshot: {}, i18n: {} };
+		return window.vakanssiJobEditor || { snapshot: {}, i18n: {}, rules: {} };
 	}
 
 	function esc( s ) {
@@ -187,17 +194,334 @@
 		activate( tablist.querySelector( '.vakanssi-jf__tab.is-active' ) || tabs[ 0 ], false );
 	}
 
+	/* ---------- shared rules: port of JobEligibility::rule_text() ---------- */
+
+	// C isspace() on one byte, as php_strip_tags_ex() tests the character
+	// after a `<`. A multibyte character is never a space there.
+	function isCSpace( ch ) {
+		return ' ' === ch || '\t' === ch || '\n' === ch || '\r' === ch || '\x0B' === ch || '\f' === ch;
+	}
+
+	// A line-by-line port of PHP's php_strip_tags_ex() with no allowed tags
+	// (PHP 8.4, ext/standard/string.c): the state machine behind strip_tags(),
+	// which wp_strip_all_tags() calls. A regex is not equivalent: strip_tags()
+	// keeps `a < b`, honours quotes inside a tag, drops an unterminated tag or
+	// comment to the end of the string, and treats `<!-- wp:paragraph -->` as
+	// a comment. Every special character is ASCII, so walking UTF-16 code
+	// units sees the same decisions PHP makes walking UTF-8 bytes.
+	function stripTags( str ) {
+		var out = '';
+		var state = 0;
+		var depth = 0;
+		var inQ = '';
+		var lc = '';
+		var br = 0;
+		var isXml = false;
+		var n = str.length;
+		var p = 0;
+		var c;
+		var prev;
+
+		while ( p < n ) {
+			c = str.charAt( p );
+			prev = p > 0 ? str.charAt( p - 1 ) : '';
+
+			if ( 0 === state ) {
+				if ( '\0' === c ) {
+					// Dropped.
+				} else if ( '<' === c ) {
+					if ( ! inQ ) {
+						if ( isCSpace( str.charAt( p + 1 ) ) ) {
+							out += c;
+						} else {
+							lc = '<';
+							state = 1;
+						}
+					}
+				} else if ( '>' === c ) {
+					if ( depth ) {
+						depth--;
+					} else if ( ! inQ ) {
+						out += c;
+					}
+				} else {
+					out += c;
+				}
+			} else if ( 1 === state ) {
+				if ( '<' === c ) {
+					if ( ! inQ && ! isCSpace( str.charAt( p + 1 ) ) ) {
+						depth++;
+					}
+				} else if ( '>' === c ) {
+					if ( depth ) {
+						depth--;
+					} else if ( ! inQ ) {
+						lc = '>';
+						if ( ! ( isXml && '-' === prev ) ) {
+							inQ = '';
+							state = 0;
+							isXml = false;
+						}
+					}
+				} else if ( '"' === c || "'" === c ) {
+					if ( p > 0 && ( ! inQ || c === inQ ) ) {
+						inQ = inQ ? '' : c;
+					}
+				} else if ( '!' === c && '<' === prev ) {
+					state = 3;
+					lc = c;
+				} else if ( '?' === c && '<' === prev ) {
+					br = 0;
+					state = 2;
+				}
+			} else if ( 2 === state ) {
+				if ( '(' === c ) {
+					if ( '"' !== lc && "'" !== lc ) {
+						lc = '(';
+						br++;
+					}
+				} else if ( ')' === c ) {
+					if ( '"' !== lc && "'" !== lc ) {
+						lc = ')';
+						br--;
+					}
+				} else if ( '>' === c ) {
+					if ( depth ) {
+						depth--;
+					} else if ( ! inQ && ! br && '"' !== lc && '?' === prev ) {
+						inQ = '';
+						state = 0;
+					}
+				} else if ( '"' === c || "'" === c ) {
+					if ( p > 0 && '\\' !== prev ) {
+						if ( lc === c ) {
+							lc = '';
+						} else if ( '\\' !== lc ) {
+							lc = c;
+						}
+						if ( ! inQ || c === inQ ) {
+							inQ = inQ ? '' : c;
+						}
+					}
+				} else if ( ( 'l' === c || 'L' === c ) && p > 4 && /^<\?xm$/i.test( str.substr( p - 4, 4 ) ) && '?' === str.charAt( p - 3 ) && '<' === str.charAt( p - 4 ) ) {
+					state = 1;
+					isXml = true;
+				}
+			} else if ( 3 === state ) {
+				if ( '>' === c ) {
+					if ( depth ) {
+						depth--;
+					} else if ( ! inQ ) {
+						inQ = '';
+						state = 0;
+					}
+				} else if ( '"' === c || "'" === c ) {
+					if ( p > 0 && '\\' !== prev && ( ! inQ || c === inQ ) ) {
+						inQ = inQ ? '' : c;
+					}
+				} else if ( '-' === c ) {
+					if ( p >= 2 && '-' === prev && '!' === str.charAt( p - 2 ) ) {
+						state = 4;
+					}
+				} else if ( ( 'e' === c || 'E' === c ) && p > 6 && /^doctyp$/i.test( str.substr( p - 6, 6 ) ) ) {
+					state = 1;
+				}
+			} else if ( '>' === c && ! inQ && p >= 2 && '-' === prev && '-' === str.charAt( p - 2 ) ) {
+				// State 4, inside <!-- -->: ends at the first `-->`.
+				inQ = '';
+				state = 0;
+			}
+			p++;
+		}
+
+		return out;
+	}
+
+	// PHP trim() with its default character list.
+	function phpTrim( str ) {
+		return str.replace( /^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '' );
+	}
+
+	// JobEligibility::rule_text(): trim( wp_strip_all_tags( $html ) ).
+	function ruleText( html ) {
+		var str = String( undefined === html || null === html ? '' : html ).replace( /<(script|style)[^>]*?>[\s\S]*?<\/\1>/gi, '' );
+		return phpTrim( stripTags( str ) );
+	}
+
+	// The code points html_entity_decode() decodes a numeric entity to under
+	// ENT_HTML5 (unicode_cp_is_allowed() in ext/standard/html.c, minus U+000D).
+	function cpAllowed( cp ) {
+		return ( cp >= 0x20 && cp <= 0x7e ) ||
+			( cp >= 0x09 && cp <= 0x0c && 0x0b !== cp ) ||
+			( cp >= 0xa0 && cp <= 0xd7ff ) ||
+			( cp >= 0xe000 && cp <= 0x10ffff && cp % 0x10000 < 0xfffe && ( cp < 0xfdd0 || cp > 0xfdef ) );
+	}
+
+	var entityDecoder = null;
+
+	// html_entity_decode( $s, ENT_QUOTES | ENT_HTML5, 'UTF-8' ): only
+	// `&name;`, `&#n;` and `&#xh;` with the semicolon, left to right, never
+	// re-decoding a result. A named entity is resolved by the browser's own
+	// HTML5 table; a browser's legacy prefix match ("&notit;" read as "¬it;")
+	// is refused, because PHP requires the whole name.
+	function decodeEntities( str ) {
+		return str.replace( /&(#[xX][0-9a-fA-F]+|#[0-9]+|[A-Za-z0-9]+);/g, function ( match, body ) {
+			if ( '#' === body.charAt( 0 ) ) {
+				var hex = 'x' === body.charAt( 1 ) || 'X' === body.charAt( 1 );
+				var cp = parseInt( body.slice( hex ? 2 : 1 ), hex ? 16 : 10 );
+				return isNaN( cp ) || cp > 0x10ffff || ! cpAllowed( cp ) ? match : String.fromCodePoint( cp );
+			}
+			entityDecoder = entityDecoder || document.createElement( 'textarea' );
+			entityDecoder.innerHTML = match;
+			var out = entityDecoder.value;
+			return out !== match && Array.from( out ).length <= 2 ? out : match;
+		} );
+	}
+
+	// JobEligibility::visible_text(): rule text, entities decoded, every run
+	// of JobEligibility::SPACE_CLASS squeezed to one space, then trimmed.
+	function visibleText( html ) {
+		return decodeEntities( ruleText( html ) )
+			.replace( /[ \t\n\v\f\r\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+/g, ' ' )
+			.replace( /^ +| +$/g, '' );
+	}
+
+	// JobEligibility::text_key(): the visible text with every space removed,
+	// an identity for "unchanged", never a measure.
+	function textKey( html ) {
+		return visibleText( html ).replace( / /g, '' );
+	}
+
+	// JobEligibility::has_title().
+	function hasTitle( title ) {
+		return '' !== visibleText( title );
+	}
+
+	// JobEligibility::has_description(): mb_strlen() counts code points, which
+	// Array.from() does too (String#length would count an emoji twice).
+	function hasDescription( content, excerpt ) {
+		var text = visibleText( content );
+		if ( '' === text ) {
+			text = visibleText( excerpt );
+		}
+		var min = parseInt( ( cfg().rules || {} ).minDescription, 10 );
+		return Array.from( text ).length >= ( isNaN( min ) ? 30 : min );
+	}
+
+	/* ---------- the post being edited ---------- */
+
+	// The block editor's store, only on a block editor screen: a plugin can
+	// load wp-data on the classic screen too, where that store is not this post.
+	function blockEditorStore() {
+		if ( ! document.body || ! document.body.classList.contains( 'block-editor-page' ) ) {
+			return null;
+		}
+		var data = window.wp && window.wp.data;
+		var store = data && 'function' === typeof data.select ? data.select( 'core/editor' ) : null;
+		return store && 'function' === typeof store.getEditedPostContent ? store : null;
+	}
+
+	function classicContent() {
+		var mce = window.tinymce && 'function' === typeof window.tinymce.get ? window.tinymce.get( 'content' ) : null;
+		if ( mce && ! mce.isHidden() ) {
+			// The Visual tab holds the body with paragraphs added and nothing
+			// between them (WordPress starts TinyMCE with indent off), so
+			// "<p>A</p><p>B</p>" would read "AB". removep() is the transform
+			// WordPress itself applies on save and on switching to Text, so
+			// the body measured here is the body that will be saved.
+			var html = mce.getContent();
+			var editor = window.wp && window.wp.editor;
+			return editor && 'function' === typeof editor.removep
+				? editor.removep( html )
+				: html.replace( /<\/p>\s*/gi, '</p>\n\n' ).replace( /<br\s*\/?>/gi, '\n' );
+		}
+		var area = document.getElementById( 'content' );
+		return area ? area.value : null;
+	}
+
+	// While the body and excerpt read the same as when the page was served,
+	// the server's verdict on the description is used: the snapshot,
+	// JobEligibility::description_publishes(), which also knows what
+	// shortcode tags, synced patterns and the excerpt fallback publish. Once
+	// either is edited the shared rule takes over. "The same" is compared on
+	// textKey(), the visible text with every space removed, because the same
+	// stored body arrives with different separators: the classic editor's
+	// Visual and Text tabs, removep() on a body stored as `<p>A</p><p>B</p>`
+	// or `A<br>B`, a block re-serialising itself, a re-encoded entity.
+	function bodyUnchanged( state ) {
+		var s = cfg().snapshot || {};
+		return 'string' === typeof s.bodyKey && 'string' === typeof s.excerptKey &&
+			textKey( state.content ) === s.bodyKey && textKey( state.excerpt ) === s.excerptKey;
+	}
+
+	function descriptionOk( post ) {
+		if ( null === post.content || bodyUnchanged( post ) ) {
+			return !! ( cfg().snapshot || {} ).description;
+		}
+		return hasDescription( post.content, post.excerpt );
+	}
+
+	// What the checklist measures right now. `null` fields fall back to the
+	// page-load snapshot.
+	function postState() {
+		var s = cfg().snapshot || {};
+		var state = {
+			title: null,
+			content: null,
+			excerpt: null,
+			published: !! s.published,
+			passwordOk: false !== s.passwordOk,
+		};
+		var store = blockEditorStore();
+		if ( store ) {
+			// Before the editor has loaded the post, every attribute reads as
+			// empty: keep the snapshot rather than flash "Add a title".
+			if ( 'function' === typeof store.getCurrentPostId && ! store.getCurrentPostId() ) {
+				return state;
+			}
+			try {
+				state.title = String( store.getEditedPostAttribute( 'title' ) || '' );
+				state.content = String( store.getEditedPostContent() || '' );
+				state.excerpt = String( store.getEditedPostAttribute( 'excerpt' ) || '' );
+				// The SAVED status: "Published" is true once the publish has
+				// gone through, not while the request is in flight.
+				state.published = 'publish' === store.getCurrentPostAttribute( 'status' );
+				state.passwordOk = '' === String( store.getEditedPostAttribute( 'password' ) || '' );
+			} catch ( err ) {
+				// Store not ready yet: keep the snapshot for this render.
+				state.title = null;
+				state.content = null;
+				state.excerpt = null;
+			}
+			return state;
+		}
+		var title = document.getElementById( 'title' );
+		var content = classicContent();
+		if ( title && null !== content ) {
+			var excerpt = document.getElementById( 'excerpt' );
+			state.title = title.value;
+			state.content = content;
+			state.excerpt = excerpt ? excerpt.value : '';
+		}
+		return state;
+	}
+
 	/* ---------- live readiness checklist ---------- */
 
-	// Field-level checks — mirror of JobEligibility::evaluate(). Each item's
-	// `tab` maps a failing required check to a tab dot; `req` marks it as gating
-	// eligibility (optional items never count against the total).
+	// Mirror of JobEligibility::evaluate(). Each item's `tab` maps a failing
+	// required check to a tab dot; `req` marks it as gating eligibility
+	// (optional items never count against the total).
 	function checks() {
 		var t = cfg().i18n || {};
 		var s = cfg().snapshot || {};
+		var post = postState();
 		var items = [];
 
-		items.push( { key: 'desc', tab: null, req: true, ok: !! s.description, title: t.descTitle, sub: s.description ? t.descOk : t.descTodo } );
+		var titleOk = null === post.title ? false !== s.title : hasTitle( post.title );
+		items.push( { key: 'title', tab: null, req: true, ok: titleOk, title: t.titleTitle, sub: titleOk ? t.titleOk : t.titleTodo } );
+
+		var descOk = descriptionOk( post );
+		items.push( { key: 'desc', tab: null, req: true, ok: descOk, title: t.descTitle, sub: descOk ? t.descOk : t.descTodo } );
 
 		var workplace = fieldVal( 'vakanssi_workplace' );
 		var locOk;
@@ -233,10 +557,10 @@
 			items.push( { key: 'close', tab: 'app', req: expired, ok: ! expired, title: t.closeTitle, sub: expired ? t.closeTodo : t.closeOk } );
 		}
 
-		if ( ! s.published ) {
+		if ( ! post.published ) {
 			items.push( { key: 'pub', tab: null, req: true, ok: false, title: t.pubTitle, sub: t.pubTodo } );
 		}
-		if ( false === s.passwordOk ) {
+		if ( ! post.passwordOk ) {
 			items.push( { key: 'pw', tab: null, req: true, ok: false, title: t.pwTitle, sub: t.pwTodo } );
 		}
 
@@ -349,12 +673,74 @@
 		}
 	}
 
+	/* ---------- keeping the checklist live ---------- */
+
+	// The verdict last rendered, so an editor change that moves no check (a
+	// cursor move, a selection, typing past the minimum) costs no re-render.
+	var lastVerdict = null;
+	var pending = null;
+
+	function verdict() {
+		var post = postState();
+		return [
+			null === post.title ? '' : hasTitle( post.title ),
+			descriptionOk( post ),
+			post.published,
+			post.passwordOk,
+		].join( '|' );
+	}
+
+	function refreshFromEditor() {
+		pending = null;
+		var next = verdict();
+		if ( next !== lastVerdict ) {
+			lastVerdict = next;
+			renderReadiness();
+		}
+	}
+
+	// The block editor's store notifies on every change, keystrokes and
+	// selection included; serializing the post on each one would be wasteful,
+	// so changes are coalesced.
+	function scheduleRefresh() {
+		if ( null === pending ) {
+			pending = window.setTimeout( refreshFromEditor, 150 );
+		}
+	}
+
+	function watchClassicMce( editor ) {
+		if ( editor && 'content' === editor.id && 'function' === typeof editor.on ) {
+			editor.on( 'input keyup change SetContent Undo Redo', scheduleRefresh );
+		}
+	}
+
+	function watchEditor() {
+		var data = window.wp && window.wp.data;
+		if ( blockEditorStore() && data && 'function' === typeof data.subscribe ) {
+			data.subscribe( scheduleRefresh );
+			return;
+		}
+
+		// Classic editor: the title and Text-tab fields fire `input`
+		// (delegated below); the Visual tab is TinyMCE, which fires its own.
+		if ( window.tinymce && 'function' === typeof window.tinymce.get ) {
+			watchClassicMce( window.tinymce.get( 'content' ) );
+		}
+		if ( window.jQuery ) {
+			window.jQuery( document ).on( 'tinymce-editor-init', function ( event, editor ) {
+				watchClassicMce( editor );
+			} );
+		}
+	}
+
 	/* ---------- init + delegation ---------- */
 
 	function init() {
 		sync();
 		initTabs();
+		lastVerdict = verdict();
 		renderReadiness();
+		watchEditor();
 	}
 
 	if ( 'loading' === document.readyState ) {
@@ -378,10 +764,13 @@
 		}
 	} );
 
-	// Text/number fields update the checklist as you type.
+	// Text/number fields update the checklist as you type, and so do the
+	// classic editor's title, Text-tab body and excerpt.
 	document.addEventListener( 'input', function ( e ) {
 		if ( e.target && e.target.closest && e.target.closest( '.vakanssi-jf' ) ) {
 			renderReadiness();
+		} else if ( e.target && ( 'title' === e.target.id || 'content' === e.target.id || 'excerpt' === e.target.id ) ) {
+			scheduleRefresh();
 		}
 	} );
 

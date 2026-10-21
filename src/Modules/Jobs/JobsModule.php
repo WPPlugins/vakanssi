@@ -73,6 +73,9 @@ final class JobsModule extends AbstractModule {
 		$eligibility = new JobEligibility( $fields );
 
 		( new JobPostType() )->register();
+		// Sample jobs from the setup wizard: a non-public status, so no
+		// visitor, crawler or apply POST reaches them; staff can preview.
+		( new SampleJobs() )->register();
 		( new JobTaxonomies() )->register();
 		$fields->register();
 		( new LocationTermSync() )->register();

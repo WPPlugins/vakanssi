@@ -7,8 +7,10 @@
 
 namespace Vakanssi\Modules\Intake;
 
+use Vakanssi\Modules\Email\EmailTemplates;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Support\ClientIp;
 use Vakanssi\Support\Iso;
@@ -131,11 +133,30 @@ class ApplicationForm {
 		if ( JobPostType::POST_TYPE !== get_post_type( $post_id ) || 'publish' !== get_post_status( $post_id ) ) {
 			return $default;
 		}
+		// Same predicate as CaptureService::job_closed(), so the form and the
+		// endpoint it posts to can never disagree about a sample job.
+		if ( SampleJobs::is_sample( $post_id ) ) {
+			return $default;
+		}
 
 		wp_enqueue_style( 'vakanssi-careers' );
 		// Progressive-enhancement double-submit guard (see careers.js's initApplyForm);
 		// with this script off the form still fully works, just without the guard.
+		// It also moves focus to the confirmation panel below.
 		wp_enqueue_script( 'vakanssi-careers' );
+
+		// After a successful submission the form gives way to a confirmation
+		// panel. Leaving the empty form under a one-line notice said nothing
+		// about what happens next and invited a second submission. The state
+		// is this request's own: ?vakanssi_applied only ever arrives on the
+		// redirect, and enqueue_standalone_notice() has already marked the
+		// response uncacheable for page caches and proxies.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display of the requester's own redirect state.
+		if ( isset( $_GET['vakanssi_applied'] ) ) {
+			$this->notice_rendered = true;
+
+			return $this->sent_panel( (int) $post_id );
+		}
 
 		$notice        = $this->notice();
 		$require       = (bool) apply_filters( 'vakanssi/intake/require_consent', true );
@@ -267,8 +288,13 @@ class ApplicationForm {
 					// double-submit guard (this form has no build step / wp.i18n; every
 					// other localized string careers.js needs is passed the same way —
 					// see data-hp-count-one/-many on the jobs listing).
+					// has-background / has-text-color: core's "this colour was chosen"
+					// classes. Twenty Twenty-One paints every other button in its own
+					// charcoal at (0,3,1), more than careers.css may weigh without also
+					// beating a site owner's CSS; it skips buttons that carry these.
+					// bin/check-frontend-css.php fails without them.
 					?>
-					<button type="submit" class="vakanssi-apply-button" data-hp-busy-text="<?php esc_attr_e( 'Submitting…', 'vakanssi' ); ?>"><?php esc_html_e( 'Submit application', 'vakanssi' ); ?></button>
+					<button type="submit" class="vakanssi-apply-button has-background has-text-color" data-hp-busy-text="<?php esc_attr_e( 'Submitting…', 'vakanssi' ); ?>"><?php esc_html_e( 'Submit application', 'vakanssi' ); ?></button>
 					<?php
 					// The optional retention disclosure is fine print beneath the button,
 					// the way sign-up and checkout forms carry their "by continuing" line:
@@ -282,6 +308,72 @@ class ApplicationForm {
 					<?php endif; ?>
 				</p>
 			</form>
+		</div>
+		<?php
+		return (string) ob_get_clean();
+	}
+
+	/**
+	 * The confirmation panel shown in place of the form after a successful
+	 * application.
+	 *
+	 * Says what happens next, and only what is true: the confirmation email
+	 * line appears only when this submission queued that email and it will
+	 * send. A re-apply to the same role, a `vakanssi/email/notify_applicant`
+	 * veto, a disabled template and a switched-off Email module all leave it
+	 * out. No applicant data is shown: the redirect carries none, by design. careers.js moves focus here so a screen reader
+	 * announces the result instead of starting again at the top of the page.
+	 *
+	 * @param int $post_id Job id.
+	 * @return string
+	 */
+	private function sent_panel( $post_id ) {
+		$steps = array();
+		// The handler adds vakanssi_emailed only when this submission queued a
+		// confirmation that will send (SubmissionHandler::succeed()). Checked
+		// against the template again in case it was switched off since.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only display of the requester's own redirect state.
+		if ( isset( $_GET['vakanssi_emailed'] ) && ( new EmailTemplates() )->is_enabled( 'confirmation' ) ) {
+			$steps[] = __( 'A confirmation email is on its way to the address you gave.', 'vakanssi' );
+		}
+		$steps[] = __( 'The hiring team will review your application.', 'vakanssi' );
+
+		ob_start();
+		?>
+		<div class="vakanssi-apply-form" id="vakanssi-apply">
+			<div class="vakanssi-apply-sent" role="region" aria-labelledby="vakanssi-apply-sent-title" data-hp-apply-sent>
+				<span class="vakanssi-apply-sent__icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"></path></svg></span>
+				<h3 class="vakanssi-apply-sent__title" id="vakanssi-apply-sent-title"><?php esc_html_e( 'Application received', 'vakanssi' ); ?></h3>
+				<p class="vakanssi-apply-sent__lead">
+					<?php
+					// The title as the page heading and the confirmation email print it
+					// (every the_title filter), but read off a copy with no password:
+					// core prefixes "Protected:" to a password job's title, and the
+					// panel only shows once that password has been entered.
+					$job_post  = get_post( $post_id );
+					$job_title = $job_post ? trim( wp_strip_all_tags( get_the_title( new \WP_Post( (object) array_merge( get_object_vars( $job_post ), array( 'post_password' => '' ) ) ) ) ) ) : '';
+					// Blank when nothing visible is left (a lone &nbsp; or zero-width
+					// space included); the check decodes, the printed title does not.
+					if ( '' === trim( str_replace( array( "\u{00A0}", "\u{200B}", "\u{3000}" ), '', html_entity_decode( $job_title, ENT_QUOTES, 'UTF-8' ) ) ) ) {
+						$job_title = '';
+					}
+					if ( '' === $job_title ) {
+						// An untitled job: the sentence 1.1.2 showed for every job,
+						// never "Thank you for applying for ." with a blank title.
+						esc_html_e( 'Thank you, your application has been received.', 'vakanssi' );
+					} else {
+						/* translators: %s: job title. */
+						printf( esc_html__( 'Thank you for applying for %s.', 'vakanssi' ), esc_html( $job_title ) );
+					}
+					?>
+				</p>
+				<p class="vakanssi-apply-sent__next"><?php esc_html_e( 'What happens next', 'vakanssi' ); ?></p>
+				<ol class="vakanssi-apply-sent__steps">
+					<?php foreach ( $steps as $step ) : ?>
+						<li><?php echo esc_html( $step ); ?></li>
+					<?php endforeach; ?>
+				</ol>
+			</div>
 		</div>
 		<?php
 		return (string) ob_get_clean();

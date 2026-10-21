@@ -154,6 +154,17 @@ class CareersArchive {
 
 		$query->set( 'posts_per_page', max( 1, min( 100, $per_page ) ) );
 		$query->set( 'has_password', false );
+
+		// Staff also see the setup wizard's sample jobs here, the same
+		// preview the [vakanssi_jobs] listing gives them, labelled as such.
+		// 'private' keeps what core already lists for these users (they hold
+		// the job type's read_private_posts); spelling the statuses out
+		// replaces core's default rather than adding to it. Visitors keep
+		// core's default, which never includes the sample status. Not on the
+		// archive's feed: a feed is for readers elsewhere, never a preview.
+		if ( SampleJobs::viewer_is_staff() && ! $query->is_feed() ) {
+			$query->set( 'post_status', array( 'publish', 'private', SampleJobs::STATUS ) );
+		}
 		$query->set( 'meta_query', JobFields::open_jobs_meta_query() );
 		$query->set(
 			'orderby',

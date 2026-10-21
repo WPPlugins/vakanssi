@@ -17,6 +17,7 @@ use Vakanssi\Support\EmailInput;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\PermalinkBase;
 use Vakanssi\Modules\Jobs\PermalinkConflicts;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\Svg;
 
@@ -2764,23 +2765,32 @@ final class OnboardingWizard {
 	 * real single job page — rendered by {@see \Vakanssi\Modules\Jobs\SingleJobTemplate}
 	 * — before they leave setup. Public so it is unit-testable.
 	 *
+	 * With no published job yet, the newest sample job stands in: sample jobs
+	 * are never published (SampleJobs), but the wizard is run by staff, who
+	 * get the labelled preview of the page, which is the point of the link.
+	 *
 	 * @return string
 	 */
 	public function latest_published_job_url() {
-		$ids = get_posts(
-			array(
-				'post_type'        => JobPostType::POST_TYPE,
-				'post_status'      => 'publish',
-				'numberposts'      => 1,
-				'orderby'          => 'date',
-				'order'            => 'DESC',
-				'fields'           => 'ids',
-				'suppress_filters' => false,
-				'no_found_rows'    => true,
-			)
-		);
+		foreach ( array( 'publish', SampleJobs::STATUS ) as $status ) {
+			$ids = get_posts(
+				array(
+					'post_type'        => JobPostType::POST_TYPE,
+					'post_status'      => $status,
+					'numberposts'      => 1,
+					'orderby'          => 'date',
+					'order'            => 'DESC',
+					'fields'           => 'ids',
+					'suppress_filters' => false,
+					'no_found_rows'    => true,
+				)
+			);
+			if ( ! empty( $ids ) ) {
+				return (string) get_permalink( (int) $ids[0] );
+			}
+		}
 
-		return empty( $ids ) ? '' : (string) get_permalink( (int) $ids[0] );
+		return '';
 	}
 
 	/**
@@ -2937,7 +2947,7 @@ final class OnboardingWizard {
 		if ( $sampled ) {
 			$rows[] = array(
 				'label'  => __( 'Sample data', 'vakanssi' ),
-				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'Installed', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'Example jobs and candidates, clearly labelled. Remove them in one click.', 'vakanssi' ) . '</span>',
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'Installed', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'Example jobs and candidates, hidden from visitors. Remove them in one click.', 'vakanssi' ) . '</span>',
 				'link'   => admin_url( 'admin.php?page=' . Admin::MENU_SLUG . '-tools&tab=status' ),
 				'action' => __( 'Remove', 'vakanssi' ),
 			);
@@ -2975,7 +2985,7 @@ final class OnboardingWizard {
 				<?php if ( $show_sample ) : ?>
 					<div class="hp-fork-card">
 						<span class="hp-fork-title"><?php esc_html_e( 'Explore with sample data', 'vakanssi' ); ?></span>
-						<span class="hp-fork-desc"><?php esc_html_e( '3 example jobs and 7 candidates across your pipeline, clearly labelled, removable in one click.', 'vakanssi' ); ?></span>
+						<span class="hp-fork-desc"><?php esc_html_e( '3 example jobs and 7 candidates across your pipeline, hidden from visitors and removable in one click.', 'vakanssi' ); ?></span>
 						<button type="submit" class="hp-btn-secondary hp-btn-secondary--sm" name="install_sample" value="1"><?php esc_html_e( 'Add sample data', 'vakanssi' ); ?></button>
 					</div>
 				<?php endif; ?>

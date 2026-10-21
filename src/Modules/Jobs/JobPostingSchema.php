@@ -15,9 +15,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /**
  * Emits schema.org JobPosting JSON-LD on single job pages — but only when the
- * job is {@see JobEligibility eligible} (published, not password-protected, has a
- * real description, a valid location model, an apply path, valid salary, and is
- * not expired) and when Vakanssi is the configured schema owner.
+ * job is {@see JobEligibility eligible} (published, titled, not password-protected,
+ * has a real description, a valid location model, an apply path, valid salary,
+ * and is not expired) and when Vakanssi is the configured schema owner.
  *
  * The schema is built from the SAME normalised model the visible job details use,
  * so markup and on-page content stay in sync (a Google policy requirement).
@@ -102,6 +102,12 @@ class JobPostingSchema {
 		if ( ! $this->eligibility->is_eligible( get_queried_object_id() ) ) {
 			return false;
 		}
+		// Never for sample content. Eligibility already needs a published job,
+		// and sample jobs are not published; this also covers one an older
+		// version published with only the flag, until the upgrade moves it.
+		if ( SampleJobs::is_sample( get_queried_object_id() ) ) {
+			return false;
+		}
 
 		/**
 		 * Filter whether the JobPosting schema is output.
@@ -183,8 +189,45 @@ class JobPostingSchema {
 		 * @param \WP_Post $post   The job post.
 		 */
 		$schema = apply_filters( 'vakanssi/jobs/schema', $schema, $post );
+		$schema = array_filter( (array) $schema );
 
-		return array_filter( $schema );
+		// `title` and `description` are required JobPosting properties, and
+		// array_filter() above drops an empty one silently: an untitled job
+		// used to publish a JobPosting with no `title` at all, which Google
+		// rejects. Eligibility already withholds such a job; this keeps the
+		// builder honest on its own, including after the filter.
+		if ( ! self::has_text( $schema, 'title', false ) || ! self::has_text( $schema, 'description', true ) ) {
+			return array();
+		}
+
+		return $schema;
+	}
+
+	/**
+	 * Whether a schema property holds visible text.
+	 *
+	 * The description is HTML, so its tags are not text. The title is
+	 * already plain text (decoded in build()), so it is only trimmed of
+	 * spaces: stripping tags again would read a title such as "<Senior>",
+	 * stored as `&lt;Senior&gt;`, as empty while JobEligibility::has_title()
+	 * (which measures the stored value) calls it a title.
+	 *
+	 * @param array<string, mixed> $schema  Schema.
+	 * @param string               $key     Property.
+	 * @param bool                 $is_html Whether the value is markup.
+	 * @return bool
+	 */
+	private static function has_text( array $schema, $key, $is_html ) {
+		if ( ! isset( $schema[ $key ] ) || ! is_string( $schema[ $key ] ) ) {
+			return false;
+		}
+		if ( $is_html ) {
+			return '' !== JobEligibility::visible_text( $schema[ $key ] );
+		}
+
+		$squeezed = preg_replace( '/[' . JobEligibility::SPACE_CLASS . ']+/u', '', $schema[ $key ] );
+
+		return '' !== ( null === $squeezed ? trim( $schema[ $key ] ) : $squeezed );
 	}
 
 	/**
@@ -326,12 +369,192 @@ class JobPostingSchema {
 	 * @return string
 	 */
 	private function description( $post ) {
-		$content = trim( (string) $post->post_content );
-		if ( '' === $content ) {
-			$content = (string) $post->post_excerpt;
+		return self::description_for( $post );
+	}
+
+	/**
+	 * The JobPosting description of a job: its body, or its excerpt when the
+	 * body yields no text.
+	 *
+	 * "No text" is measured on the rendered result, not the raw string, so a
+	 * body that is only an image, an empty block or a shortcode tag falls back
+	 * to the excerpt exactly as {@see JobEligibility::has_description()} does,
+	 * instead of the job reading "Eligible" while no JobPosting is printed.
+	 * JobEligibility::evaluate() calls this too, so a job whose description
+	 * renders empty is withheld with a reason rather than silently.
+	 *
+	 * @param \WP_Post $post Job post.
+	 * @return string
+	 */
+	public static function description_for( $post ) {
+		$html = self::description_html( (string) $post->post_content );
+		if ( '' === JobEligibility::visible_text( $html ) ) {
+			$html = self::description_html( (string) $post->post_excerpt );
 		}
 
-		return wpautop( self::unwrap_shortcodes( $content ) );
+		return $html;
+	}
+
+	/**
+	 * Tags kept in the JSON-LD description, with no attributes.
+	 *
+	 * Google's JobPosting reference says the description must be HTML with at
+	 * least paragraph breaks, that the feature recognizes `<p>`, `<ul>` and
+	 * `<li>`, and that heading and character-level tags are safe to include
+	 * though ignored. Everything else (links, images, embeds, layout wrappers,
+	 * classes, inline styles) is dropped and its text kept.
+	 *
+	 * @return array<string, array<string, bool>>
+	 */
+	private static function description_tags() {
+		$tags = array();
+		foreach ( array( 'p', 'br', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'b', 'em', 'i' ) as $tag ) {
+			$tags[ $tag ] = array();
+		}
+
+		return $tags;
+	}
+
+	/**
+	 * Turn a raw job body into the HTML Google for Jobs expects.
+	 *
+	 * A job written in the block editor is stored as block markup: every block
+	 * is wrapped in `<!-- wp:paragraph -->` comments. Running wpautop() over
+	 * that (as this used to) published those comments inside the description
+	 * and wrapped them in paragraphs of their own, so Google read
+	 * `<p><!-- wp:paragraph --></p>` ahead of every paragraph.
+	 *
+	 * Block content is assembled the way core renders a static block, from
+	 * each block's saved HTML, without running any block's render callback:
+	 * like the shortcodes in {@see unwrap_shortcodes()}, a dynamic block run
+	 * here would render on `wp_head`, before `the_content`, with every side
+	 * effect that implies. Synced patterns (`core/block`) are followed into
+	 * their own saved content, because a reused "Benefits" section is part of
+	 * the description. Classic content keeps wpautop(), which is what gives it
+	 * its paragraphs. Either way shortcode tags are unwrapped, any remaining
+	 * comment (`<!--more-->` too) goes, and the markup is reduced to
+	 * {@see description_tags()}.
+	 *
+	 * @param string $content Raw job body (post_content, or the excerpt).
+	 * @return string
+	 */
+	public static function description_html( $content ) {
+		$content = (string) $content;
+		$blocks  = has_blocks( $content );
+
+		$content = $blocks
+			? self::unwrap_shortcodes( self::static_block_html( parse_blocks( $content ) ) )
+			: self::unwrap_shortcodes( $content );
+
+		// Script and style bodies are code, not copy: wp_kses() would drop the
+		// tags and keep their text. wp_strip_all_tags() uses the same pattern.
+		// preg_* returns null on a backtrack limit; keeping the input then is
+		// better than publishing an empty description.
+		$content = preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', $content ) ?? $content;
+		$content = self::strip_comments( $content );
+
+		if ( ! $blocks ) {
+			// After the comments are gone, so a `<!--more-->` or an unclosed
+			// comment cannot end up inside (or cut off) a paragraph.
+			$content = wpautop( $content );
+		}
+
+		$content = wp_kses( $content, self::description_tags() );
+		// wp_kses() keeps comments and normalises a malformed one into a
+		// well-formed one, so anything it surfaced goes too.
+		$content = force_balance_tags( self::strip_comments( $content ) );
+
+		// An empty block (a paragraph the editor left behind) is an empty pair.
+		$content = preg_replace( '#<(p|li|h[1-6])>(?:\s|&nbsp;|<br\s*/?>)*</\1>#i', '', $content ) ?? $content;
+		$content = preg_replace( "/\n{3,}/", "\n\n", $content ) ?? $content;
+
+		return trim( $content );
+	}
+
+	/**
+	 * Remove HTML comments, including an unterminated one at the end.
+	 *
+	 * @param string $html Markup.
+	 * @return string
+	 */
+	private static function strip_comments( $html ) {
+		$html = (string) $html;
+		$html = preg_replace( '/<!--.*?-->/s', '', $html ) ?? $html;
+
+		return preg_replace( '/<!--.*$/s', '', $html ) ?? $html;
+	}
+
+	/**
+	 * The saved HTML of a list of parsed blocks, inner blocks included, with
+	 * no render callback run and no block delimiter kept.
+	 *
+	 * Mirrors how WP_Block::render() stitches `innerContent` (strings, with a
+	 * null for each inner block in order), minus the callbacks and filters.
+	 *
+	 * @param array<int, array<string, mixed>> $blocks Parsed blocks.
+	 * @param array<int, bool>                 $seen   Synced-pattern ids already
+	 *                                                 being expanded (loop guard).
+	 * @param int                              $depth  Nesting depth (bounded,
+	 *                                                 as the body is untrusted).
+	 * @return string
+	 */
+	private static function static_block_html( array $blocks, array $seen = array(), $depth = 0 ) {
+		if ( $depth > 20 ) {
+			return '';
+		}
+
+		$out = '';
+		foreach ( $blocks as $block ) {
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+
+			if ( 'core/block' === ( isset( $block['blockName'] ) ? $block['blockName'] : null ) ) {
+				$out .= self::synced_pattern_html( $block, $seen, $depth );
+				continue;
+			}
+
+			$inner  = isset( $block['innerBlocks'] ) && is_array( $block['innerBlocks'] ) ? array_values( $block['innerBlocks'] ) : array();
+			$chunks = isset( $block['innerContent'] ) && is_array( $block['innerContent'] ) ? $block['innerContent'] : array( isset( $block['innerHTML'] ) ? (string) $block['innerHTML'] : '' );
+			$next   = 0;
+			foreach ( $chunks as $chunk ) {
+				if ( is_string( $chunk ) ) {
+					$out .= $chunk;
+				} elseif ( isset( $inner[ $next ] ) ) {
+					$out .= self::static_block_html( array( $inner[ $next ] ), $seen, $depth + 1 );
+					++$next;
+				}
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The saved content of a synced pattern referenced from a job body.
+	 *
+	 * Only a published `wp_block` is followed, as core's own block does, and
+	 * a pattern that (directly or not) contains itself is expanded once.
+	 *
+	 * @param array<string, mixed> $block Parsed `core/block` block.
+	 * @param array<int, bool>     $seen  Ids already being expanded.
+	 * @param int                  $depth Nesting depth.
+	 * @return string
+	 */
+	private static function synced_pattern_html( array $block, array $seen, $depth ) {
+		$ref = isset( $block['attrs']['ref'] ) ? absint( $block['attrs']['ref'] ) : 0;
+		if ( ! $ref || isset( $seen[ $ref ] ) ) {
+			return '';
+		}
+
+		$pattern = get_post( $ref );
+		if ( ! $pattern instanceof \WP_Post || 'wp_block' !== $pattern->post_type || 'publish' !== $pattern->post_status || '' !== (string) $pattern->post_password ) {
+			return '';
+		}
+
+		$seen[ $ref ] = true;
+
+		return self::static_block_html( parse_blocks( (string) $pattern->post_content ), $seen, $depth + 1 );
 	}
 
 	/**

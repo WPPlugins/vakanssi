@@ -38,6 +38,18 @@ class Notifications {
 	private $deferred = array();
 
 	/**
+	 * Applications whose applicant confirmation was queued during this request.
+	 *
+	 * Read by the apply handler through {@see confirmation_queued()} so the
+	 * page a candidate lands on only says a confirmation email is coming when
+	 * one actually is: a re-apply to the same role fires no `created` hook,
+	 * and `vakanssi/email/notify_applicant` can suppress the send.
+	 *
+	 * @var array<int, true>
+	 */
+	private static $confirmation_queued = array();
+
+	/**
 	 * @var Mailer
 	 */
 	private $mailer;
@@ -109,6 +121,7 @@ class Notifications {
 		 */
 		if ( $applicant && apply_filters( 'vakanssi/email/notify_applicant', true, (int) $application_id, $data ) ) {
 			$this->defer_send( 'confirmation', $applicant, $context, (int) $application_id );
+			self::$confirmation_queued[ (int) $application_id ] = true;
 		}
 
 		$this->defer_send(
@@ -117,6 +130,21 @@ class Notifications {
 			$context,
 			(int) $application_id
 		);
+	}
+
+	/**
+	 * Whether this request queued the applicant confirmation for an application.
+	 *
+	 * Queued, not delivered: the send happens on shutdown, and Mailer::send()
+	 * still refuses it when the template or the Email module is off, which
+	 * callers check with {@see EmailTemplates::is_enabled()}. False when the
+	 * Email module never booted, because then nothing hooked `created`.
+	 *
+	 * @param int $application_id Application id.
+	 * @return bool
+	 */
+	public static function confirmation_queued( $application_id ) {
+		return isset( self::$confirmation_queued[ (int) $application_id ] );
 	}
 
 	/**

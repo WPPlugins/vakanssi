@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.1.2
+Stable tag: 1.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,6 +217,13 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.0 =
+* Fixed: sample data from the setup wizard is now seen only by signed-in staff. It never appears on the careers page, in search or in Google for Jobs, and sample jobs take no applications. Removing sample data keeps any sample job a real person applied to, and the Applications board no longer hides applications when no job is published.
+* Fixed: on classic themes such as Twenty Twenty-One, job descriptions keep their paragraph, list and heading spacing, and the Apply button and filter chips keep your brand colour.
+* Changed: after applying, candidates see a confirmation with what happens next instead of an empty form.
+* Fixed: jobs written in the block editor no longer send editor comments to Google for Jobs, and a job without a title is no longer marked eligible or published there. The job editor's readiness checklist now updates as you type and publish, and an untitled job reads "(no title)" on staff screens and in exports.
+* Fixed: on the apply form, a "too long" refusal no longer uses up the hourly limit, a long cover letter (Hebrew and emoji included) is kept whole after an error, a letter at the length limit with line breaks is no longer refused, and a job that has closed no longer says the answers were kept.
+
 = 1.1.2 =
 * Fixed: when staff change a candidate's email address, the old address stays on file for the privacy tools. Erasing, exporting or expiring that person also covers emails sent to the old address and stored copies of their details. A privacy request made with the old address does not find them, because the change is often a typo fix and that address may be someone else's.
 * Fixed: the application drawer asks before discarding a half-typed note or a half-filled interview form, when closing, stepping to another candidate, moving a stage in the List view or following a link out.

@@ -211,7 +211,9 @@ class LocationTermSync {
 		$job_ids = get_posts(
 			array(
 				'post_type'      => JobPostType::POST_TYPE,
-				'post_status'    => 'any',
+				// 'any' skips statuses excluded from search; the sample status is
+				// one (SampleJobs) and its jobs carry locations too.
+				'post_status'    => array( 'any', SampleJobs::STATUS ),
 				'posts_per_page' => -1,
 				'fields'         => 'ids',
 			)
@@ -256,7 +258,9 @@ class LocationTermSync {
 		$job_ids = get_posts(
 			array(
 				'post_type'      => JobPostType::POST_TYPE,
-				'post_status'    => 'any',
+				// 'any' skips statuses excluded from search; the sample status is
+				// one (SampleJobs) and its jobs carry locations too.
+				'post_status'    => array( 'any', SampleJobs::STATUS ),
 				'posts_per_page' => -1,
 				'fields'         => 'ids',
 				'tax_query'      => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- unbounded on purpose, ids only: every job tagged with the location term an admin just renamed (edited_ hook), so each one's stored locality text can be resynced.

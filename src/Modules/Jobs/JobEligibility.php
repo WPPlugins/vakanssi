@@ -85,6 +85,11 @@ class JobEligibility {
 		if ( 'publish' !== $post->post_status ) {
 			$missing[] = __( 'Publish the job.', 'vakanssi' );
 		}
+		if ( ! self::has_title( $post ) ) {
+			// Google rejects a JobPosting without a title, and the schema
+			// builder used to drop the empty key and publish the rest.
+			$missing[] = __( 'Add a job title.', 'vakanssi' );
+		}
 		if ( '' !== (string) $post->post_password ) {
 			// Names the consequence, because it is no longer only a schema
 			// matter: a protected job is now withheld from the careers listing
@@ -92,7 +97,7 @@ class JobEligibility {
 			// not have to discover that by looking at the careers page.
 			$missing[] = __( 'Remove password protection; it also keeps the job off your careers page.', 'vakanssi' );
 		}
-		if ( ! $this->has_description( $post ) ) {
+		if ( ! self::description_publishes( $post ) ) {
 			$missing[] = __( 'Add a real job description (more than a title).', 'vakanssi' );
 		}
 
@@ -218,15 +223,120 @@ class JobEligibility {
 	}
 
 	/**
-	 * Whether the post has a meaningful description.
+	 * The markup with tags, comments (block delimiters included) and
+	 * script/style bodies removed, then trimmed; entities are not decoded
+	 * here. The first step of {@see visible_text()}, which the rules count.
+	 *
+	 * The job editor's live readiness checklist re-implements both in
+	 * assets/js/job-editor.js (`ruleText()`, `visibleText()`), so the two
+	 * cannot disagree about a job being typed. tests/fixtures/job-readiness-rules.json
+	 * holds the cases both sides are tested against (JobReadinessRulesParityTest
+	 * and tests/js/job-editor-readiness-live.test.js); change one side and the
+	 * other fails.
+	 *
+	 * @param string $html Title or body markup.
+	 * @return string
+	 */
+	public static function rule_text( $html ) {
+		return trim( wp_strip_all_tags( (string) $html ) );
+	}
+
+	/**
+	 * Characters the rules treat as space: ASCII whitespace plus the Unicode
+	 * spaces an entity can decode to. An explicit list (not \s), so the PCRE
+	 * pattern here and the JavaScript one in job-editor.js match the same
+	 * characters.
+	 */
+	const SPACE_CLASS = ' \t\n\x0B\f\r\x{00A0}\x{1680}\x{2000}-\x{200B}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}';
+
+	/**
+	 * The text a reader sees: {@see rule_text()}, with entities decoded
+	 * (`&nbsp;` is a space, `&amp;` one character) and every run of space
+	 * squeezed to one, then trimmed. This is what the title and description
+	 * rules count, so a body of `&nbsp;` or `&#160;` is not a description.
+	 * Mirrored by `visibleText()` in assets/js/job-editor.js.
+	 *
+	 * @param string $html Title or body markup.
+	 * @return string
+	 */
+	public static function visible_text( $html ) {
+		$text     = html_entity_decode( self::rule_text( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		$squeezed = preg_replace( '/[' . self::SPACE_CLASS . ']+/u', ' ', $text );
+		// preg_* returns null on invalid UTF-8; the undecorated text is then
+		// the better answer than none.
+		$text = null === $squeezed ? $text : $squeezed;
+
+		return trim( $text, ' ' );
+	}
+
+	/**
+	 * The visible text with every space removed: what "the body has not been
+	 * edited" is compared on.
+	 *
+	 * Not a measure of anything, only an identity. The same stored body
+	 * reaches the browser with different separators: the classic editor's
+	 * Visual tab returns `<p>A</p><p>B</p>` (through removep(), "A\n\nB")
+	 * for a body stored compactly as `<p>A</p><p>B</p>`, whose visible text
+	 * here is "AB"; `A<br>B` and `<ul><li>A</li><li>B</li></ul>` likewise.
+	 * Comparing with the separators removed on both sides makes that the
+	 * same body. Mirrored by `textKey()` in assets/js/job-editor.js.
+	 *
+	 * @param string $html Body or excerpt markup.
+	 * @return string
+	 */
+	public static function text_key( $html ) {
+		$text = self::visible_text( $html );
+		$key  = preg_replace( '/[' . self::SPACE_CLASS . ']+/u', '', $text );
+
+		return null === $key ? $text : $key;
+	}
+
+	/**
+	 * Whether the job has a title.
 	 *
 	 * @param \WP_Post $post Job post.
 	 * @return bool
 	 */
-	private function has_description( $post ) {
-		$text = trim( wp_strip_all_tags( (string) $post->post_content ) );
+	public static function has_title( $post ) {
+		return '' !== self::visible_text( $post->post_title );
+	}
+
+	/**
+	 * Whether the job's description will actually be published: it passes
+	 * {@see has_description()} AND the JobPosting description built from it
+	 * has text.
+	 *
+	 * The second half is the one server-side refinement of the shared rule:
+	 * the length rule applied to what is actually published. They differ
+	 * only where the browser cannot follow: shortcode tags (unwrapped, so a
+	 * body of only tags publishes nothing), a synced pattern (expanded), and
+	 * the excerpt fallback when the body renders no text. Google rejects a
+	 * JobPosting without a description, so the builder withholds it; this
+	 * keeps "Eligible" from claiming otherwise. The editor checklist cannot render
+	 * the body in the browser: it uses this verdict (the page-load snapshot)
+	 * while the body is unchanged since load, and the shared rule once it is
+	 * edited.
+	 *
+	 * @param \WP_Post $post Job post.
+	 * @return bool
+	 */
+	public static function description_publishes( $post ) {
+		return self::has_description( $post )
+			&& mb_strlen( self::visible_text( JobPostingSchema::description_for( $post ) ) ) >= self::MIN_DESCRIPTION;
+	}
+
+	/**
+	 * Whether the post has a meaningful description: at least
+	 * {@see MIN_DESCRIPTION} characters of body text, or of excerpt text when
+	 * the body has none.
+	 *
+	 * @param \WP_Post $post Job post.
+	 * @return bool
+	 */
+	public static function has_description( $post ) {
+		$text = self::visible_text( $post->post_content );
 		if ( '' === $text ) {
-			$text = trim( wp_strip_all_tags( (string) $post->post_excerpt ) );
+			$text = self::visible_text( $post->post_excerpt );
 		}
 
 		return mb_strlen( $text ) >= self::MIN_DESCRIPTION;

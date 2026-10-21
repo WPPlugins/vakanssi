@@ -730,20 +730,25 @@ class JobFields {
 		$v = $this->get( $post->ID );
 
 		// Eligibility panel: rendered server-side so it works with no JS, and
-		// upgraded into a live "readiness" checklist by job-editor.js. The
-		// snapshot below feeds the JS the post-level checks it can't recompute
-		// from the meta box (description lives in the editor; publish/password
-		// are post state) plus whether a built-in apply path exists.
+		// upgraded into a live "readiness" checklist by job-editor.js, which
+		// re-measures title, description and publish state from the editor as
+		// they change. The snapshot is its fallback when no editor is
+		// readable, computed by the same JobEligibility rules, plus whether a
+		// built-in apply path exists (which only the server can know).
 		$eligibility = ( new JobEligibility( $this ) )->evaluate( $post->ID );
-		$desc        = trim( wp_strip_all_tags( (string) $post->post_content ) );
-		if ( '' === $desc ) {
-			$desc = trim( wp_strip_all_tags( (string) $post->post_excerpt ) );
-		}
 		$this->localize_readiness(
 			array(
 				'published'    => ( 'publish' === $post->post_status ),
 				'passwordOk'   => ( '' === (string) $post->post_password ),
-				'description'  => ( mb_strlen( $desc ) >= JobEligibility::MIN_DESCRIPTION ),
+				'title'        => JobEligibility::has_title( $post ),
+				'description'  => JobEligibility::description_publishes( $post ),
+				// The text the verdicts above were measured on, with every
+				// space removed (JobEligibility::text_key()). While the
+				// editor's body and excerpt still give the same key, the
+				// checklist keeps the server's description verdict, which
+				// also knows what shortcodes and synced patterns publish.
+				'bodyKey'      => JobEligibility::text_key( $post->post_content ),
+				'excerptKey'   => JobEligibility::text_key( $post->post_excerpt ),
 				'builtinApply' => (bool) apply_filters( 'vakanssi/jobs/has_apply_path', false, $post->ID ),
 			)
 		);
@@ -829,12 +834,17 @@ class JobFields {
 	 * editor script; the checklist is built client-side from these plus the
 	 * live meta-box field values.
 	 *
-	 * @param array<string, bool> $snapshot Post-level checks the JS can't recompute.
+	 * @param array<string, bool> $snapshot Post-level checks at page load.
 	 * @return void
 	 */
 	private function localize_readiness( array $snapshot ) {
 		$data = array(
 			'snapshot' => $snapshot,
+			// The numbers the client-side rules need, from the server's
+			// constants rather than copied into the script.
+			'rules'    => array(
+				'minDescription' => JobEligibility::MIN_DESCRIPTION,
+			),
 			'i18n'     => array(
 				'title'            => __( 'Google for Jobs readiness', 'vakanssi' ),
 				'eligible'         => __( 'Eligible', 'vakanssi' ),
@@ -843,6 +853,9 @@ class JobFields {
 				'showChecks'       => __( 'Show checks', 'vakanssi' ),
 				/* translators: 1: number of completed required checks, 2: total required checks. */
 				'progress'         => __( '%1$s of %2$s done', 'vakanssi' ),
+				'titleTitle'       => __( 'Job title', 'vakanssi' ),
+				'titleOk'          => __( 'Added', 'vakanssi' ),
+				'titleTodo'        => __( 'Add a title', 'vakanssi' ),
 				'descTitle'        => __( 'Job description', 'vakanssi' ),
 				'descOk'           => __( 'Added', 'vakanssi' ),
 				'descTodo'         => sprintf(
@@ -874,7 +887,11 @@ class JobFields {
 		);
 		wp_add_inline_script(
 			'vakanssi-job-editor',
-			'window.vakanssiJobEditor = ' . wp_json_encode( $data ) . ';',
+			// JSON_HEX_TAG: the snapshot carries the job's decoded text, and a
+			// literal `<!--` or `<script` in it would otherwise steer the HTML
+			// parser out of this inline script (core escapes that itself only
+			// from WordPress 7.1; the plugin supports 6.6).
+			'window.vakanssiJobEditor = ' . wp_json_encode( $data, JSON_HEX_TAG ) . ';',
 			'before'
 		);
 	}
@@ -1117,7 +1134,7 @@ class JobFields {
 					<span class="description"><?php esc_html_e( 'The job stops being eligible for Google for Jobs after this date.', 'vakanssi' ); ?></span></p>
 				<p><label for="vakanssi_apply_url"><?php esc_html_e( 'External apply URL (optional)', 'vakanssi' ); ?></label>
 					<input type="url" id="vakanssi_apply_url" name="vakanssi_apply_url" value="<?php echo esc_attr( $v['apply_url'] ); ?>" placeholder="https://" />
-					<span class="description"><?php esc_html_e( 'Leave the external apply URL blank to use the built-in application form (arrives with the intake module).', 'vakanssi' ); ?></span></p>
+					<span class="description"><?php esc_html_e( 'Leave blank to take applications through the built-in form on the job page.', 'vakanssi' ); ?></span></p>
 				<p class="full"><label for="vakanssi_notify_email"><?php esc_html_e( 'Notification email (optional)', 'vakanssi' ); ?></label>
 					<input type="email" id="vakanssi_notify_email" name="vakanssi_notify_email" value="<?php echo esc_attr( $v['notify_email'] ); ?>" placeholder="<?php esc_attr_e( 'Defaults to the global notification address', 'vakanssi' ); ?>" />
 					<span class="description"><?php esc_html_e( 'New applications for this job are announced to this address.', 'vakanssi' ); ?></span></p>

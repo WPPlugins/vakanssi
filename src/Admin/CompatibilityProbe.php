@@ -50,6 +50,7 @@ final class CompatibilityProbe {
 		'cv_present'      => 'CV attached. Covered by the integration suite.',
 		'job_closed'      => 'Job open/closed gate. Covered by the integration suite.',
 		'extra_validate'  => 'The vakanssi/intake/validate seam. Owned by whatever hooks it.',
+		'field_length'    => 'Field lengths (CaptureService::over_length()). Covered by the integration suite (OverLongFieldQuotaTest, ApplyFieldLengthTest).',
 		'cv_single'       => 'CV field posted as a list (vakanssi_cv[]), so no single file. Covered by the integration suite (ApplyNonceAdvisoryTest).',
 		'cv_valid'        => 'CV type/size/signature validation. Covered by the integration suite, and by the storage check this probe already makes.',
 		'rate_limit'      => 'Per-IP submission rate limit. Deliberately unprobed, as above.',

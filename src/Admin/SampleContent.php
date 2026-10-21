@@ -12,6 +12,7 @@ use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Modules\Pipeline\ApplicationService;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Security\Capabilities;
@@ -35,14 +36,20 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Everything created is flagged (post meta on jobs, an application_meta row on
  * applications, recorded candidate ids in an option), and removal deletes only
  * flagged rows: candidates are additionally kept whenever they still have a
- * non-sample application, so real data is structurally unreachable.
+ * non-sample application, and a sample job is kept (as a draft, no longer
+ * flagged) whenever an application that is not sample content points at it,
+ * so real data is structurally unreachable.
+ *
+ * Sample jobs are created in {@see SampleJobs::STATUS}, never published:
+ * visitors, crawlers and the public apply endpoint never see them, while staff
+ * can preview them on the careers page. See SampleJobs for why.
  */
 final class SampleContent {
 
 	/**
-	 * Post meta flag on sample jobs.
+	 * Post meta flag on sample jobs (the same key as {@see SampleJobs::FLAG}).
 	 */
-	const JOB_FLAG = '_vakanssi_demo';
+	const JOB_FLAG = SampleJobs::FLAG;
 
 	/**
 	 * application_meta key flagging sample applications.
@@ -58,6 +65,13 @@ final class SampleContent {
 	 * admin-post action for the one-click removal.
 	 */
 	const ACTION = 'vakanssi_remove_sample';
+
+	/**
+	 * Transient (suffixed with the user id) carrying the ids of the sample jobs
+	 * the last removal kept, from the admin-post handler to the Status tab
+	 * notice the redirect lands on.
+	 */
+	const KEPT_TRANSIENT = 'vakanssi_sample_kept_';
 
 	/**
 	 * Hook registration.
@@ -219,16 +233,24 @@ final class SampleContent {
 	}
 
 	/**
-	 * Remove all sample content. Only flagged rows are eligible, and sample
-	 * candidates survive whenever they still have a non-sample application.
+	 * Remove all sample content. Only flagged rows are eligible, sample
+	 * candidates survive whenever they still have a non-sample application, and
+	 * a sample job survives whenever any application still points at it.
 	 *
-	 * @return array{jobs: int, candidates: int, applications: int}
+	 * That last rule is the one a real visitor needs: a sample job used to be
+	 * public, someone applied to it for real, and removal force-deleted the job
+	 * under their application. A job with an application left after the sample
+	 * applications are gone is real data now, so it is kept as a draft and stops
+	 * being sample content (the flag goes), and the caller is told which.
+	 *
+	 * @return array{jobs: int, candidates: int, applications: int, kept_jobs: int[]}
 	 */
 	public function remove() {
 		$counts = array(
 			'jobs'         => 0,
 			'candidates'   => 0,
 			'applications' => 0,
+			'kept_jobs'    => array(),
 		);
 
 		// 1. Applications first (full GDPR cascade: files, meta, notes, emails…).
@@ -255,13 +277,25 @@ final class SampleContent {
 			}
 		}
 
-		// 3. Flagged jobs, re-checked defensively before deletion.
+		// 3. Flagged jobs, re-checked defensively before deletion. The sample
+		// applications are gone by now, so any application still pointing at
+		// a job is real: keep that job, as a draft, and unflag it.
 		foreach ( $this->sample_job_ids() as $job_id ) {
 			$post = get_post( $job_id );
 			if ( ! $post instanceof \WP_Post || JobPostType::POST_TYPE !== $post->post_type ) {
 				continue;
 			}
 			if ( '1' !== get_post_meta( $job_id, self::JOB_FLAG, true ) ) {
+				continue;
+			}
+			if ( $this->job_has_applications( $job_id ) ) {
+				// Kept either way: it is never deleted. Reported as kept only
+				// once it really is an ordinary draft; if the status change
+				// failed it stays a hidden, flagged sample, and the next
+				// removal tries again.
+				if ( $this->keep_as_real_job( $post ) ) {
+					$counts['kept_jobs'][] = (int) $job_id;
+				}
 				continue;
 			}
 			if ( wp_delete_post( $job_id, true ) ) {
@@ -271,6 +305,7 @@ final class SampleContent {
 
 		vakanssi_update_option( self::OPTION, false );
 		delete_option( 'vakanssi_' . self::OPTION );
+		delete_option( 'vakanssi_' . SampleJobs::HIDDEN_OPTION );
 
 		return $counts;
 	}
@@ -289,10 +324,100 @@ final class SampleContent {
 		$counts = $this->remove();
 		$total  = (int) $counts['jobs'] + (int) $counts['applications'];
 
+		// The Status tab names what was kept. Carried in a short-lived per-user
+		// transient rather than the redirect URL, so the notice cannot be
+		// forged into listing arbitrary posts.
+		if ( array() !== $counts['kept_jobs'] ) {
+			set_transient( self::KEPT_TRANSIENT . get_current_user_id(), $counts['kept_jobs'], 10 * MINUTE_IN_SECONDS );
+		}
+
 		$referer  = wp_get_referer();
 		$redirect = $referer ? $referer : admin_url( 'admin.php?page=' . Admin::MENU_SLUG );
 		wp_safe_redirect( add_query_arg( 'vakanssi-sample-removed', $total, $redirect ) );
 		exit;
+	}
+
+	/**
+	 * The jobs the current user's last removal kept, once: the transient is
+	 * deleted as it is read, so a reload does not repeat the notice. Only ids
+	 * that are still jobs.
+	 *
+	 * @return \WP_Post[]
+	 */
+	public static function take_kept_jobs() {
+		$key = self::KEPT_TRANSIENT . get_current_user_id();
+		$ids = get_transient( $key );
+		delete_transient( $key );
+
+		$jobs = array();
+		foreach ( array_map( 'absint', (array) $ids ) as $job_id ) {
+			$post = $job_id ? get_post( $job_id ) : null;
+			if ( $post instanceof \WP_Post && JobPostType::POST_TYPE === $post->post_type ) {
+				$jobs[] = $post;
+			}
+		}
+
+		return $jobs;
+	}
+
+	/**
+	 * Jobs the upgrade to sample-job privacy moved out of public view
+	 * ({@see SampleJobs::hide_legacy_sample_jobs()}) that are still sample jobs.
+	 *
+	 * @return \WP_Post[]
+	 */
+	public static function jobs_hidden_on_upgrade() {
+		$jobs = array();
+		foreach ( array_map( 'absint', (array) vakanssi_option( SampleJobs::HIDDEN_OPTION, array() ) ) as $job_id ) {
+			$post = $job_id ? get_post( $job_id ) : null;
+			if ( $post instanceof \WP_Post && SampleJobs::STATUS === $post->post_status ) {
+				$jobs[] = $post;
+			}
+		}
+
+		return $jobs;
+	}
+
+	/**
+	 * Whether any application, of any status, points at a job. Unscoped on
+	 * purpose: this guards a delete, so it must see every row, not only the
+	 * ones the current user's view is scoped to.
+	 *
+	 * @param int $job_id Job id.
+	 * @return bool
+	 */
+	private function job_has_applications( $job_id ) {
+		global $wpdb;
+
+		return null !== $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads plugin tables, and this guards a delete, so it must be fresh.
+			$wpdb->prepare(
+				'SELECT id FROM %i WHERE job_id = %d LIMIT 1',
+				vakanssi_table( 'applications' ),
+				(int) $job_id
+			)
+		);
+	}
+
+	/**
+	 * Turn a sample job that real people applied to into an ordinary job: a
+	 * draft (never public until someone publishes it), no longer flagged, so a
+	 * later removal leaves it alone and the jobs list stops calling it sample.
+	 *
+	 * The flag goes only once the job is no longer in a public or sample
+	 * status, so a failed status change can never leave an unflagged job in
+	 * the sample status (hidden, and unreachable by a later removal).
+	 *
+	 * @param \WP_Post $post Job.
+	 * @return bool Whether the job is now an ordinary, unflagged job.
+	 */
+	private function keep_as_real_job( \WP_Post $post ) {
+		if ( in_array( $post->post_status, array( SampleJobs::STATUS, 'publish', 'future' ), true )
+			&& ! SampleJobs::set_status( $post->ID, 'draft' ) ) {
+			return false;
+		}
+		delete_post_meta( $post->ID, self::JOB_FLAG );
+
+		return true;
 	}
 
 	/**
@@ -380,8 +505,10 @@ final class SampleContent {
 	}
 
 	/**
-	 * The three sample jobs. All pass every Google-for-Jobs eligibility rule
-	 * and use the built-in application form (no external apply URL).
+	 * The three sample jobs. Every field passes the Google-for-Jobs rules, so
+	 * the staff preview shows a complete job page; they emit no JobPosting
+	 * markup only because they are never published. They use the built-in
+	 * application form (no external apply URL).
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
@@ -525,10 +652,13 @@ final class SampleContent {
 	 * @return int Job id.
 	 */
 	private function insert_job( array $definition ) {
+		// Never 'publish': a sample job lives in the non-public sample status,
+		// which keeps it off the careers page, out of search and Google for
+		// Jobs, and out of the public apply endpoint (SampleJobs).
 		$job_id = wp_insert_post(
 			array(
 				'post_type'    => JobPostType::POST_TYPE,
-				'post_status'  => 'publish',
+				'post_status'  => SampleJobs::STATUS,
 				'post_title'   => $definition['title'],
 				'post_content' => $definition['content'],
 			)

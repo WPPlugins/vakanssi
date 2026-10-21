@@ -160,12 +160,17 @@ class JobDetails {
 		$this->rendered = true;
 		$post_id        = get_the_ID();
 
+		// A sample job's page opens only for staff (its status is not public;
+		// see SampleJobs), as a preview. Say so first, so nobody mistakes it
+		// for a live role.
+		$sample = SampleJobs::is_sample( $post_id ) && SampleJobs::viewer_is_staff() ? wp_kses_post( SampleJobs::staff_notice( 'job' ) ) : '';
+
 		// On an expired job, the admin can opt to replace the whole listing with
 		// just the closed notice; the noindex + dropped schema already keep it
 		// out of search either way.
 		$f = $this->fields->get( $post_id );
 		if ( JobEligibility::is_expired( $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
-			return wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
+			return $sample . wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
 		}
 
 		// The details block can be dropped from the auto-append — the owner may
@@ -185,7 +190,7 @@ class JobDetails {
 		// and iframes an author with unfiltered_html put there.
 		// tests/Integration/JobPageKsesTest.php proves the allowlist lossless
 		// on the fullest appended block.
-		return $content . wp_kses(
+		return $sample . $content . wp_kses(
 			Svg::strip_unsafe_elements( $details . $this->apply_html( $post_id ) . $related . $this->back_link_html() ),
 			Svg::apply_form()
 		);
@@ -507,6 +512,15 @@ class JobDetails {
 		// a locked job never consumes the once-per-job slot.
 		if ( post_password_required( $post_id ) ) {
 			return '';
+		}
+
+		// Sample content takes no applications (CaptureService::job_closed()
+		// refuses them). The Elementor Apply widget reaches here with any job
+		// id, so a visitor gets nothing at all and staff get the reason.
+		if ( SampleJobs::is_sample( $post_id ) ) {
+			return SampleJobs::viewer_is_staff()
+				? '<p class="vakanssi-apply vakanssi-apply--soon">' . esc_html__( 'Sample jobs do not take applications. Post a real job to start receiving them.', 'vakanssi' ) . '</p>'
+				: '';
 		}
 
 		// The Elementor editor canvas re-renders widgets in one request and must

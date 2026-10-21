@@ -12,6 +12,7 @@ use Vakanssi\Modules\Intake\DownloadEndpoint;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\BulkActionLabels;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Monogram;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -506,8 +507,7 @@ class CandidatesListTable extends \WP_List_Table {
 		// Settled in prepare_items(); a row rendered without it is looked up.
 		$exists = isset( $this->job_exists[ $job_id ] ) ? $this->job_exists[ $job_id ] : ( $job_id && null !== get_post( $job_id ) );
 
-		$title = $item['job_title'] ? $item['job_title'] : ( $exists ? get_the_title( $job_id ) : '' );
-		$title = $title ? $title : __( '(unspecified)', 'vakanssi' );
+		$title = JobTitle::for_job( $item['job_title'], $job_id );
 
 		if ( $exists && current_user_can( Capabilities::MANAGE_JOBS ) ) {
 			$edit = get_edit_post_link( $job_id );

@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Pipeline;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\Csv;
 use Vakanssi\Support\CsvDownload;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\PlainText;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -190,7 +191,7 @@ final class ApplicationsExport {
 			foreach ( $results as $r ) {
 				// get_the_title() text either way (`&#8217;` for an
 				// apostrophe), which a spreadsheet shows literally.
-				$job_title = PlainText::from_html( '' !== (string) $r['job_title'] ? $r['job_title'] : get_the_title( (int) $r['job_id'] ) );
+				$job_title = PlainText::from_html( JobTitle::for_job( $r['job_title'], $r['job_id'] ) );
 
 				$row = array(
 					$r['id'],

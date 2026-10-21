@@ -29,7 +29,7 @@ final class DataSummary {
 		global $wpdb;
 
 		$post_counts   = wp_count_posts( 'vakanssi_job' );
-		$counted_stati = array( 'publish', 'draft', 'pending', 'future', 'private' );
+		$counted_stati = array( 'publish', 'draft', 'pending', 'future', 'private', \Vakanssi\Modules\Jobs\SampleJobs::STATUS );
 		$jobs          = 0;
 		foreach ( $counted_stati as $status ) {
 			$jobs += (int) ( isset( $post_counts->$status ) ? $post_counts->$status : 0 );

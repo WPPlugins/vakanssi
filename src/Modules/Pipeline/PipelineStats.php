@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Pipeline;
 
 use Vakanssi\Database\Repositories\ApplicationRepository;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Security\AuthorizationPolicy;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -267,7 +268,7 @@ class PipelineStats {
 	public function per_job_detail() {
 		$now = time();
 
-		return array_map(
+		$rows = array_map(
 			static function ( $row ) use ( $now ) {
 				$oldest_ts = strtotime( (string) $row['oldest'] . ' UTC' );
 
@@ -281,6 +282,13 @@ class PipelineStats {
 			},
 			$this->per_job_detail_rows()
 		);
+
+		// A job applied to while untitled and named since has an
+		// empty-snapshot row and a named one; they are one job.
+		$rows = JobTitle::fold_untitled_rows( $rows, array( 'count', 'unviewed' ), array( 'oldest_days' ) );
+		$rows = JobTitle::by_count_then_position( $rows, 'count' );
+
+		return $rows;
 	}
 
 	/**

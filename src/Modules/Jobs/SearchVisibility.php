@@ -76,7 +76,7 @@ class SearchVisibility {
 	/* --- robots ----------------------------------------------------------- */
 
 	/**
-	 * Core/Yoast robots: mark expired job pages noindex.
+	 * Core/Yoast robots: mark expired and sample job pages noindex.
 	 *
 	 * Note: noindex only — not nofollow; the page's internal links (other open
 	 * roles, the careers page) stay useful to a crawler.
@@ -85,7 +85,7 @@ class SearchVisibility {
 	 * @return array<string, mixed>
 	 */
 	public function robots( $robots ) {
-		if ( is_array( $robots ) && $this->is_expired_singular_job() ) {
+		if ( is_array( $robots ) && ( $this->is_expired_singular_job() || $this->is_sample_singular_job() ) ) {
 			$robots['noindex'] = true;
 		}
 
@@ -104,7 +104,7 @@ class SearchVisibility {
 	 * @return array<string, mixed>
 	 */
 	public function vendor_robots( $robots ) {
-		if ( ! is_array( $robots ) || ! $this->is_expired_singular_job() ) {
+		if ( ! is_array( $robots ) || ! ( $this->is_expired_singular_job() || $this->is_sample_singular_job() ) ) {
 			return $robots;
 		}
 
@@ -217,6 +217,18 @@ class SearchVisibility {
 	}
 
 	/* --- the predicate ----------------------------------------------------- */
+
+	/**
+	 * Whether the current request is a sample job's page. Only staff can open
+	 * one (its status is not public), but the page must still never be
+	 * indexable: a crawler holding a logged-in session, or a page cache that
+	 * stored the staff copy, would otherwise carry it into an index.
+	 *
+	 * @return bool
+	 */
+	public function is_sample_singular_job() {
+		return is_singular( JobPostType::POST_TYPE ) && SampleJobs::is_sample( get_queried_object_id() );
+	}
 
 	/**
 	 * Whether the current request is a single, expired job page.

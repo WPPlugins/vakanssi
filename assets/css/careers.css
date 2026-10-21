@@ -140,6 +140,46 @@
 	margin-block: 0 1rem;
 }
 
+/* The job description's own rhythm, classic themes only.
+
+   A classic theme spaces post prose through its content wrapper, almost always
+   `.entry-content > *`, and resets the elements themselves to zero: Twenty
+   Twenty-One ships `p, ul, ol, h1-h6 { margin: 0 }`. This template owns the
+   content column and prints the body in `.vakanssi-single-job__body`, not in
+   the theme's wrapper, so that reset was all that applied and the description
+   rendered as one wall of text. Hello Elementor left lists with no space below.
+
+   (0,1,0) clears the element resets (0,0,1). `:where()` keeps it there, and the
+   `:not([class*="vakanssi-"])` filter leaves the blocks this plugin appends to
+   the same column (details, apply CTA, back link) to their own rules. On a
+   block theme the class rides on core's post-content block, whose flow layout
+   already applies the theme's block gap, so these stay out of its way. */
+.vakanssi-single-job__body:where(:not(.wp-block-post-content)) > :where(p, ul, ol, dl, blockquote, figure, pre, table, h2, h3, h4, h5, h6):where(:not([class*="vakanssi-"])) {
+	margin: 0 0 1em;
+	margin-block: 0 1em;
+}
+
+.vakanssi-single-job__body:where(:not(.wp-block-post-content)) > :where(h2, h3, h4, h5, h6):where(:not([class*="vakanssi-"])) {
+	margin: 1.25em 0 0.5em;
+	margin-block: 1.25em 0.5em;
+}
+
+.vakanssi-single-job__body:where(:not(.wp-block-post-content)) > :where(:first-child) {
+	margin-top: 0;
+	margin-block-start: 0;
+}
+
+.vakanssi-single-job__body:where(:not(.wp-block-post-content)) > :where(ul, ol):where(:not([class*="vakanssi-"])) {
+	padding: 0 0 0 1.5em;
+	padding-block: 0;
+	padding-inline: 1.5em 0;
+}
+
+.vakanssi-single-job__body:where(:not(.wp-block-post-content)) > :where(ul, ol):where(:not([class*="vakanssi-"])) > :where(li + li) {
+	margin-top: 0.35em;
+	margin-block-start: 0.35em;
+}
+
 /* ------------------------------------------------------------------ *
  *  Jobs listing — [vakanssi_jobs]
  * ------------------------------------------------------------------ */
@@ -1076,6 +1116,7 @@ html:has(.vakanssi-jobs-board) {
 .vakanssi-job-details dt {
 	flex: 0 0 9.5em;
 	margin: 0;
+	padding: 0;
 	font-size: 0.75em;
 	font-size: var(--vakanssi-text-2xs, 0.75em);
 	font-weight: 600;
@@ -1085,8 +1126,12 @@ html:has(.vakanssi-jobs-board) {
 	color: var(--vakanssi-muted, #5f6b7a);
 }
 
+/* `padding: 0` too: Twenty Twenty-One indents every dd with
+   `padding-left: calc(2 * var(--global--spacing-horizontal))`, which pushed
+   each value 40px off its label. */
 .vakanssi-job-details dd {
 	margin: 0;
+	padding: 0;
 	font-size: 0.9375em;
 	font-size: var(--vakanssi-text-md, 0.9375em);
 	color: #1e2936;
@@ -1576,6 +1621,146 @@ html:has(.vakanssi-jobs-board) {
 			padding-block: 2rem;
 			padding-inline: 2rem;
 		}
+	}
+}
+
+/* ------------------------------------------------------------------ *
+ *  Application sent (replaces the form after a successful submission)
+ *  ApplicationForm::sent_panel(). Sits inside the same .vakanssi-apply-form
+ *  card, so the page keeps its shape and #vakanssi-apply still lands here.
+ * ------------------------------------------------------------------ */
+
+.vakanssi-apply-form .vakanssi-apply-sent {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	column-gap: 0.9rem;
+	align-items: center;
+}
+
+/* Focus arrives here from careers.js, never from the keyboard: the panel is not
+   a control, so it draws no ring. */
+.vakanssi-apply-form .vakanssi-apply-sent:focus {
+	outline: none;
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	inline-size: 2.5rem;
+	block-size: 2.5rem;
+	border-radius: 50%;
+	background: #e7f1f1;
+	background: var(--vakanssi-accent-tint, #e7f1f1);
+	color: #0c615a;
+	color: var(--vakanssi-accent-strong, #0c615a);
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__icon > svg {
+	inline-size: 20px;
+	block-size: 20px;
+}
+
+/* (0,2,0) to clear `.vakanssi-apply-form h3` (0,1,1), which spaces the form's
+   own heading, as well as any theme heading rule. */
+.vakanssi-apply-sent .vakanssi-apply-sent__title {
+	margin: 0;
+	padding: 0;
+	font-size: 1.25em;
+	line-height: 1.3;
+	color: #1e2936;
+	color: var(--vakanssi-ink, #1e2936);
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__lead,
+.vakanssi-apply-sent .vakanssi-apply-sent__next,
+.vakanssi-apply-sent .vakanssi-apply-sent__steps {
+	grid-column: 2;
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__lead {
+	margin: 0.2rem 0 0;
+	margin-block: 0.2rem 0;
+	padding: 0;
+	color: #3a4552;
+	color: var(--vakanssi-text, #3a4552);
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__next {
+	margin: 1.25rem 0 0.6rem;
+	margin-block: 1.25rem 0.6rem;
+	padding: 1.1rem 0 0;
+	padding-block: 1.1rem 0;
+	border-top: 1px solid #e2e6eb;
+	border-block-start: 1px solid var(--vakanssi-border, #e2e6eb);
+	font-size: 0.75em;
+	font-size: var(--vakanssi-text-2xs, 0.75em);
+	font-weight: 600;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+	color: #5f6b7a;
+	color: var(--vakanssi-muted, #5f6b7a);
+}
+
+/* A real sequence, so a numbered list, drawn with our own counters: themes
+   reset ol padding and list-style in every direction. */
+.vakanssi-apply-sent .vakanssi-apply-sent__steps {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	counter-reset: vakanssi-step;
+}
+
+/* The number is a grid cell on the item's first baseline, so it lines up with
+   the first line of text whatever line height the theme sets. */
+.vakanssi-apply-sent .vakanssi-apply-sent__steps > li {
+	display: grid;
+	grid-template-columns: 1.4rem minmax(0, 1fr);
+	column-gap: 0.6rem;
+	align-items: baseline;
+	margin: 0;
+	padding: 0;
+	color: #3a4552;
+	color: var(--vakanssi-text, #3a4552);
+	counter-increment: vakanssi-step;
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__steps > li + li {
+	margin-top: 0.6rem;
+	margin-block-start: 0.6rem;
+}
+
+.vakanssi-apply-sent .vakanssi-apply-sent__steps > li::before {
+	content: counter(vakanssi-step);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 1.4rem;
+	block-size: 1.4rem;
+	border-radius: 50%;
+	background: #e7f1f1;
+	background: var(--vakanssi-accent-tint, #e7f1f1);
+	color: #0c615a;
+	color: var(--vakanssi-accent-strong, #0c615a);
+	font-size: 0.75em;
+	font-size: var(--vakanssi-text-2xs, 0.75em);
+	font-weight: 600;
+	line-height: 1;
+}
+
+/* Narrow screens: the text takes the full card width instead of keeping the
+   icon's column as an empty gutter all the way down. */
+@media (max-width: 30em) {
+	.vakanssi-apply-sent .vakanssi-apply-sent__lead,
+	.vakanssi-apply-sent .vakanssi-apply-sent__next,
+	.vakanssi-apply-sent .vakanssi-apply-sent__steps {
+		grid-column: 1 / -1;
+	}
+
+	.vakanssi-apply-sent .vakanssi-apply-sent__lead {
+		margin-top: 0.75rem;
+		margin-block-start: 0.75rem;
 	}
 }
 

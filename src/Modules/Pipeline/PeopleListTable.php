@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Pipeline;
 
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Monogram;
 use WP_List_Table;
 
@@ -393,7 +394,7 @@ final class PeopleListTable extends WP_List_Table {
 			$stage      = isset( $map[ (int) $app['stage_id'] ] ) ? $map[ (int) $app['stage_id'] ] : null;
 			$stage_name = $stage ? (string) $stage['name'] : __( 'New', 'vakanssi' );
 			$color      = $stage ? (string) $stage['color'] : '#29524c';
-			$title      = $app['job_title'] ? (string) $app['job_title'] : __( '(unspecified)', 'vakanssi' );
+			$title      = JobTitle::for_job( $app['job_title'], $app['job_id'] );
 
 			$url    = add_query_arg(
 				array(

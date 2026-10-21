@@ -15,6 +15,7 @@ use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Modules\Jobs\JobEligibility;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\Iso;
@@ -157,6 +158,14 @@ class CaptureService {
 			return new \WP_Error( 'vakanssi_invalid_job', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
 		}
 
+		// Sample content never takes an application, from a visitor or from
+		// staff. The status check above already refuses a job in the sample
+		// status; this catches one an older version published with only the
+		// flag, until the upgrade routine has moved it (SampleJobs).
+		if ( SampleJobs::is_sample( $post ) ) {
+			return new \WP_Error( 'vakanssi_sample_job', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
+		}
+
 		// A password is per visitor. Staff adding an application ($native false)
 		// are past this point only after the status check above; the public form
 		// is hidden until the password cookie is present, and this is the same
@@ -261,7 +270,7 @@ class CaptureService {
 		// retrying never clears and that names no field. Ahead of the CV store
 		// on purpose: a submission that cannot be saved should not put bytes on
 		// disk first.
-		$too_long = $this->over_length( $data );
+		$too_long = self::over_length( $data );
 		if ( $too_long ) {
 			return $too_long;
 		}
@@ -326,22 +335,25 @@ class CaptureService {
 	 * stated policy instead; it is enforced here, with the others, because this
 	 * is the one place BOTH writers pass through.
 	 *
-	 * Lengths are counted in CHARACTERS, which is how `varchar(n)` counts under
-	 * utf8mb4, so a Hebrew or emoji name is measured the way MySQL measures it
-	 * rather than in bytes. `mb_strlen()` is guarded because it is not compiled
-	 * in everywhere; `strlen()` is the conservative fallback, refusing slightly
-	 * earlier on multi-byte input rather than letting the INSERT fail.
+	 * Lengths are counted in CHARACTERS ({@see char_length()}), which is how
+	 * `varchar(n)` counts under utf8mb4, so a Hebrew or emoji name is measured
+	 * the way MySQL measures it rather than in bytes.
+	 *
+	 * Public, static and without side effects, so {@see SubmissionHandler}
+	 * can run it during its validation phase, ahead of the abuse counters: a
+	 * letter pasted past the cap is an applicant's mistake, not abuse, and it
+	 * used to spend one of the IP's five submissions an hour. `capture()` still
+	 * runs it as the authoritative gate for both writers.
 	 *
 	 * @param array<string, mixed> $data Sanitised submission data.
 	 * @return \WP_Error|null Error naming the field, or null when every field
 	 *                        fits. Its data is `array( 'field' => <key> )`.
 	 */
-	private function over_length( array $data ) {
+	public static function over_length( array $data ) {
 		foreach ( self::length_limits() as $field => $limit ) {
-			$value  = isset( $data[ $field ] ) ? (string) $data[ $field ] : '';
-			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
+			$value = isset( $data[ $field ] ) ? (string) $data[ $field ] : '';
 
-			if ( $length > $limit[0] ) {
+			if ( self::char_length( $value ) > $limit[0] ) {
 				return new \WP_Error( 'vakanssi_field_too_long', self::too_long_message( $field ), array( 'field' => $field ) );
 			}
 		}
@@ -370,6 +382,44 @@ class CaptureService {
 			__( 'Your %s is too long. Please shorten it and try again.', 'vakanssi' ),
 			$limits[ $field ][1]
 		);
+	}
+
+	/**
+	 * The most characters a field accepts, or 0 for a field without a limit.
+	 *
+	 * The one source of each field's cap: {@see over_length()} enforces it, and
+	 * {@see SubmissionHandler} keeps up to it when it hands an applicant's
+	 * typing back after an error, so a value this method accepts is never cut
+	 * on the way back to the form.
+	 *
+	 * @param string $field Field key, e.g. `cover_letter`.
+	 * @return int
+	 */
+	public static function max_length( $field ) {
+		$limits = self::length_limits();
+
+		return isset( $limits[ $field ] ) ? (int) $limits[ $field ][0] : 0;
+	}
+
+	/**
+	 * A value's length the way the limits above count it: in characters, with
+	 * a CRLF line break counted once.
+	 *
+	 * Browsers submit every line break in a textarea as CRLF, while the
+	 * field's `maxlength` counts it as ONE character. Counting the CR as well
+	 * refused a letter the form itself had let the applicant type: 19,802
+	 * characters over 200 lines arrive as 20,001. `mb_strlen()` is guarded
+	 * because it is not compiled in everywhere; `strlen()` is the conservative
+	 * fallback, refusing slightly earlier on multibyte input rather than
+	 * letting the INSERT fail.
+	 *
+	 * @param string $value Value.
+	 * @return int
+	 */
+	public static function char_length( $value ) {
+		$value = str_replace( "\r\n", "\n", (string) $value );
+
+		return function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
 	}
 
 	/**

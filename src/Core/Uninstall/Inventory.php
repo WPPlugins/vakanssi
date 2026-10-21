@@ -72,6 +72,7 @@ final class Inventory {
 			'vakanssi_flush_rewrites',
 			'vakanssi_rewrite_modules',
 			'vakanssi_sample_content',
+			'vakanssi_sample_hidden_on_upgrade',
 
 			// Protected storage. `vakanssi_storage_dir` is no longer written;
 			// builds before 0.37.10 recorded the folder there, so it is still

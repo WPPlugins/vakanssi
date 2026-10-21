@@ -200,7 +200,9 @@
 			var aria = tpl ? tpl.replace( '%s', label ) : label;
 			return '<span class="vakanssi-jobs-activefilter">' +
 				'<span class="vakanssi-jobs-activefilter-text">' + escHtml( label ) + '</span>' +
-				'<button type="button" class="vakanssi-jobs-activefilter-x" data-hp-clear="' + kind + '" aria-label="' + escHtml( aria ) + '">' +
+				// has-background / has-text-color opt the control out of Twenty
+				// Twenty-One's (0,3,1) button paint; see ApplicationForm::render().
+				'<button type="button" class="vakanssi-jobs-activefilter-x has-background has-text-color" data-hp-clear="' + kind + '" aria-label="' + escHtml( aria ) + '">' +
 				'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"></path></svg>' +
 				'</button></span>';
 		}
@@ -392,7 +394,45 @@
 		} );
 	}
 
+	/**
+	 * After a successful application the server renders a confirmation panel in
+	 * place of the form (ApplicationForm::sent_panel()). Move focus there, so a
+	 * screen reader announces the result rather than starting over at the top of
+	 * the page, and drop the one-time `vakanssi_applied` / `vakanssi_emailed`
+	 * flags from the address bar, so a copied or bookmarked link opens the job
+	 * with its form instead of someone else's confirmation.
+	 *
+	 * @param {HTMLElement} panel The confirmation panel.
+	 */
+	function initApplySent( panel ) {
+		if ( panel.hasAttribute( 'data-hp-focused' ) ) {
+			return;
+		}
+		panel.setAttribute( 'data-hp-focused', '1' );
+		panel.setAttribute( 'tabindex', '-1' );
+		panel.focus();
+
+		if ( window.history && window.history.replaceState && window.URL ) {
+			try {
+				var url = new window.URL( window.location.href );
+				if ( url.searchParams.has( 'vakanssi_applied' ) ) {
+					url.searchParams.delete( 'vakanssi_applied' );
+					url.searchParams.delete( 'vakanssi_emailed' );
+					url.hash = '';
+					window.history.replaceState( window.history.state, '', url.toString() );
+				}
+			} catch ( e ) {
+				// An unparseable URL leaves the address bar as it was.
+			}
+		}
+	}
+
 	ready( function () {
+		var sent = document.querySelector( '[data-hp-apply-sent]' );
+		if ( sent ) {
+			initApplySent( sent );
+		}
+
 		var boards = document.querySelectorAll( '[data-hp-jobs-board]' );
 		for ( var i = 0; i < boards.length; i++ ) {
 			initBoard( boards[ i ] );

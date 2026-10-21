@@ -7,8 +7,11 @@
 
 namespace Vakanssi\Modules\Intake;
 
+use Vakanssi\Modules\Email\EmailTemplates;
+use Vakanssi\Modules\Email\Notifications;
 use Vakanssi\Modules\Intake\Spam\SpamProviderResolver;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\UploadedFile;
@@ -32,7 +35,9 @@ class SubmissionHandler {
 	const RETRY_MAX_FIELDS = 60;
 
 	/**
-	 * Hard cap on the length of one retained value.
+	 * Hard cap, in characters, on one retained value of a field that has no
+	 * limit of its own. A field with one ({@see CaptureService::max_length()},
+	 * e.g. the 20,000-character cover letter) keeps up to that instead.
 	 */
 	const RETRY_MAX_LENGTH = 8000;
 
@@ -293,11 +298,18 @@ class SubmissionHandler {
 		// capture() still enforces this as the authoritative gate.
 		$closed = CaptureService::job_closed( $job_id );
 		if ( $closed ) {
-			// Keep the typed answers only when we are sending the visitor back
-			// to a page that still shows the form. A missing or closed listing
-			// lands on the home page, where "kept below" would describe a form
-			// that is not there.
-			$this->fail( $job_id, $closed->get_error_message(), $this->job_is_public( $job_id ) );
+			// Keep nothing. "Your answers have been kept below" needs a form
+			// below, and no page shows one for a job job_closed() refuses: a
+			// missing, unpublished or password-locked job sends the visitor to
+			// the home page, and the job page itself prints no form once the
+			// closing date has passed, for an external apply URL, or with the
+			// native form switched off (JobEligibility::apply_state() and
+			// ApplicationForm::render() hide the form on the same closing date,
+			// apply URL and intake switch). This used to ask job_is_public(),
+			// which ignores all three, so an expired job promised answers below
+			// an empty page and stored them for nothing. fail() applies the same
+			// rule to every earlier gate.
+			$this->fail( $job_id, $closed->get_error_message(), false );
 		}
 
 		/**
@@ -346,6 +358,24 @@ class SubmissionHandler {
 		$extra_errors = (array) apply_filters( 'vakanssi/intake/validate', array(), $data, $job_id );
 		if ( ! empty( $extra_errors ) ) {
 			$this->fail( $job_id, implode( ' ', array_map( 'strval', $extra_errors ) ) );
+		}
+
+		// Field lengths, the third gate hoisted out of capture(). A letter
+		// pasted past the cap is an applicant's mistake like any other
+		// validation error, but it was only caught inside capture(), after
+		// the counters, so four over-long letters and one real application
+		// used up the IP's five submissions for the hour. Judged on the same
+		// filtered $data capture() would store; capture() still checks it.
+		//
+		// It is bounded like every other validation failure: it stores
+		// nothing but one retry payload, at most
+		// ApplicationForm::retry_storage_limit() of them per IP per window,
+		// each kept for 15 minutes and never larger than the request that
+		// produced it (post_max_size), with each kept value capped in
+		// retry_fields().
+		$too_long = CaptureService::over_length( $data );
+		if ( $too_long ) {
+			$this->fail( $job_id, $too_long->get_error_message() );
 		}
 
 		// The CV's $_FILES leaves, read here like every other field and
@@ -433,7 +463,18 @@ class SubmissionHandler {
 	 * @return void
 	 */
 	private function succeed( $job_id, $application_id ) {
-		$url = add_query_arg( 'vakanssi_applied', '1', $this->return_url( $job_id ) ) . '#vakanssi-apply';
+		$args = array( 'vakanssi_applied' => '1' );
+
+		// The confirmation panel says a confirmation email is coming only when
+		// this submission queued one that will actually send. A re-apply to the
+		// same role returns the existing application without firing `created`,
+		// and `vakanssi/email/notify_applicant` can suppress the send, so the
+		// template switch alone would promise mail that never leaves.
+		if ( Notifications::confirmation_queued( $application_id ) && ( new EmailTemplates() )->is_enabled( 'confirmation' ) ) {
+			$args['vakanssi_emailed'] = '1';
+		}
+
+		$url = add_query_arg( $args, $this->return_url( $job_id ) ) . '#vakanssi-apply';
 
 		/**
 		 * Filters the URL an applicant is redirected to after a successful
@@ -453,7 +494,9 @@ class SubmissionHandler {
 		 * @since 0.32.0
 		 *
 		 * @param string $url            Default success URL: the job's return
-		 *                                URL with `vakanssi_applied=1` and the
+		 *                                URL with `vakanssi_applied=1` (plus
+		 *                                `vakanssi_emailed=1` when a confirmation
+		 *                                email was queued) and the
 		 *                                `#vakanssi-apply` fragment.
 		 * @param int    $job_id         Job id.
 		 * @param int    $application_id Newly created (or re-used) application id.
@@ -513,11 +556,27 @@ class SubmissionHandler {
 	 * @param string $message Error message.
 	 * @param bool   $retry   Whether to retain the submitted values. False for
 	 *                        flood/spam rejections — we want those to stop, and
-	 *                        their payload is not worth storing.
+	 *                        their payload is not worth storing. Overruled for a
+	 *                        job that takes no applications (see below).
 	 * @return void
 	 */
 	private function fail( $job_id, $message, $retry = true ) {
 		$args = array( 'vakanssi_apply_error' => '1' );
+
+		// Never keep answers for a job CaptureService::job_closed() refuses,
+		// whichever gate failed first. "Your answers have been kept below"
+		// needs a form below, and no page shows one for such a job: a
+		// missing, unpublished or password-locked job (or no job id at all)
+		// sends the visitor to the home page, and the job page prints no form
+		// once the closing date has passed, for an external apply URL, or with
+		// the native form switched off. Asked here rather than at each gate
+		// because most gates (a blank name, consent, a missing CV, the nonce,
+		// a missed challenge) run before handle() reaches its own job_closed()
+		// check, and each of them used to store the applicant's data for a
+		// form nobody would see.
+		if ( $retry && null !== CaptureService::job_closed( $job_id ) ) {
+			$retry = false;
+		}
 
 		// The MESSAGE also goes to the legacy per-IP transient, so it still
 		// reaches the form if the token is lost in transit (an aggressive cache or
@@ -620,7 +679,13 @@ class SubmissionHandler {
 			if ( in_array( $key, $skip, true ) ) {
 				continue;
 			}
-			$clean = $this->clean_retry_value( $value, 0 );
+			// Up to the field's own accepted maximum, so a letter the form
+			// accepts comes back whole (a flat 8,000 used to cut the 20,000-
+			// character cover letter), and never below the generic cap, so a
+			// name refused as too long comes back for the applicant to shorten
+			// rather than silently trimmed to fit.
+			$limit = max( self::RETRY_MAX_LENGTH, CaptureService::max_length( (string) $key ) );
+			$clean = $this->clean_retry_value( $value, 0, $limit );
 			if ( null !== $clean ) {
 				$fields[ sanitize_key( $key ) === $key ? $key : sanitize_text_field( $key ) ] = $clean;
 			}
@@ -635,9 +700,10 @@ class SubmissionHandler {
 	 *
 	 * @param mixed $value Raw value.
 	 * @param int   $depth Current recursion depth.
+	 * @param int   $limit Most characters one string keeps.
 	 * @return string|array<string, string>|null Null when the value is unusable.
 	 */
-	private function clean_retry_value( $value, $depth ) {
+	private function clean_retry_value( $value, $depth, $limit = self::RETRY_MAX_LENGTH ) {
 		if ( is_array( $value ) ) {
 			// Two levels, because a checkbox group posts `field[qid][]` —
 			// that is $_POST['field']['qid'] = array( 'PHP', 'Rust' ), one
@@ -655,7 +721,7 @@ class SubmissionHandler {
 				if ( count( $out ) >= self::RETRY_MAX_FIELDS ) {
 					break;
 				}
-				$clean = $this->clean_retry_value( $v, $depth + 1 );
+				$clean = $this->clean_retry_value( $v, $depth + 1, $limit );
 				if ( null !== $clean ) {
 					$out[ sanitize_text_field( (string) $k ) ] = $clean;
 				}
@@ -671,17 +737,28 @@ class SubmissionHandler {
 			return null;
 		}
 
-		return Sanitizer::without_null_bytes( sanitize_textarea_field( substr( $value, 0, self::RETRY_MAX_LENGTH ) ) );
+		// Characters, not bytes. substr() counted bytes, so a Hebrew letter
+		// came back at 4,000 characters, and when the cut fell inside a
+		// character (one leading ASCII letter before the Hebrew is enough)
+		// the sanitiser discarded the whole, now invalid, string and the
+		// letter came back empty. A CRLF line break becomes LF first, so it
+		// counts once, the way the browser's maxlength and
+		// CaptureService::char_length() count it.
+		$value = str_replace( "\r\n", "\n", $value );
+		$value = function_exists( 'mb_substr' ) ? mb_substr( $value, 0, (int) $limit, 'UTF-8' ) : substr( $value, 0, (int) $limit );
+
+		return Sanitizer::without_null_bytes( sanitize_textarea_field( $value ) );
 	}
 
 	/**
-	 * Resolve a safe return URL for the job.
+	 * Whether this visitor can view the job's own page: a published job that
+	 * is not password-locked for them.
 	 *
-	 * @param int $job_id Job id.
-	 * @return string
-	 */
-	/**
-	 * Whether the job page itself will render the apply form for this visitor.
+	 * Says nothing about whether that page shows the apply form: an expired
+	 * job, one that takes applications on another site, or one with the
+	 * native form switched off is public and shows no form. Whether answers
+	 * can be kept is {@see fail()}'s question, and it asks
+	 * {@see CaptureService::job_closed()} instead.
 	 *
 	 * @param int $job_id Job id.
 	 * @return bool
@@ -692,6 +769,7 @@ class SubmissionHandler {
 		return $post instanceof \WP_Post
 			&& JobPostType::POST_TYPE === $post->post_type
 			&& 'publish' === $post->post_status
+			&& ! SampleJobs::is_sample( $post )
 			&& ! post_password_required( $post );
 	}
 

@@ -9,7 +9,9 @@ namespace Vakanssi\Modules\Pipeline;
 
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Support\Iso;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\PlainText;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -105,7 +107,12 @@ final class JobOptions {
 	}
 
 	/**
-	 * Published jobs for the board's job selector, labeled via {@see labels()}.
+	 * Published jobs, and the setup wizard's sample jobs, for the board's job
+	 * selector, labeled via {@see labels()}.
+	 *
+	 * Sample jobs are not published (SampleJobs), but the sample applications
+	 * belong to them, so a board that dropped them could not filter to the
+	 * very data someone added sample content to explore. Their title says so.
 	 *
 	 * @return array<int, array{id: int, title: string, label: string}>
 	 */
@@ -113,7 +120,7 @@ final class JobOptions {
 		$posts = get_posts(
 			array(
 				'post_type'      => JobPostType::POST_TYPE,
-				'post_status'    => 'publish',
+				'post_status'    => array( 'publish', SampleJobs::STATUS ),
 				'posts_per_page' => 200, // phpcs:ignore WordPress.WP.PostsPerPage.posts_per_page_posts_per_page -- bounded job list for the board selector.
 				'orderby'        => 'title',
 				'order'          => 'ASC',
@@ -126,7 +133,12 @@ final class JobOptions {
 					'id'       => (int) $job->ID,
 					// Plain text: the board's selector renders it from JSON as
 					// text, and the inbox's <select> passes it through esc_html().
-					'title'    => PlainText::from_html( get_the_title( $job ) ),
+					// An untitled job reads "(no title)", not as a blank option;
+					// a sample job (hidden from visitors) is marked as one.
+					'title'    => SampleJobs::STATUS === $job->post_status
+						/* translators: %s: job title. Marks a sample job in the board's job selector. */
+						? sprintf( __( '%s (sample)', 'vakanssi' ), JobTitle::label( PlainText::from_html( get_the_title( $job ) ) ) )
+						: JobTitle::label( PlainText::from_html( get_the_title( $job ) ) ),
 					'location' => self::location_for(
 						(string) get_post_meta( $job->ID, JobFields::META_DISPLAY_LABEL, true ),
 						(string) get_post_meta( $job->ID, JobFields::META_LOCALITY, true ),

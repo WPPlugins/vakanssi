@@ -13,6 +13,7 @@ use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Database\Repositories\StageRepository;
 use Vakanssi\Security\Capabilities;
+use Vakanssi\Support\JobTitle;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -141,14 +142,14 @@ final class ApplicationSheet {
 		$name = $candidate ? trim( $candidate['first_name'] . ' ' . $candidate['last_name'] ) : '';
 		$name = '' !== $name ? $name : __( '(no name)', 'vakanssi' );
 
-		$job_title = '' !== (string) $application['job_title'] ? $application['job_title'] : get_the_title( (int) $application['job_id'] );
+		$job_title = JobTitle::for_job( $application['job_title'], $application['job_id'] );
 
 		$applied = $application['created_at']
 			? wp_date( vakanssi_date_format(), strtotime( $application['created_at'] . ' UTC' ) )
 			: '—';
 
 		$facts = array(
-			__( 'Position', 'vakanssi' ) => (string) $job_title,
+			__( 'Position', 'vakanssi' ) => $job_title,
 			__( 'Stage', 'vakanssi' )    => $stage ? (string) $stage['name'] : '—',
 			__( 'Status', 'vakanssi' )   => (string) $application['status'],
 			__( 'Applied', 'vakanssi' )  => (string) $applied,

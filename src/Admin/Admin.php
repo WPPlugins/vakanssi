@@ -18,6 +18,7 @@ use Vakanssi\Modules\Jobs\PermalinkBase;
 use Vakanssi\Modules\Jobs\SeoCoexistence;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\EmailInput;
+use Vakanssi\Support\PlainText;
 use Vakanssi\Support\SanitizeOnce;
 use Vakanssi\Support\Svg;
 use Vakanssi\Support\WordPressDirs;
@@ -2811,7 +2812,7 @@ class Admin {
 	public function render_status_tab() {
 		?>
 		<?php if ( isset( $_GET['vakanssi-sample-removed'] ) ) : // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only success notice. ?>
-			<div class="notice notice-success"><p><?php esc_html_e( 'Sample content removed.', 'vakanssi' ); ?></p></div>
+			<div class="notice notice-success"><p><?php esc_html_e( 'Sample content removed.', 'vakanssi' ); ?></p><?php $this->render_kept_sample_jobs(); ?></div>
 		<?php endif; ?>
 		<p class="hp-set-intro"><?php esc_html_e( 'Your setup progress and install health, at a glance.', 'vakanssi' ); ?></p>
 		<?php
@@ -3135,10 +3136,50 @@ class Admin {
 	}
 
 	/**
+	 * Part of the removal result notice: the sample jobs the removal kept
+	 * because real people applied to them, each linked to its editor. Data is
+	 * sacred, and "removed" alone would hide that one survived and where it is.
+	 *
+	 * @return void
+	 */
+	private function render_kept_sample_jobs() {
+		$jobs = SampleContent::take_kept_jobs();
+		if ( array() === $jobs ) {
+			return;
+		}
+
+		$links = array();
+		foreach ( $jobs as $job ) {
+			$title   = PlainText::from_html( get_the_title( $job ) );
+			$url     = current_user_can( 'edit_post', $job->ID ) ? (string) get_edit_post_link( $job->ID, 'raw' ) : '';
+			$links[] = '' !== $url
+				? '<a href="' . esc_url( $url ) . '">' . esc_html( $title ) . '</a>'
+				: esc_html( $title );
+		}
+
+		echo '<p>';
+		echo wp_kses(
+			sprintf(
+				/* translators: %s: comma-separated list of job titles (links). */
+				_n(
+					'A sample job was kept as a draft because a real person applied to it, so their application still has its job: %s. It is no longer marked as sample.',
+					'Some sample jobs were kept as drafts because real people applied to them, so their applications still have their jobs: %s. They are no longer marked as sample.',
+					count( $links ),
+					'vakanssi'
+				),
+				implode( ', ', $links )
+			),
+			array( 'a' => array( 'href' => array() ) )
+		);
+		echo '</p>';
+	}
+
+	/**
 	 * Render the "Sample content" card: a one-click cleanup of the example jobs
 	 * and candidates the setup wizard installs, so an operator can go live on a
 	 * clean slate. Only shown while sample content still exists (and only to
-	 * users who can manage settings). Real hiring data is never touched.
+	 * users who can manage settings). Real hiring data is never touched: a
+	 * sample job someone really applied to is kept as a draft.
 	 *
 	 * @return void
 	 */
@@ -3149,14 +3190,28 @@ class Admin {
 		SettingsUi::card_open(
 			'trash',
 			__( 'Sample content', 'vakanssi' ),
-			__( 'Example jobs and candidates from the setup wizard. Remove them before going live; real data is not affected.', 'vakanssi' ),
+			__( 'Example jobs and candidates from the setup wizard. Visitors never see them. Removing them keeps anything real people sent.', 'vakanssi' ),
 			'',
 			'',
 			'sample-content',
 			'getting-started/setup-wizard#what-the-wizard-writes'
 		);
+		$hidden = SampleContent::jobs_hidden_on_upgrade();
+		if ( array() !== $hidden ) {
+			$titles = array();
+			foreach ( $hidden as $job ) {
+				$titles[] = PlainText::from_html( get_the_title( $job ) );
+			}
+			echo '<p>' . esc_html(
+				sprintf(
+					/* translators: %s: comma-separated list of job titles. */
+					__( 'Updating Vakanssi hid these sample jobs, which were published or scheduled before: %s. If one of them is a role you meant to keep live, publish it from Jobs and it becomes a real job.', 'vakanssi' ),
+					wp_sprintf_l( '%l', $titles )
+				)
+			) . '</p>';
+		}
 		?>
-		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return window.confirm( <?php echo esc_js( wp_json_encode( __( 'Remove all sample jobs and sample candidates? Your real data is not affected.', 'vakanssi' ) ) ); ?> );">
+		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return window.confirm( <?php echo esc_js( wp_json_encode( __( 'Remove the sample jobs, candidates and applications? Anything real people sent is kept: a sample job someone applied to becomes a draft.', 'vakanssi' ) ) ); ?> );">
 			<input type="hidden" name="action" value="<?php echo esc_attr( SampleContent::ACTION ); ?>" />
 			<?php wp_nonce_field( SampleContent::ACTION ); ?>
 			<?php submit_button( __( 'Remove sample content', 'vakanssi' ), 'secondary', 'submit', false ); ?>

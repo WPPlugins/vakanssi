@@ -335,9 +335,13 @@ class Shortcodes {
 		// filter chips) before printing the toolbar above them.
 		$departments = array();
 		$closed      = 0;
+		$samples     = 0;
 		ob_start();
 		while ( $query->have_posts() ) {
 			$query->the_post();
+			if ( SampleJobs::STATUS === get_post_status() ) {
+				++$samples;
+			}
 			$this->render_job_row( get_post(), $atts, $departments, $closed );
 		}
 		$rows  = (string) ob_get_clean();
@@ -393,6 +397,13 @@ class Shortcodes {
 			(int) $count,
 			$page_urls ? ' data-hp-page-urls="' . esc_attr( (string) wp_json_encode( $page_urls, JSON_UNESCAPED_SLASHES ) ) . '"' : ''
 		);
+
+		// Only staff are ever shown a sample job (SampleJobs::listing_statuses()),
+		// so only staff see this: the preview has to say the samples are not
+		// what visitors get.
+		if ( $samples > 0 ) {
+			echo wp_kses_post( SampleJobs::staff_notice( 'listing' ) );
+		}
 
 		// Command bar (search / team / remote / sort). Progressive enhancement,
 		// but the bar ships *visible* and is NOT revealed from JS: revealing it
@@ -952,7 +963,11 @@ class Shortcodes {
 	private function query_jobs( array $atts, array $overrides = array() ) {
 		$args = array(
 			'post_type'      => JobPostType::POST_TYPE,
-			'post_status'    => 'publish',
+			// Published jobs; for staff also the setup wizard's sample jobs,
+			// so the owner can see what the careers page looks like. A
+			// visitor never gets the sample status (SampleJobs), and the
+			// board says so to staff whenever it lists one.
+			'post_status'    => SampleJobs::listing_statuses(),
 			'posts_per_page' => max( 1, min( 100, (int) $atts['limit'] ) ),
 			'no_found_rows'  => true,
 			// A password-protected job is published but not public, and a
@@ -1115,6 +1130,11 @@ class Shortcodes {
 		// workplace badge comes first -- it takes over the visual slot the
 		// remote location label used to own.
 		$facts = '';
+		// A sample job only ever reaches a staff preview; mark the row so it
+		// cannot be mistaken for a real opening there.
+		if ( SampleJobs::STATUS === $post->post_status ) {
+			$facts .= '<span class="vakanssi-job-fact">' . esc_html__( 'Sample', 'vakanssi' ) . '</span>';
+		}
 		if ( '' !== $workplace_label ) {
 			$facts .= sprintf(
 				'<span class="vakanssi-job-fact vakanssi-job-fact--workplace%1$s">%2$s</span>',

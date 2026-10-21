@@ -155,7 +155,6 @@ if ( ! defined( 'VAKANSSI_PLUGIN_FILE' ) ) {
 ( new \Vakanssi\Support\Autoloader( 'Vakanssi\\', __DIR__ . '/src/' ) )->register();
 require_once __DIR__ . '/src/Core/Uninstall/procedures.php';
 
-
 if ( ! is_multisite() ) {
 	vakanssi_uninstall_clean_site();
 	return;

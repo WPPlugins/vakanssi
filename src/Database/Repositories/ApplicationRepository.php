@@ -217,7 +217,7 @@ class ApplicationRepository extends Repository {
 	 * dashboard's "latest applications" activity feed.
 	 *
 	 * @param int $limit Max rows.
-	 * @return array<int, array{id:int, candidate_name:string, job_title:string, created_at:string}>
+	 * @return array<int, array{id:int, candidate_name:string, job_id:int, job_title:string, created_at:string}>
 	 */
 	public function recent( $limit = 6 ) {
 		return array_map(
@@ -227,6 +227,7 @@ class ApplicationRepository extends Repository {
 				return array(
 					'id'             => (int) $row['id'],
 					'candidate_name' => $name,
+					'job_id'         => (int) $row['job_id'],
 					'job_title'      => (string) $row['job_title'],
 					'created_at'     => (string) $row['created_at'],
 				);
@@ -249,7 +250,7 @@ class ApplicationRepository extends Repository {
 
 		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.id, a.job_title, a.created_at, c.first_name, c.last_name FROM %i a LEFT JOIN %i c ON c.id = a.candidate_id WHERE a.status = 'active' ORDER BY a.created_at DESC, a.id DESC LIMIT %d",
+				"SELECT a.id, a.job_id, a.job_title, a.created_at, c.first_name, c.last_name FROM %i a LEFT JOIN %i c ON c.id = a.candidate_id WHERE a.status = 'active' ORDER BY a.created_at DESC, a.id DESC LIMIT %d",
 				$apps,
 				$candidates,
 				(int) $limit
