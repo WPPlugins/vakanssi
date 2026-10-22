@@ -105,7 +105,7 @@ class Shortcodes {
 		} else {
 			wp_register_style( 'vakanssi-careers', VAKANSSI_PLUGIN_URL . 'assets/css/careers.css', array(), $this->asset_version( 'assets/css/careers.css' ) );
 
-			// The single brand accent (Settings -> Emails -> Branding) overrides
+			// The single brand accent (Settings -> General -> Brand color) overrides
 			// the careers sheet's default accent tokens for every candidate-facing
 			// surface that shares them: the careers list, the job page, and the
 			// application form. Attached right after the

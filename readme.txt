@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.0
+Stable tag: 1.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,6 +217,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.1 =
+* Fixed: Hiring HQ counts only roles that are taking applications. Expired, password-protected, draft and sample jobs no longer count as open, and a site with no jobs no longer says every role is receiving applications.
+* Fixed: Hiring HQ's latest applications include hired, rejected and withdrawn ones, with their status.
+* Fixed: clearing a stage name in Settings > Pipeline no longer deletes the stage. The save is refused; tick Delete to remove a stage.
+* Fixed: note times use your site's time zone and the same format as the Activity tab, and dates in a personal-data export are marked UTC.
+* Fixed: the candidate drawer no longer offers Send email when the Email module is off, shows a stage move in Activity straight away, keeps a counter after you move the open candidate to another stage, and tells screen readers the name of the candidate you moved to.
+* Fixed: the Applications page no longer logs a permission error for recruiters on every load.
+* Added: the setup wizard's last screen says whether your home page links to the careers page, and on classic themes can add it to your header menu.
+* Changed: the brand colour is now in Settings > General, next to your company name and logo. It also works with the Email module off.
+
 = 1.2.0 =
 * Fixed: sample data from the setup wizard is now seen only by signed-in staff. It never appears on the careers page, in search or in Google for Jobs, and sample jobs take no applications. Removing sample data keeps any sample job a real person applied to, and the Applications board no longer hides applications when no job is published.
 * Fixed: on classic themes such as Twenty Twenty-One, job descriptions keep their paragraph, list and heading spacing, and the Apply button and filter chips keep your brand colour.
@@ -232,8 +242,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: the Applications list no longer looks up each row's job separately.
 * Fixed: a VAKANSSI_STORAGE_DIR that points at the root of the server's file system, such as / or C:\, is refused, on multisite too.
 * Changed: the Applications screen carries its job, stage and candidate filters as whole numbers only.
-
-= 1.1.1 =
-* Changed: the Emails settings tab lists what each merge tag fills in, instead of showing it only on hover.
-* Fixed: erasing an address that contains a "/" now clears every stored copy that names it.
 

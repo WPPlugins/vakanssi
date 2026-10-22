@@ -182,6 +182,9 @@ final class AdditionalRecords {
 				}
 				foreach ( $definition['columns'] as $column ) {
 					$value = isset( $row[ $column ] ) ? self::readable( $row[ $column ] ) : '';
+					if ( '_at' === substr( $column, -3 ) ) {
+						$value = PrivacyExporter::utc( $value );
+					}
 					if ( '' !== $value ) {
 						$data[] = array(
 							'name'  => self::field_name( $column ),
@@ -207,7 +210,13 @@ final class AdditionalRecords {
 				if ( in_array( $key, $shown, true ) || '_' === substr( $key, 0, 1 ) ) {
 					continue;
 				}
-				$pair = self::meta_pair( $key, self::readable( $value ), self::is_answer_list( $value ) );
+				$text = self::readable( $value );
+				if ( '_at' === substr( $key, -3 ) ) {
+					// A stored timestamp (first_viewed_at): UTC, like every
+					// other date in the export.
+					$text = PrivacyExporter::utc( $text );
+				}
+				$pair = self::meta_pair( $key, $text, self::is_answer_list( $value ) );
 				if ( null !== $pair ) {
 					$data[] = $pair;
 				}

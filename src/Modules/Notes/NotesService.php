@@ -308,8 +308,19 @@ final class NotesService {
 				'author'   => $user ? $user->display_name : '',
 				'mentions' => $ids,
 			);
-			$note['when'] = (string) $row['created_at'];
-			$notes[]      = $note;
+
+			// `when` is the stored `created_at`, raw UTC (`Y-m-d H:i:s`, no
+			// zone), and stays so for API readers that already parse it.
+			// Unlike the `when` of interviews, it is not a formatted site-time
+			// string. `when_display` is what a person reads: site timezone, in the same
+			// format the drawer's Activity tab prints beside it
+			// (ApplicationsController::format_utc()). The drawer used to print
+			// `when` itself, so a note and the activity row for it showed two
+			// different clocks.
+			$ts                   = strtotime( (string) $row['created_at'] . ' UTC' );
+			$note['when']         = (string) $row['created_at'];
+			$note['when_display'] = $ts ? wp_date( vakanssi_datetime_format(), $ts ) : '';
+			$notes[]              = $note;
 		}
 		return array( 'notes' => $notes );
 	}

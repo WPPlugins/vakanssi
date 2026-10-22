@@ -131,6 +131,17 @@ final class OnboardingWizard {
 	const RECHECK_NONCE = 'vakanssi_onboarding_recheck';
 
 	/**
+	 * Admin-post action and nonce of the Finish screen's "Add to menu" button
+	 * (see {@see handle_add_to_menu()}).
+	 */
+	const MENU_ACTION = 'vakanssi_careers_menu';
+
+	/**
+	 * Nonce action for the add-to-menu failure redirect back to Finish.
+	 */
+	const MENU_FAILED_NONCE = 'vakanssi_careers_menu_failed';
+
+	/**
 	 * Page slugs that usually mean "this is the site's careers page".
 	 *
 	 * @var string[]
@@ -162,6 +173,7 @@ final class OnboardingWizard {
 		add_action( 'admin_menu', array( $this, 'register_page' ), 99 );
 		add_action( 'admin_init', array( $this, 'maybe_redirect' ) );
 		add_action( 'admin_post_vakanssi_onboarding', array( $this, 'handle' ) );
+		add_action( 'admin_post_vakanssi_careers_menu', array( $this, 'handle_add_to_menu' ) ); // self::MENU_ACTION; a literal, as AdminNoticeInventoryTest reads hook names.
 	}
 
 	/**
@@ -335,6 +347,49 @@ final class OnboardingWizard {
 	}
 
 	/**
+	 * The Finish screen's "Add to <menu> menu" button: append the careers page
+	 * to the classic menu on the theme's header location, load the home page
+	 * again to measure the result, then return to the Finish screen, which
+	 * shows what was measured (not what was hoped for).
+	 *
+	 * Takes nothing from the request but the nonce: the page is the stored
+	 * careers page and the menu is {@see CareersPageReach::header_menu()}.
+	 * Idempotent, so a second POST adds nothing. Needs `edit_theme_options`,
+	 * the capability core's own Menus screen needs, on top of the wizard's.
+	 *
+	 * Returns with a plain redirect rather than redirect_to_step(), which would
+	 * also re-run the careers-page check for a menu edit.
+	 *
+	 * @return void
+	 */
+	public function handle_add_to_menu() {
+		check_admin_referer( self::MENU_ACTION );
+
+		if ( ! current_user_can( 'edit_theme_options' ) || ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
+			wp_die( esc_html__( 'You do not have permission to edit menus.', 'vakanssi' ), '', array( 'response' => 403 ) );
+		}
+
+		$page_id = (int) vakanssi_option( self::CAREERS_OPTION, 0 );
+		$result  = CareersPageReach::add_to_menu( $page_id );
+		if ( ! is_wp_error( $result ) ) {
+			CareersPageReach::measure( $page_id, true );
+		}
+
+		wp_safe_redirect(
+			add_query_arg(
+				is_wp_error( $result )
+					? array(
+						'menu'     => 'failed',
+						'_wpnonce' => wp_create_nonce( self::MENU_FAILED_NONCE ),
+					)
+					: array(),
+				$this->step_url( self::STEPS )
+			)
+		);
+		exit;
+	}
+
+	/**
 	 * The wizard's own fields, read one named key at a time.
 	 *
 	 * Each value is unslashed once, here, and passed through
@@ -407,9 +462,10 @@ final class OnboardingWizard {
 	}
 
 	/**
-	 * Store the brand colour the Company step collected, into the SAME option
-	 * Settings → Emails → Branding writes (`accent_color`), so both are one
-	 * source of truth for every candidate surface.
+	 * Store the brand colour the Company step collected, into the one stored
+	 * value Settings → General edits (`vakanssi_email_settings['accent_color']`,
+	 * read by Branding::accent()), so both are one source of truth for every
+	 * candidate surface.
 	 *
 	 * A typed custom hex wins over a preset; anything that is not a colour
 	 * leaves the stored value alone (never silently resets to the default).
@@ -432,41 +488,9 @@ final class OnboardingWizard {
 			return '';
 		}
 
-		self::update_email_settings_raw( array( 'accent_color' => $hex ) );
+		Admin::update_email_settings_raw( array( 'accent_color' => $hex ) );
 
 		return $hex;
-	}
-
-	/**
-	 * Merge a partial into the shared email settings WITHOUT running the
-	 * Settings API sanitizer registered for that option.
-	 *
-	 * The wizard posts to admin-post.php, where admin_init has already
-	 * registered `EmailSettingsPage::sanitize()` on `sanitize_option_*`. That
-	 * sanitizer rebuilds the whole array from a full form submission: any
-	 * template absent from the input becomes `enabled => false`. Writing a
-	 * one-key patch through it therefore switched off every candidate email.
-	 * Mirrors {@see Admin::update_settings_raw()} for the main settings.
-	 *
-	 * @param array<string, mixed> $partial Keys to merge over the stored option.
-	 * @return void
-	 */
-	private static function update_email_settings_raw( array $partial ) {
-		$settings = array_merge( (array) get_option( EmailTemplates::OPTION, array() ), $partial );
-		$hook     = 'sanitize_option_' . EmailTemplates::OPTION;
-
-		// Park the hook's callbacks (whoever registered them) for the one write.
-		$hook_obj = isset( $GLOBALS['wp_filter'][ $hook ] ) && $GLOBALS['wp_filter'][ $hook ] instanceof \WP_Hook ? $GLOBALS['wp_filter'][ $hook ] : null;
-		$parked   = null !== $hook_obj ? $hook_obj->callbacks : null;
-		if ( null !== $hook_obj ) {
-			$hook_obj->callbacks = array();
-		}
-
-		update_option( EmailTemplates::OPTION, $settings );
-
-		if ( null !== $hook_obj ) {
-			$hook_obj->callbacks = $parked;
-		}
 	}
 
 	/**
@@ -535,7 +559,7 @@ final class OnboardingWizard {
 			}
 		}
 
-		self::update_email_settings_raw( $settings );
+		Admin::update_email_settings_raw( $settings );
 	}
 
 	/**
@@ -552,8 +576,10 @@ final class OnboardingWizard {
 	 * @return int|\WP_Error Careers page id (0 when skipped/invalid), or a WP_Error.
 	 */
 	public function save_careers_page( array $input ) {
-		// Whatever happens below may change what the careers page renders.
+		// Whatever happens below may change what the careers page renders,
+		// and which page the home-page link check looks for.
 		delete_transient( self::VERIFY_TRANSIENT );
+		CareersPageReach::forget();
 
 		$mode = isset( $input['careers_mode'] ) ? sanitize_key( $input['careers_mode'] ) : 'create';
 
@@ -1303,7 +1329,9 @@ final class OnboardingWizard {
 	 * @return array{status: string, count: int, page: int} status is one of
 	 *               'none' (no published careers page), 'ok', 'missing'
 	 *               (page renders, marker absent), 'unreachable' (loopback
-	 *               failed — NOT proof of a broken page).
+	 *               failed — NOT proof of a broken page). An 'unreachable'
+	 *               result also carries `transport`: true when the site did
+	 *               not answer at all, false for an HTTP error status.
 	 */
 	public function verify_careers_page( $force = false ) {
 		$verdict = $this->careers_verdict();
@@ -1316,21 +1344,16 @@ final class OnboardingWizard {
 		// verified unless the site turns it on through core's
 		// https_local_ssl_verify filter (local/staging certs would fail the
 		// check, not the page).
-		$page_url = (string) get_permalink( $page_id );
-		$response = wp_remote_get(
-			$page_url,
-			array(
-				'timeout'   => 8,
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own loopback filter, applied as wp-includes/cron.php applies it; the URL is this site's.
-				'sslverify' => apply_filters( 'https_local_ssl_verify', false, $page_url ),
-			)
-		);
+		$response = self::loopback_get( (string) get_permalink( $page_id ) );
 
 		if ( is_wp_error( $response ) || 200 !== (int) wp_remote_retrieve_response_code( $response ) ) {
 			$result = array(
-				'status' => 'unreachable',
-				'count'  => 0,
-				'page'   => $page_id,
+				'status'    => 'unreachable',
+				'count'     => 0,
+				'page'      => $page_id,
+				// The site did not answer at all (timeout, refused): the home
+				// page check would fail the same way, so it is not tried.
+				'transport' => is_wp_error( $response ),
 			);
 		} elseif ( preg_match( '/data-vakanssi-jobs="(\d+)"/', (string) wp_remote_retrieve_body( $response ), $m ) ) {
 			$result = array(
@@ -1349,6 +1372,29 @@ final class OnboardingWizard {
 		set_transient( self::VERIFY_TRANSIENT, $result, MINUTE_IN_SECONDS );
 
 		return $result;
+	}
+
+	/**
+	 * GET one of this site's own pages, as the careers-page check and the
+	 * home-page link check ({@see CareersPageReach::measure()}) both do.
+	 *
+	 * Loopback like core's cron spawner does: our own site, so SSL is not
+	 * verified unless the site turns it on through core's
+	 * https_local_ssl_verify filter (local/staging certs would fail the check,
+	 * not the page).
+	 *
+	 * @param string $page_url A page on this site (the careers page, or the home page).
+	 * @return array|\WP_Error wp_remote_get() result.
+	 */
+	public static function loopback_get( $page_url ) {
+		return wp_remote_get(
+			$page_url,
+			array(
+				'timeout'   => 8,
+				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own loopback filter, applied as wp-includes/cron.php applies it; the URL is this site's.
+				'sslverify' => apply_filters( 'https_local_ssl_verify', false, $page_url ),
+			)
+		);
 	}
 
 	/**
@@ -1426,9 +1472,10 @@ final class OnboardingWizard {
 	 * Redirect to a wizard step and exit.
 	 *
 	 * Only handle() calls this, after its nonce and capability checks. On the
-	 * way to the done step it runs the careers-page check first (a loopback
-	 * request, reused from the minute-long cache when fresh), because the done
-	 * step itself only reads the cached verdict.
+	 * way to the done step it runs the careers-page check and the home-page
+	 * link check first (loopback requests, reused from their minute-long
+	 * caches when fresh), because the done step itself only reads the cached
+	 * verdicts.
 	 *
 	 * @param int                   $step Step number.
 	 * @param array<string, string> $args Extra query args (e.g. error code).
@@ -1436,7 +1483,8 @@ final class OnboardingWizard {
 	 */
 	private function redirect_to_step( $step, array $args = array() ) {
 		if ( self::STEPS === (int) $step ) {
-			$this->verify_careers_page();
+			$verdict = $this->verify_careers_page();
+			CareersPageReach::measure( (int) vakanssi_option( self::CAREERS_OPTION, 0 ), false, ! empty( $verdict['transport'] ) );
 		}
 
 		wp_safe_redirect(
@@ -1791,7 +1839,7 @@ final class OnboardingWizard {
 		$presets   = self::brand_presets();
 		?>
 		<h1><?php esc_html_e( 'How candidates will see you', 'vakanssi' ); ?></h1>
-		<p class="hp-lede"><?php esc_html_e( 'Candidates see this name and colour everywhere they meet you. Change either later in Settings.', 'vakanssi' ); ?></p>
+		<p class="hp-lede"><?php esc_html_e( 'Candidates see this name and colour everywhere they meet you. Change either later in Settings → General.', 'vakanssi' ); ?></p>
 		<?php $this->open_form( 2 ); ?>
 			<div class="hp-field">
 				<label for="hp_company_name"><?php esc_html_e( 'Company name', 'vakanssi' ); ?></label>
@@ -2794,6 +2842,109 @@ final class OnboardingWizard {
 	}
 
 	/**
+	 * The Careers page row's reachability line: whether the home page links
+	 * to the careers page, as MEASURED by {@see CareersPageReach::measure()},
+	 * plus the one action that fixes it when it does not.
+	 *
+	 * Never asserts "not linked" without a measurement: with no cached result,
+	 * or when the home page could not be loaded, the line says exactly that
+	 * and how to link the page. The add button appears only once the home page
+	 * was measured as not linking the page, only for a classic menu on a
+	 * header location, and only to a user who may edit menus. It is a form of
+	 * its own (the receipt sits outside the step form).
+	 *
+	 * @param int $careers Careers page id.
+	 * @return void
+	 */
+	private function render_careers_reach( $careers ) {
+		$reach     = CareersPageReach::check( $careers );
+		$can_menus = current_user_can( 'edit_theme_options' );
+		$classic   = ! ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() );
+		$link      = static function ( $url, $text ) {
+			return '<a href="' . esc_url( $url ) . '">' . esc_html( $text ) . '</a>';
+		};
+		$menus     = $link( admin_url( 'nav-menus.php' ), __( 'Appearance → Menus', 'vakanssi' ) );
+		// The 6.6 address; newer WordPress redirects it to the Navigation screen.
+		$editor = $link( admin_url( 'site-editor.php?path=%2Fnavigation' ), __( 'Appearance → Editor → Navigation', 'vakanssi' ) );
+		if ( ! $can_menus ) {
+			$howto = esc_html__( 'Ask a site administrator to link it from your site’s navigation.', 'vakanssi' );
+		} elseif ( $classic ) {
+			/* translators: %s: link to Appearance > Menus. */
+			$howto = sprintf( esc_html__( 'To link it, add it to a menu under %s.', 'vakanssi' ), $menus );
+		} else {
+			/* translators: %s: link to the Site Editor's Navigation screen. */
+			$howto = sprintf( esc_html__( 'To link it, add it under %s.', 'vakanssi' ), $editor );
+		}
+		$button = false;
+
+		switch ( $reach['state'] ) {
+			case CareersPageReach::LINKED:
+				$line = 'front' === $reach['via']
+					? esc_html__( 'It is your home page, so every visitor lands on it.', 'vakanssi' )
+					: esc_html__( 'Visitors can reach it from your home page.', 'vakanssi' );
+				break;
+			case CareersPageReach::UNLINKED:
+				$line = esc_html__( 'Your home page doesn’t link to it yet.', 'vakanssi' );
+				if ( $reach['menu_id'] > 0 && $reach['in_menu'] ) {
+					/* translators: %s: name of the site's menu. */
+					$line .= ' ' . sprintf( esc_html__( 'It is in your “%s” menu, but the home page doesn’t show that menu.', 'vakanssi' ), esc_html( $reach['menu_name'] ) ) . ' ' . (
+						$can_menus
+							/* translators: %s: link to Appearance > Menus. */
+							? sprintf( esc_html__( 'Check where that menu appears under %s.', 'vakanssi' ), $menus )
+							: $howto
+					);
+				} elseif ( $reach['menu_id'] > 0 && $can_menus ) {
+					$button = true;
+				} else {
+					$line .= ' ' . $howto;
+				}
+				break;
+			case CareersPageReach::UNREACHABLE:
+				$line = esc_html__( 'We couldn’t load your home page to check whether it links to it.', 'vakanssi' )
+					. ' ' . $link( $this->recheck_url(), __( 'Try again', 'vakanssi' ) ) . '. ' . $howto;
+				break;
+			case CareersPageReach::UNCHECKED:
+				$line = esc_html__( 'We haven’t checked whether your home page links to it yet.', 'vakanssi' )
+					. ' ' . $link( $this->recheck_url(), __( 'Check now', 'vakanssi' ) ) . '. ' . $howto;
+				break;
+			default:
+				return;
+		}
+
+		// The add-to-menu handler's failure redirect carries its own nonce, so
+		// a crafted link cannot make this screen claim a failed add.
+		$menu_nonce  = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+		$menu_valid  = wp_verify_nonce( $menu_nonce, self::MENU_FAILED_NONCE );
+		$menu_failed = $menu_valid && isset( $_GET['menu'] ) && 'failed' === sanitize_key( wp_unslash( $_GET['menu'] ) );
+		if ( $menu_failed && CareersPageReach::LINKED !== $reach['state'] ) {
+			/* translators: %s: link to Appearance > Menus. */
+			$line   = sprintf( esc_html__( 'We couldn’t add it to your menu. Add it under %s.', 'vakanssi' ), $menus );
+			$button = false;
+		}
+
+		printf(
+			'<span class="hp-ledger-sub hp-reach" data-hp-reach="%1$s">%2$s</span>',
+			esc_attr( $reach['state'] ),
+			wp_kses( $line, array( 'a' => array( 'href' => true ) ) )
+		);
+
+		if ( $button ) {
+			?>
+			<form class="hp-reach-form" method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+				<input type="hidden" name="action" value="<?php echo esc_attr( self::MENU_ACTION ); ?>" />
+				<?php wp_nonce_field( self::MENU_ACTION ); ?>
+				<button type="submit" class="hp-btn-secondary hp-btn-secondary--sm">
+					<?php
+					/* translators: %s: name of the site's navigation menu. */
+					printf( esc_html__( 'Add to “%s” menu', 'vakanssi' ), esc_html( $reach['menu_name'] ) );
+					?>
+				</button>
+			</form>
+			<?php
+		}
+	}
+
+	/**
 	 * Render the final "you're all set" receipt step.
 	 *
 	 * @return void
@@ -2855,6 +3006,7 @@ final class OnboardingWizard {
 			);
 		} elseif ( $recheck ) {
 			$verify = $this->verify_careers_page( true );
+			CareersPageReach::measure( $careers, true, ! empty( $verify['transport'] ) );
 		} else {
 			$verify = $this->careers_verdict();
 		}
@@ -2890,6 +3042,7 @@ final class OnboardingWizard {
 				'link'   => (string) get_permalink( $careers ),
 				'action' => __( 'View', 'vakanssi' ),
 				'blank'  => true,
+				'reach'  => true,
 			);
 		} else {
 			$value = '<span class="hp-ledger-val">' . esc_html__( 'None yet', 'vakanssi' ) . '</span>';
@@ -2958,7 +3111,14 @@ final class OnboardingWizard {
 			<dl class="hp-ledger">
 				<?php foreach ( $rows as $row ) : ?>
 					<dt class="hp-ledger-k"><?php echo esc_html( $row['label'] ); ?></dt>
-					<dd class="hp-ledger-v"><?php echo wp_kses_post( $row['value'] ); ?></dd>
+					<dd class="hp-ledger-v">
+						<?php
+						echo wp_kses_post( $row['value'] );
+						if ( ! empty( $row['reach'] ) ) {
+							$this->render_careers_reach( $careers );
+						}
+						?>
+					</dd>
 					<dd class="hp-ledger-a"><a href="<?php echo esc_url( $row['link'] ); ?>"<?php echo ! empty( $row['blank'] ) ? ' target="_blank" rel="noopener"' : ''; ?>><?php echo esc_html( $row['action'] ); ?></a></dd>
 				<?php endforeach; ?>
 			</dl>

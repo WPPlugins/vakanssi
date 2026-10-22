@@ -270,7 +270,7 @@
 				} : null;
 				return el( 'li', { key: n.id, className: 'vakanssi-notes-note' },
 					el( 'div', { className: 'vakanssi-notes-note-head' },
-						el( 'strong', null, n.author ), n.when ? el( 'span', { className: 'vakanssi-notes-when' }, ' · ' + n.when ) : null,
+						el( 'strong', null, n.author ), n.when_display ? el( 'span', { className: 'vakanssi-notes-when' }, ' · ' + n.when_display ) : null,
 						( ! editing && ( canEditNote( n ) || canDeleteNote( n ) ) )
 							? el( 'span', { className: 'vakanssi-notes-note-actions' },
 								canEditNote( n ) ? el( Button, { variant: 'link', isSmall: true, onClick: function () { startEdit( n ); } }, __( 'Edit', 'vakanssi' ) ) : null,

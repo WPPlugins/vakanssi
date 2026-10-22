@@ -116,12 +116,18 @@ class PipelinePage {
 			'vakanssi-rest-canary',
 			'vakanssiRestCanary',
 			array(
-				'healthUrl' => esc_url_raw( rest_url( 'vakanssi/v1/health' ) ),
-				'nonce'     => wp_create_nonce( 'wp_rest' ),
-				'title'     => __( 'Vakanssi can’t reach the WordPress REST API.', 'vakanssi' ),
-				'message'   => __( 'A security plugin or firewall is blocking it, so the boards on this screen will not load. Allow the “vakanssi/v1” REST namespace in your security plugin.', 'vakanssi' ),
-				'linkText'  => __( 'See the compatibility guide', 'vakanssi' ),
-				'docsUrl'   => vakanssi_docs_url( 'security/server-compatibility' ),
+				// A route every viewer of this screen can read: the screen and
+				// GET /stages both need VIEW_APPLICATIONS, and the board asks it
+				// anyway. It used to be /health, which needs MANAGE_SETTINGS, so
+				// every Recruiter and Hiring Manager logged a 403 on every load
+				// (docs audit #57). Any vakanssi/v1 route answers the question
+				// the canary asks: is this namespace reachable at all.
+				'probeUrl' => esc_url_raw( rest_url( 'vakanssi/v1/stages' ) ),
+				'nonce'    => wp_create_nonce( 'wp_rest' ),
+				'title'    => __( 'Vakanssi can’t reach the WordPress REST API.', 'vakanssi' ),
+				'message'  => __( 'A security plugin or firewall is blocking it, so the boards on this screen will not load. Allow the “vakanssi/v1” REST namespace in your security plugin.', 'vakanssi' ),
+				'linkText' => __( 'See the compatibility guide', 'vakanssi' ),
+				'docsUrl'  => vakanssi_docs_url( 'security/server-compatibility' ),
 			)
 		);
 	}

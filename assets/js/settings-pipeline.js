@@ -140,6 +140,55 @@
 			}
 		} );
 
+		/**
+		 * An existing stage must keep a name unless its Delete box is ticked.
+		 *
+		 * The server refuses such a save too (StageService::save_stages()), but
+		 * only after the round trip, and the page it returns to has lost every
+		 * other edit on the screen. Native validation stops the submit here
+		 * instead, focuses the field and keeps the rest of the form as typed.
+		 * A row added with "Add stage" (id 0) is left alone: unnamed, it is
+		 * simply not saved.
+		 *
+		 * @param {HTMLElement} row A stage row.
+		 */
+		function syncNameRequired( row ) {
+			var id = row.querySelector( 'input[name$="[id]"]' );
+			var name = row.querySelector( 'input[type="text"]' );
+			if ( ! id || ! name || ! ( parseInt( id.value, 10 ) > 0 ) ) {
+				return;
+			}
+			var box = row.querySelector( 'input[type="checkbox"][name$="[delete]"]' );
+			var needed = ! ( box && box.checked );
+			name.required = needed;
+			if ( needed ) {
+				// Spaces alone are no name either; the server trims them away.
+				name.setAttribute( 'pattern', '.*\\S.*' );
+			} else {
+				name.removeAttribute( 'pattern' );
+				name.setCustomValidity( '' );
+			}
+		}
+
+		rows().forEach( syncNameRequired );
+
+		body.addEventListener(
+			'invalid',
+			function ( event ) {
+				var name = event.target;
+				if ( 'text' === name.type && strings.unnamed && ( name.validity.valueMissing || name.validity.patternMismatch ) ) {
+					name.setCustomValidity( strings.unnamed );
+				}
+			},
+			true
+		);
+
+		body.addEventListener( 'input', function ( event ) {
+			if ( 'text' === event.target.type ) {
+				event.target.setCustomValidity( '' );
+			}
+		} );
+
 		// Ticking Delete dims the row, so the consequence of the save is visible
 		// before it happens rather than after.
 		body.addEventListener( 'change', function ( event ) {
@@ -150,6 +199,7 @@
 			var row = box.closest( '.vakanssi-stage-row' );
 			if ( row ) {
 				row.classList.toggle( 'is-deleting', box.checked );
+				syncNameRequired( row );
 			}
 		} );
 

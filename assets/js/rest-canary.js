@@ -37,7 +37,7 @@
 
 	function probe() {
 		window
-			.fetch( cfg.healthUrl, {
+			.fetch( cfg.probeUrl, {
 				headers: { 'X-WP-Nonce': cfg.nonce },
 				credentials: 'same-origin'
 			} )

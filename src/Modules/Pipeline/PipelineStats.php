@@ -407,8 +407,10 @@ class PipelineStats {
 	}
 
 	/**
-	 * Open jobs that have never received an application, with how long each has
-	 * been published.
+	 * Published jobs that have never received an application, with how long
+	 * each has been published. Published is not open: Hiring HQ keeps only the
+	 * roles still taking applications through their own form
+	 * ({@see \Vakanssi\Admin\RecruiterDashboard}).
 	 *
 	 * A live role nobody has applied to is a distribution problem, and the plugin
 	 * knows about it well before the person who posted it does.
@@ -427,7 +429,7 @@ class PipelineStats {
 	 * This count stays UNSCOPED, unlike every aggregate above it. "Does this
 	 * role have any applicant at all" is a fact about the job posting, not about
 	 * the applications a given viewer may read, and the tile it feeds counts
-	 * every published role through `wp_count_posts()`. Scoping only this half
+	 * every open role whoever is reading. Scoping only this half
 	 * would leave the two halves of one sentence disagreeing: "12 open roles, 9
 	 * with no applicants yet", where the nine were only the roles whose
 	 * applicants this reader is walled off from.

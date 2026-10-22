@@ -9,6 +9,7 @@ namespace Vakanssi\Admin;
 
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\InterviewRepository;
+use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Pipeline\DashboardFunnel;
 use Vakanssi\Modules\Pipeline\InboxPage;
 use Vakanssi\Modules\Pipeline\PipelineStats;
@@ -254,12 +255,38 @@ final class RecruiterDashboard {
 			);
 		}
 
-		// Count every published role, not only the ones that already have
-		// applicants: the tile exists to surface the roles attracting nobody, and
-		// a count that excludes them could never report one.
-		$counts    = wp_count_posts( 'vakanssi_job' );
-		$open_jobs = isset( $counts->publish ) ? (int) $counts->publish : 0;
-		$quiet     = count( $this->stats->jobs_without_applications( self::QUIET_JOB_DAYS ) );
+		// Count the roles a candidate can actually apply to, not every published
+		// post (docs audit #20): an expired, password-protected or sample role
+		// used to count as open, and the line under it said "all receiving
+		// applications" on a site with no jobs at all. Roles with no applicants
+		// still count, because the tile exists to surface them.
+		$roles     = $this->open_roles();
+		$routes    = $roles['routes'];
+		$open_jobs = count( $routes );
+		$quiet     = 0;
+		foreach ( $this->stats->jobs_without_applications( self::QUIET_JOB_DAYS ) as $row ) {
+			// Only a role taking applications through this plugin's own form can
+			// be quiet: a closed role is not a distribution problem, and the
+			// applicants of a role that applies on another site never reach
+			// this plugin, so "no applicants yet" would be a guess.
+			if ( isset( $routes[ (int) $row['job_id'] ] ) && 'form' === $routes[ (int) $row['job_id'] ] ) {
+				++$quiet;
+			}
+		}
+
+		if ( $quiet > 0 ) {
+			$open_sub = sprintf(
+				/* translators: %d: number of published roles with no applications yet. */
+				_n( '%d with no applicants yet', '%d with no applicants yet', $quiet, 'vakanssi' ),
+				$quiet
+			);
+		} elseif ( $open_jobs > 0 ) {
+			$open_sub = __( 'taking applications', 'vakanssi' );
+		} elseif ( $roles['published'] > 0 ) {
+			$open_sub = __( 'none taking applications', 'vakanssi' );
+		} else {
+			$open_sub = __( 'no jobs published yet', 'vakanssi' );
+		}
 
 		// The jobs list registers `edit_posts => vakanssi_manage_jobs` (see
 		// JobPostType), and a Hiring Manager holds no MANAGE_JOBS (see
@@ -277,13 +304,7 @@ final class RecruiterDashboard {
 			array(
 				'label'  => __( 'Open roles', 'vakanssi' ),
 				'value'  => $open_jobs,
-				'sub'    => $quiet > 0
-					? sprintf(
-						/* translators: %d: number of published roles with no applications yet. */
-						_n( '%d with no applicants yet', '%d with no applicants yet', $quiet, 'vakanssi' ),
-						$quiet
-					)
-					: __( 'all receiving applications', 'vakanssi' ),
+				'sub'    => $open_sub,
 				'action' => __( 'See roles', 'vakanssi' ),
 				'href'   => $can_manage_jobs ? admin_url( 'edit.php?post_type=vakanssi_job' ) : '',
 				'tone'   => $quiet > 0 ? 'warn' : '',
@@ -291,6 +312,50 @@ final class RecruiterDashboard {
 		);
 
 		echo '</div>';
+	}
+
+	/**
+	 * The published roles a member of the public can apply to, and how.
+	 *
+	 * One query for every published role (and one to prime their meta), then
+	 * the intake gate's own answer per role
+	 * ({@see \Vakanssi\Modules\Intake\CaptureService::public_apply_route()}),
+	 * so this count and the apply endpoint read the same rules. No row cap: a
+	 * ceiling on a "how many" query is a ceiling on the answer.
+	 *
+	 * Whole posts, not `'fields' => 'ids'`: the gate reads each role through
+	 * get_post(), so the rows have to be loaded either way, and an ids query
+	 * followed by _prime_post_caches() is one query more for the same rows
+	 * (HiringHqRenderBudgetTest measured 20 against 19).
+	 *
+	 * @return array{published: int, routes: array<int, string>} Published role
+	 *         count, and `form` or `external` keyed by the id of each open role.
+	 */
+	private function open_roles() {
+		$jobs = get_posts(
+			array(
+				'post_type'              => 'vakanssi_job',
+				'post_status'            => 'publish',
+				'posts_per_page'         => -1,
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'no_found_rows'          => true,
+				'update_post_term_cache' => false,
+			)
+		);
+
+		$routes = array();
+		foreach ( $jobs as $job ) {
+			$route = CaptureService::public_apply_route( $job->ID );
+			if ( '' !== $route ) {
+				$routes[ (int) $job->ID ] = $route;
+			}
+		}
+
+		return array(
+			'published' => count( $jobs ),
+			'routes'    => $routes,
+		);
 	}
 
 	/**
@@ -630,7 +695,9 @@ final class RecruiterDashboard {
 
 	/**
 	 * Recent-activity feed: the latest applications, from
-	 * `ApplicationRepository::recent()`.
+	 * `ApplicationRepository::recent()`, whatever has become of them since. One
+	 * that reached an outcome says which after its job ("Engineer · Hired"), so
+	 * a hire is not mistaken for a new arrival waiting on someone.
 	 *
 	 * @return void
 	 */
@@ -645,17 +712,27 @@ final class RecruiterDashboard {
 			return;
 		}
 
+		$outcomes = array(
+			'hired'     => __( 'Hired', 'vakanssi' ),
+			'rejected'  => __( 'Rejected', 'vakanssi' ),
+			'withdrawn' => __( 'Withdrawn', 'vakanssi' ),
+		);
+
 		$now = time();
 		echo '<ul class="vakanssi-activity">';
 		foreach ( $recent as $row ) {
 			$name = '' !== $row['candidate_name'] ? $row['candidate_name'] : __( '(no name)', 'vakanssi' );
 			$ts   = strtotime( $row['created_at'] . ' UTC' );
 			$ago  = $ts ? sprintf( /* translators: %s: human time difference, e.g. "2 hours". */ __( '%s ago', 'vakanssi' ), human_time_diff( $ts, $now ) ) : '';
+			$meta = JobTitle::for_job( $row['job_title'], $row['job_id'] );
+			if ( isset( $outcomes[ $row['status'] ] ) ) {
+				$meta .= ' · ' . $outcomes[ $row['status'] ];
+			}
 			printf(
 				'<li><a class="vakanssi-activity-row" href="%s"><span class="vakanssi-activity-name">%s</span><span class="vakanssi-activity-meta">%s</span><span class="vakanssi-activity-time">%s</span></a></li>',
 				esc_url( $this->open_url( (int) $row['id'] ) ),
 				esc_html( $name ),
-				esc_html( JobTitle::for_job( $row['job_title'], $row['job_id'] ) ),
+				esc_html( $meta ),
 				esc_html( $ago )
 			);
 		}

@@ -468,8 +468,8 @@ class EmailTemplates {
 	}
 
 	/**
-	 * The brand accent color used for the header rule (Settings → Emails →
-	 * Branding). Falls back to Body Teal for any non-hex value.
+	 * The brand accent color used for the header rule (Settings → General →
+	 * Brand color). Falls back to Body Teal for any non-hex value.
 	 *
 	 * @return string
 	 */

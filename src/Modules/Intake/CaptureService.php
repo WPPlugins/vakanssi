@@ -206,6 +206,56 @@ class CaptureService {
 	}
 
 	/**
+	 * How a member of the public can apply to a job right now: through this
+	 * plugin's own form (`form`), on another site (`external`), or not at all
+	 * (an empty string).
+	 *
+	 * Two existing answers, never a third. The job page's own verdict
+	 * ({@see JobEligibility::apply_state()}, which the apply button and the
+	 * careers listing both switch on) decides whether the job offers a way
+	 * to apply at all, so a staff screen counting open roles (Hiring HQ)
+	 * never claims a role is open while its page says it is closed. The
+	 * intake gate ({@see job_closed()}) then has to agree, which adds sample
+	 * jobs, a password, the `vakanssi/intake/enabled` switch and the
+	 * published-status check.
+	 *
+	 * Known open question, left as it is on purpose: with
+	 * `vakanssi/intake/block_expired_jobs` returning false the intake endpoint
+	 * keeps accepting an expired job's applications, but its page still says
+	 * the position is closed, because apply_state() does not read that
+	 * filter. Which of the two is right is an owner decision. Until it is
+	 * made, this follows the page: what a visitor can see is what counts.
+	 *
+	 * Read as the public would: a password is per visitor and `job_closed()`
+	 * reads it through the current request's cookie, so a recruiter who once
+	 * opened the job with its password would otherwise see it counted. And
+	 * with the Application Intake module switched off there is no form and no
+	 * endpoint, so only an external apply URL still takes applications.
+	 *
+	 * @param int $job_id Job id.
+	 * @return string `form`, `external` or ''.
+	 */
+	public static function public_apply_route( $job_id ) {
+		$post = get_post( absint( $job_id ) );
+		if ( ! $post instanceof \WP_Post || '' !== (string) $post->post_password ) {
+			return '';
+		}
+
+		$page   = ( new JobEligibility( new JobFields() ) )->apply_state( $post->ID );
+		$closed = self::job_closed( $post->ID );
+
+		if ( JobEligibility::APPLY_FORM === $page ) {
+			return null === $closed && vakanssi_module_active( 'intake' ) ? 'form' : '';
+		}
+
+		if ( JobEligibility::APPLY_EXTERNAL === $page ) {
+			return $closed instanceof \WP_Error && 'vakanssi_apply_external' === $closed->get_error_code() ? 'external' : '';
+		}
+
+		return '';
+	}
+
+	/**
 	 * Whether an uploaded CV would be rejected, without storing it.
 	 *
 	 * Same gates `capture()` applies via the storage layer, run early and with

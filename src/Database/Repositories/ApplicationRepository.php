@@ -213,11 +213,16 @@ class ApplicationRepository extends Repository {
 	}
 
 	/**
-	 * The most recent active applications, with candidate name — for the
-	 * dashboard's "latest applications" activity feed.
+	 * The most recent applications whatever their status, with candidate name,
+	 * for the dashboard's "latest applications" activity feed.
+	 *
+	 * Every status, not only `active`: an application that has since been
+	 * hired, rejected or withdrawn still arrived, and a feed that dropped it
+	 * said "No applications yet." beside a Pipeline card counting the hire.
+	 * `status` comes back so the feed can say what became of it.
 	 *
 	 * @param int $limit Max rows.
-	 * @return array<int, array{id:int, candidate_name:string, job_id:int, job_title:string, created_at:string}>
+	 * @return array<int, array{id:int, candidate_name:string, job_id:int, job_title:string, status:string, created_at:string}>
 	 */
 	public function recent( $limit = 6 ) {
 		return array_map(
@@ -229,6 +234,7 @@ class ApplicationRepository extends Repository {
 					'candidate_name' => $name,
 					'job_id'         => (int) $row['job_id'],
 					'job_title'      => (string) $row['job_title'],
+					'status'         => (string) $row['status'],
 					'created_at'     => (string) $row['created_at'],
 				);
 			},
@@ -250,7 +256,7 @@ class ApplicationRepository extends Repository {
 
 		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.id, a.job_id, a.job_title, a.created_at, c.first_name, c.last_name FROM %i a LEFT JOIN %i c ON c.id = a.candidate_id WHERE a.status = 'active' ORDER BY a.created_at DESC, a.id DESC LIMIT %d",
+				'SELECT a.id, a.job_id, a.job_title, a.status, a.created_at, c.first_name, c.last_name FROM %i a LEFT JOIN %i c ON c.id = a.candidate_id ORDER BY a.created_at DESC, a.id DESC LIMIT %d',
 				$apps,
 				$candidates,
 				(int) $limit

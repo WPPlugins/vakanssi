@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Email;
 
 use Vakanssi\Admin\SettingsUi;
+use Vakanssi\Core\Branding;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailInput;
@@ -130,10 +131,14 @@ class EmailSettingsPage {
 			$out[ $field ] = $value;
 		}
 
-		// Branding: header logo toggle + accent color for the email shell.
-		$out['show_logo']    = ! empty( $input['show_logo'] );
-		$accent              = isset( $input['accent_color'] ) ? sanitize_hex_color( $input['accent_color'] ) : '';
-		$out['accent_color'] = $accent ? $accent : '#0f766e';
+		// Branding: the header logo toggle. The brand color stored in this
+		// option is edited under Settings → General (Admin::save_brand_color()),
+		// so this form never takes it from the input, not even from a stale tab
+		// that still posts the old field: it carries the stored value through.
+		$out['show_logo'] = ! empty( $input['show_logo'] );
+		if ( isset( $stored['accent_color'] ) && null !== Branding::normalize_hex( (string) $stored['accent_color'] ) ) {
+			$out['accent_color'] = (string) $stored['accent_color'];
+		}
 
 		foreach ( array_keys( EmailTemplates::defaults() ) as $key ) {
 			$tpl         = isset( $input[ $key ] ) && is_array( $input[ $key ] ) ? $input[ $key ] : array();
@@ -234,13 +239,11 @@ class EmailSettingsPage {
 		);
 		SettingsUi::card_close();
 
-		// Branding: the header logo + accent applied to every candidate email.
+		// Branding: the header logo toggle. The logo and the brand color
+		// themselves are set under General → Company.
 		$show_logo = ! isset( $settings['show_logo'] ) || (bool) $settings['show_logo'];
-		$accent    = isset( $settings['accent_color'] ) && preg_match( '/^#[0-9a-fA-F]{6}$/', (string) $settings['accent_color'] )
-			? (string) $settings['accent_color']
-			: '#0f766e';
 
-		SettingsUi::card_open( 'palette', __( 'Branding', 'vakanssi' ), __( 'The logo and accent at the top of every candidate email. The logo is set under General → Company.', 'vakanssi' ), '', '', 'branding', 'guide/emails#branding' );
+		SettingsUi::card_open( 'palette', __( 'Branding', 'vakanssi' ), __( 'The logo and brand color at the top of every candidate email. Both are set under General → Company.', 'vakanssi' ), '', '', 'branding', 'guide/emails#branding' );
 		SettingsUi::row(
 			__( 'Show logo in emails', 'vakanssi' ),
 			static function () use ( $option, $show_logo ) {
@@ -255,17 +258,16 @@ class EmailSettingsPage {
 			'is-toggle'
 		);
 		SettingsUi::row(
-			__( 'Brand accent color', 'vakanssi' ),
-			static function () use ( $option, $accent ) {
-				printf(
-					'<input type="color" id="vakanssi-email-accent" name="%s[accent_color]" value="%s" />',
-					esc_attr( $option ),
-					esc_attr( $accent )
+			__( 'Brand color', 'vakanssi' ),
+			static function () {
+				$pointer = sprintf(
+					/* translators: 1: opening link to Settings > General, 2: closing link. */
+					esc_html__( 'Emails use your brand color from %1$sGeneral%2$s.', 'vakanssi' ),
+					'<a href="' . esc_url( admin_url( 'admin.php?page=vakanssi-settings&tab=general#card-company' ) ) . '">',
+					'</a>'
 				);
-				echo '<p class="description">' . esc_html__( 'Used in candidate emails and on every candidate-facing page. Very light colors are darkened behind white text.', 'vakanssi' ) . '</p>';
-			},
-			'',
-			'vakanssi-email-accent'
+				echo '<p class="description">' . wp_kses( $pointer, array( 'a' => array( 'href' => true ) ) ) . '</p>';
+			}
 		);
 		SettingsUi::card_close();
 

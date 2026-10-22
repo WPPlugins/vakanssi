@@ -368,6 +368,8 @@ final class StagesSettingsPage {
 				return __( 'Keep at least one open stage; new applicants need an entry stage.', 'vakanssi' );
 			case 'vakanssi_no_stages':
 				return __( 'A pipeline needs at least one stage.', 'vakanssi' );
+			case 'vakanssi_stage_unnamed':
+				return __( 'Every stage needs a name. To remove a stage, tick its Delete box instead. Nothing was saved.', 'vakanssi' );
 			case 'vakanssi_stage_not_empty':
 				return __( 'A stage you tried to delete still holds applications. Move them first, then delete it.', 'vakanssi' );
 			default:

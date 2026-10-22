@@ -144,6 +144,11 @@ final class Plugin {
 		// Stage-event log maintenance runs on every request type.
 		( new \Vakanssi\Modules\Pipeline\StageEventLogger() )->register();
 
+		// The setup wizard's cached "does the home page link the careers
+		// page?" result goes stale when menus, navigation or pages change, and
+		// those are saved over REST and the Customizer too.
+		\Vakanssi\Admin\CareersPageReach::register_invalidation();
+
 		// A storage check an older version recorded may describe a different
 		// folder or rules; check again on the next owner, cron or CLI request.
 		add_action( 'vakanssi/upgraded', array( new ProtectedStorage(), 'forget_verification' ) );

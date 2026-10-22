@@ -9,6 +9,7 @@ namespace Vakanssi\Admin;
 
 use Vakanssi\Modules\Pipeline\InboxPage;
 
+use Vakanssi\Core\Branding;
 use Vakanssi\Core\Container;
 use Vakanssi\Core\DesignTokens;
 use Vakanssi\Modules\Core\UnavailableScreenRedirect;
@@ -1319,6 +1320,9 @@ class Admin {
 			if ( ! isset( self::SETTINGS_SCOPES[ $scope ] ) ) {
 				return $stored;
 			}
+			if ( 'general' === $scope ) {
+				self::save_brand_color( $input );
+			}
 			foreach ( array_keys( $clean ) as $key ) {
 				if ( in_array( $key, self::SETTINGS_SCOPES[ $scope ], true ) ) {
 					continue;
@@ -1403,6 +1407,88 @@ class Admin {
 		if ( $had ) {
 			add_filter( 'sanitize_option_' . self::SETTINGS_OPTION, $callback );
 		}
+	}
+
+	/**
+	 * Merge a partial into `vakanssi_email_settings` WITHOUT running the
+	 * Settings API sanitizer registered for that option.
+	 *
+	 * The Emails tab registers EmailSettingsPage::sanitize() on
+	 * `sanitize_option_vakanssi_email_settings`, and it rebuilds the whole
+	 * array from a full Emails form: any template absent from the input
+	 * becomes `enabled => false`. A one-key write through it would switch off
+	 * every candidate email. Mirrors {@see update_settings_raw()}; callers
+	 * MUST sanitize what they pass.
+	 *
+	 * @param array<string, mixed> $partial Sanitized keys to merge over the stored option.
+	 * @return void
+	 */
+	public static function update_email_settings_raw( array $partial ) {
+		$option   = Branding::OPTION;
+		$settings = array_merge( (array) get_option( $option, array() ), $partial );
+		$hook     = 'sanitize_option_' . $option;
+
+		// Park the hook's callbacks (whoever registered them) for the one write.
+		$hook_obj = isset( $GLOBALS['wp_filter'][ $hook ] ) && $GLOBALS['wp_filter'][ $hook ] instanceof \WP_Hook ? $GLOBALS['wp_filter'][ $hook ] : null;
+		$parked   = null !== $hook_obj ? $hook_obj->callbacks : null;
+		if ( null !== $hook_obj ) {
+			$hook_obj->callbacks = array();
+		}
+
+		update_option( $option, $settings );
+
+		if ( null !== $hook_obj ) {
+			$hook_obj->callbacks = $parked;
+		}
+	}
+
+	/**
+	 * Store the brand colour a General tab save posted.
+	 *
+	 * The colour has ONE stored value, `vakanssi_email_settings['accent_color']`,
+	 * read by {@see Branding::accent()} for every candidate page and email.
+	 * It is edited on the General tab (beside the company name and logo, and
+	 * there whether or not the Email module is on), so this writes the posted
+	 * hex into that option and never into `vakanssi_settings`. The Emails tab
+	 * no longer edits it and carries the stored value through its own saves.
+	 * Anything that is not a hex colour leaves the stored value alone.
+	 *
+	 * @param array<string, mixed> $input The General form's `vakanssi_settings` input.
+	 * @return void
+	 */
+	private static function save_brand_color( array $input ) {
+		if ( ! isset( $input['accent_color'] ) || ! is_string( $input['accent_color'] ) ) {
+			return;
+		}
+		$hex = Branding::normalize_hex( sanitize_text_field( $input['accent_color'] ) );
+		if ( null !== $hex ) {
+			self::update_email_settings_raw( array( 'accent_color' => $hex ) );
+		}
+	}
+
+	/**
+	 * Render the brand colour field (General → Company).
+	 *
+	 * Shows the colour {@see Branding::accent()} uses, and the same legibility
+	 * note as the setup wizard when a pale pick will be darkened.
+	 *
+	 * @return void
+	 */
+	public function render_brand_color_field() {
+		$accent = Branding::accent();
+		$used   = Branding::palette( $accent )['accent'];
+		?>
+		<input type="color" id="vakanssi-brand-color" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[accent_color]" value="<?php echo esc_attr( $accent ); ?>" />
+		<p class="description"><?php esc_html_e( 'Used on your careers page, job pages, the application form and every candidate email.', 'vakanssi' ); ?></p>
+		<?php if ( $used !== $accent ) : ?>
+			<p class="description">
+				<?php
+				/* translators: %s: hex colour that will be used. */
+				echo esc_html( sprintf( __( 'We’ll use %s so button text stays readable.', 'vakanssi' ), $used ) );
+				?>
+			</p>
+		<?php endif; ?>
+		<?php
 	}
 
 	/**
@@ -2217,11 +2303,12 @@ class Admin {
 					'vakanssiPipelineSettings',
 					array(
 						/* translators: %s: number of applications. */
-						'open' => __( '%s applications in this stage go back to active.', 'vakanssi' ),
+						'open'    => __( '%s applications in this stage go back to active.', 'vakanssi' ),
 						/* translators: %s: number of applications. */
-						'won'  => __( '%s applications in this stage will be marked hired.', 'vakanssi' ),
+						'won'     => __( '%s applications in this stage will be marked hired.', 'vakanssi' ),
 						/* translators: %s: number of applications. */
-						'lost' => __( '%s applications in this stage will be marked rejected.', 'vakanssi' ),
+						'lost'    => __( '%s applications in this stage will be marked rejected.', 'vakanssi' ),
+						'unnamed' => __( 'Give this stage a name, or tick Delete to remove it.', 'vakanssi' ),
 					)
 				);
 			}
@@ -3718,6 +3805,7 @@ class Admin {
 		SettingsUi::card_open( 'building', __( 'Company', 'vakanssi' ), __( 'How your organization appears to candidates and search engines.', 'vakanssi' ), '', '', 'company', 'admin/settings#general' );
 		SettingsUi::row( __( 'Company name', 'vakanssi' ), array( $this, 'render_company_name_field' ), '', 'vakanssi-company-name' );
 		SettingsUi::row( __( 'Company logo', 'vakanssi' ), array( $this, 'render_company_logo_field' ), 'is-stack' );
+		SettingsUi::row( __( 'Brand color', 'vakanssi' ), array( $this, 'render_brand_color_field' ), '', 'vakanssi-brand-color' );
 		SettingsUi::card_close();
 
 		SettingsUi::card_open( 'clock', __( 'Data retention', 'vakanssi' ), __( 'How long candidate data is kept before it is anonymized. Changes apply to applications submitted afterwards.', 'vakanssi' ), '', '', 'retention', 'guide/privacy#the-automatic-retention-purge' );

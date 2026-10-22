@@ -396,10 +396,15 @@
 		}
 	}
 
-	/* Double-submit guard: disable the primary button once submitted. */
+	/*
+	 * Double-submit guard: disable the primary button once submitted. The
+	 * Finish screen's "Add to menu" form has only a secondary button; a
+	 * double click there would race two inserts (the server keeps one).
+	 */
 	document.querySelectorAll( 'form' ).forEach( function ( form ) {
 		form.addEventListener( 'submit', function () {
-			var button = form.querySelector( '.hp-btn-primary' );
+			var button = form.querySelector( '.hp-btn-primary' ) ||
+				( form.classList.contains( 'hp-reach-form' ) ? form.querySelector( 'button[type="submit"]' ) : null );
 			if ( button ) {
 				window.setTimeout( function () {
 					button.disabled = true;

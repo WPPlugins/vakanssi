@@ -187,6 +187,26 @@ class PrivacyExporter {
 	const BATCH_SIZE = 25;
 
 	/**
+	 * A stored date as the export prints it: the stored UTC value, saying so.
+	 *
+	 * Every date column here is written in UTC (`current_time( 'mysql', true )`,
+	 * `gmdate()`, or an imported post's `post_date_gmt`), and printed bare it
+	 * reads as local time to the person reading their own export. Labelled rather than converted, so the value
+	 * is the one on record and the same on every site. Anything that is not a
+	 * MySQL datetime (empty, a zero date) is returned as it is.
+	 *
+	 * @param string $value MySQL datetime, UTC.
+	 * @return string
+	 */
+	public static function utc( $value ) {
+		$value = (string) $value;
+
+		return 1 === preg_match( '/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $value ) && '0000-00-00 00:00:00' !== $value
+			? $value . ' UTC'
+			: $value;
+	}
+
+	/**
 	 * Export a candidate's data by email, one bounded batch per call.
 	 *
 	 * `$page` used to be ignored: every one of a candidate's applications was
@@ -373,7 +393,7 @@ class PrivacyExporter {
 				),
 				array(
 					'name'  => __( 'Applied', 'vakanssi' ),
-					'value' => $application['created_at'],
+					'value' => self::utc( (string) $application['created_at'] ),
 				),
 				array(
 					'name'  => __( 'Consent given', 'vakanssi' ),
@@ -412,7 +432,7 @@ class PrivacyExporter {
 						__( '%1$s (%2$s, uploaded %3$s). The file itself is included in this export, in the %4$s folder.', 'vakanssi' ),
 						(string) $file['filename'],
 						(string) $file['mime'],
-						(string) $file['created_at'],
+						self::utc( (string) $file['created_at'] ),
 						self::ARCHIVE_DIR . '/'
 					),
 				);
@@ -475,7 +495,7 @@ class PrivacyExporter {
 						),
 						array(
 							'name'  => __( 'Date', 'vakanssi' ),
-							'value' => (string) $note['created_at'],
+							'value' => self::utc( (string) $note['created_at'] ),
 						),
 						array(
 							'name'  => __( 'Note', 'vakanssi' ),
@@ -524,7 +544,7 @@ class PrivacyExporter {
 						),
 						array(
 							'name'  => __( 'Sent', 'vakanssi' ),
-							'value' => (string) ( null === $sent['sent_at'] ? $sent['created_at'] : $sent['sent_at'] ),
+							'value' => self::utc( (string) ( null === $sent['sent_at'] ? $sent['created_at'] : $sent['sent_at'] ) ),
 						),
 					),
 				);
@@ -546,7 +566,7 @@ class PrivacyExporter {
 						),
 						array(
 							'name'  => __( 'Scheduled', 'vakanssi' ),
-							'value' => (string) $interview['scheduled_at'],
+							'value' => self::utc( (string) $interview['scheduled_at'] ),
 						),
 						array(
 							'name'  => __( 'Mode', 'vakanssi' ),

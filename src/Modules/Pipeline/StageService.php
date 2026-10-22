@@ -184,7 +184,9 @@ class StageService {
 	 * no id is inserted; an existing stage absent from the input is deleted —
 	 * but ONLY if no applications sit in it (else the whole save is refused so a
 	 * stage's candidates are never orphaned). The pipeline must always keep at
-	 * least one `open` entry stage.
+	 * least one `open` entry stage. A new row with a blank name is ignored; an
+	 * existing stage with a blank name refuses the save (`vakanssi_stage_unnamed`),
+	 * because absence is the delete signal and a cleared name is not one.
 	 *
 	 * @param int                             $job_id Pipeline owner (0 = global template).
 	 * @param array<int, array<string,mixed>> $input  Ordered stage rows.
@@ -193,11 +195,25 @@ class StageService {
 	public function save_stages( $job_id, array $input ) {
 		$job_id = (int) $job_id;
 
+		$existing     = $this->stages->for_job( $job_id );
+		$existing_ids = array_map( 'intval', wp_list_pluck( $existing, 'id' ) );
+
 		$rows = array();
 		foreach ( $input as $row ) {
 			$name = isset( $row['name'] ) ? sanitize_text_field( (string) $row['name'] ) : '';
 			if ( '' === trim( $name ) ) {
-				continue; // Blank rows are dropped (the "add a stage" affordance left empty).
+				// A NEW row left blank is the "add a stage" affordance nobody
+				// used, and is ignored. An EXISTING stage with its name cleared
+				// is not a delete: dropping it here used to remove the stage and
+				// report "Pipeline stages saved." (docs audit #26), so a cleared
+				// name refuses the whole save instead, before anything is
+				// written. Removing a stage is what the Delete box is for; the
+				// editor leaves a ticked row out of $input entirely.
+				$row_id = isset( $row['id'] ) ? (int) $row['id'] : 0;
+				if ( $row_id > 0 && in_array( $row_id, $existing_ids, true ) ) {
+					return new \WP_Error( 'vakanssi_stage_unnamed', __( 'Every stage needs a name. To remove a stage, tick its Delete box instead. Nothing was saved.', 'vakanssi' ), array( 'status' => 400 ) );
+				}
+				continue;
 			}
 			$type   = ( isset( $row['type'] ) && in_array( $row['type'], array( self::TYPE_OPEN, self::TYPE_WON, self::TYPE_LOST ), true ) ) ? (string) $row['type'] : self::TYPE_OPEN;
 			$color  = isset( $row['color'] ) ? sanitize_hex_color( (string) $row['color'] ) : '';
@@ -223,7 +239,6 @@ class StageService {
 			return new \WP_Error( 'vakanssi_need_open', __( 'Keep at least one open stage; new applicants need an entry stage.', 'vakanssi' ), array( 'status' => 400 ) );
 		}
 
-		$existing = $this->stages->for_job( $job_id );
 		$kept_ids = array();
 		foreach ( $rows as $r ) {
 			if ( $r['id'] > 0 ) {

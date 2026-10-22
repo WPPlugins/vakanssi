@@ -25,6 +25,7 @@
 	var Fragment = wp.element.Fragment;
 	var __ = wp.i18n.__;
 	var sprintf = wp.i18n.sprintf;
+	var _n = wp.i18n._n;
 	var Components = wp.components || {};
 	var Spinner = Components.Spinner || function () { return el( 'span', null, '…' ); };
 	var Button = Components.Button || 'button';
@@ -74,6 +75,27 @@
 		window.sessionStorage.removeItem( DIRTY_FLAG );
 	} catch ( e ) {
 		// Ignore: nothing to clear.
+	}
+
+	/**
+	 * Read a boolean flag from the wp_localize_script'd settings object.
+	 *
+	 * wp_localize_script() casts every top-level scalar to a string, so PHP
+	 * `true` arrives as "1" and `false` as "" (docs audit #17: the drawer
+	 * tested `false !== settings.canEmail`, which "" always passes, and
+	 * offered Send email with the Email module off). Any of "", "0", 0 and
+	 * false reads as false; an ABSENT flag reads as `absent`, for the cases
+	 * where a page localized by older PHP should keep the old behaviour.
+	 *
+	 * @param {*}       value  The localized value.
+	 * @param {boolean} absent What an absent (undefined/null) flag means.
+	 * @return {boolean} The flag.
+	 */
+	function localizedFlag( value, absent ) {
+		if ( undefined === value || null === value ) {
+			return absent;
+		}
+		return ! ( false === value || '' === value || '0' === value || 0 === value );
 	}
 
 	/**
@@ -632,10 +654,16 @@
 			if ( known.status && payload.application.status !== known.status ) {
 				patch.status = known.status;
 			}
+			// The move's own answer carries the timeline as it stood when the
+			// move was written (its "Moved to <stage>" row), so the Activity tab
+			// shows the move without a refetch. A stage email is sent at the end
+			// of that request, after the answer is built, so its row appears on
+			// the next load of the drawer.
+			var timeline = Array.isArray( known.timeline ) ? { timeline: known.timeline } : {};
 			if ( ! Object.keys( patch ).length ) {
-				return payload;
+				return Object.keys( timeline ).length ? Object.assign( {}, payload, timeline ) : payload;
 			}
-			return Object.assign( {}, payload, { application: Object.assign( {}, payload.application, patch ) } );
+			return Object.assign( {}, payload, timeline, { application: Object.assign( {}, payload.application, patch ) } );
 		}
 
 		useEffect( function () {
@@ -1192,16 +1220,30 @@
 		// open is not reliably announced, and the visible "3 of 27" must NOT also be
 		// a live region or it announces twice. Skipped on the first open, which the
 		// dialog itself announces.
-		var announcedRef = useRef( 0 );
+		//
+		// Every step after the first open owes one announcement, made when that
+		// candidate's own data arrives. On the render where props.id changes,
+		// `data` still holds the application just left (the reset that clears
+		// it runs in this same commit), and announcing then spoke the previous
+		// candidate's name with the new position (docs audit #55). A step whose
+		// data never arrived still leaves the next one owing, so stepping back
+		// to where you were is announced too.
+		var openedRef = useRef( false );
+		var owedRef = useRef( false );
 		useEffect( function () {
-			if ( ! data || ! data.application ) { return; }
-			if ( ! announcedRef.current ) { announcedRef.current = props.id; return; }
-			if ( announcedRef.current === props.id ) { return; }
-			announcedRef.current = props.id;
+			if ( openedRef.current ) {
+				owedRef.current = true;
+			}
+			openedRef.current = true;
+		}, [ props.id ] );
+		useEffect( function () {
+			if ( ! owedRef.current ) { return; }
+			if ( ! data || ! data.application || Number( data.application.id ) !== Number( props.id ) ) { return; }
+			owedRef.current = false;
 			if ( ! wp.a11y || ! wp.a11y.speak ) { return; }
 			var name = data.application.candidate_name || __( 'Candidate', 'vakanssi' );
 			wp.a11y.speak(
-				props.navPosition
+				( props.navPosition && undefined !== props.navPosition.index )
 					? sprintf( /* translators: 1: candidate name, 2: position, 3: total. */ __( '%1$s, %2$d of %3$d', 'vakanssi' ), name, props.navPosition.index, props.navPosition.total )
 					: name,
 				'polite'
@@ -1526,12 +1568,13 @@
 			// mail settings, which were not the problem. The server refuses it
 			// either way; this is what stops it being offered.
 			//
-			// Tested for `false` rather than for truth: an ABSENT flag means
-			// this script is newer than the PHP that localized it (a cached page
-			// mid-upgrade), and hiding a working composer because of that would
-			// be a worse regression than briefly offering one on a site that has
-			// mail switched off, where the server still refuses.
-			var canMessage = settings.canEdit && false !== settings.canEmail
+			// An ABSENT flag reads as on: it means this script is newer than
+			// the PHP that localized it (a cached page mid-upgrade), and hiding
+			// a working composer because of that would be a worse regression
+			// than briefly offering one on a site that has mail switched off,
+			// where the server still refuses. A PRESENT flag arrives as "1" or
+			// "" (see localizedFlag()).
+			var canMessage = settings.canEdit && localizedFlag( settings.canEmail, true )
 				&& ( ( data.candidate && data.candidate.email ) || data.application.email );
 			var composeNode = canMessage
 				? ( compose
@@ -1582,8 +1625,8 @@
 								// from before it was switched off would still
 								// carry true, and offering a button that can only
 								// fail is what this pair exists to stop. Same
-								// `false !==` reasoning as the composer above.
-								( isEmail && t.resendable && settings.canEdit && false !== settings.canEmail )
+								// absent-means-on reading as the composer above.
+								( isEmail && t.resendable && settings.canEdit && localizedFlag( settings.canEmail, true ) )
 									? el( Button, { variant: 'link', isSmall: true, className: 'vakanssi-timeline-resend', onClick: function () { resendEmail( t.id, t.resend_to ); } }, __( 'Resend', 'vakanssi' ) )
 									: null
 							),
@@ -1825,12 +1868,40 @@
 			if ( ! pos ) {
 				return __( 'Candidate navigation', 'vakanssi' );
 			}
+			if ( undefined !== pos.left ) {
+				return sprintf(
+					/* translators: 1: stage name, 2: number of candidates still in that stage. */
+					_n( 'Moved out of %1$s. %2$d candidate left there.', 'Moved out of %1$s. %2$d candidates left there.', pos.left, 'vakanssi' ),
+					pos.stage,
+					pos.left
+				);
+			}
 			if ( pos.stage ) {
 				/* translators: 1: position in the column, 2: column total, 3: stage name. */
 				return sprintf( __( 'Candidate %1$d of %2$d in %3$s', 'vakanssi' ), pos.index, pos.total, pos.stage );
 			}
 			/* translators: 1: position on the page, 2: rows on the page. */
 			return sprintf( __( 'Candidate %1$d of %2$d listed on this page', 'vakanssi' ), pos.index, pos.total );
+		}
+
+		/**
+		 * The visible counter: "2 of 3" while the candidate is in the column the
+		 * arrows walk, or "2 left in New" once they have moved out of it.
+		 *
+		 * @param {Object} pos Position descriptor.
+		 * @return {string} Counter text.
+		 */
+		function navPositionText( pos ) {
+			if ( undefined !== pos.left ) {
+				if ( ! pos.left ) {
+					/* translators: %s: stage name. */
+					return sprintf( __( 'None left in %s', 'vakanssi' ), pos.stage );
+				}
+				/* translators: 1: stage name, 2: number of candidates still in that stage. Shown between the previous/next arrows, so avoid wording that reads as a direction. */
+				return sprintf( _n( '%2$d left in %1$s', '%2$d left in %1$s', pos.left, 'vakanssi' ), pos.stage, pos.left );
+			}
+			/* translators: 1: position in the sequence, 2: total. */
+			return sprintf( __( '%1$d of %2$d', 'vakanssi' ), pos.index, pos.total );
 		}
 
 		// Hidden entirely when there is no sequence (a deep-linked application the
@@ -1845,9 +1916,7 @@
 			},
 				navButton( 'prev', props.onPrev, navLabel( false, props.navPrevName ) ),
 				props.navPosition
-					? el( 'span', { className: 'vakanssi-drawer-nav-pos' },
-						/* translators: 1: position in the sequence, 2: total. */
-						sprintf( __( '%1$d of %2$d', 'vakanssi' ), props.navPosition.index, props.navPosition.total ) )
+					? el( 'span', { className: 'vakanssi-drawer-nav-pos' }, navPositionText( props.navPosition ) )
 					: null,
 				navButton( 'next', props.onNext, navLabel( true, props.navNextName ) )
 			)
@@ -2638,7 +2707,7 @@
 		// bar disabled, so the guard in requestMove() reads this instead.
 		var movingRef = useRef( {} );
 
-		function pushDrawerStage( appId, application, fallbackStageId ) {
+		function pushDrawerStage( appId, application, fallbackStageId, timeline ) {
 			var stageId = application && application.stage_id ? application.stage_id : fallbackStageId;
 			if ( drawerIdRef.current !== appId || ! stageId ) {
 				return;
@@ -2649,6 +2718,13 @@
 				stageId: stageId,
 				// A move into a won/lost stage changes the status too.
 				status: application && application.status ? application.status : '',
+				// The Activity rows the move wrote. POST /move answers with the
+				// whole drawer payload (ApplicationsController::move() returns
+				// show()); passing on only the stage left the Activity tab
+				// saying "No activity yet" until a reload. Absent (a conflict's
+				// fresh GET is pushed with its application only) leaves the
+				// drawer's timeline as it is.
+				timeline: timeline,
 				seq: drawerStageSeqRef.current,
 			} );
 		}
@@ -2705,7 +2781,7 @@
 				markDirty();
 				reconcileApp( res.application );
 				markMoving( appId, false );
-				pushDrawerStage( appId, res && res.application, stageId );
+				pushDrawerStage( appId, res && res.application, stageId, res && Array.isArray( res.timeline ) ? res.timeline : undefined );
 				// Mark the confirmed move so the card highlights and the open
 				// drawer (if it's this app) shows the "Moved to <stage>" confirm.
 				var st = ( stages || [] ).filter( function ( s ) { return s.id === stageId; } )[ 0 ];
@@ -3135,10 +3211,22 @@
 		var navPrevApp = ( navCursor > 0 ) ? navList[ navCursor - 1 ] : null;
 		var navNextApp = navList[ navLiveIdx >= 0 ? navCursor + 1 : navCursor ] || null;
 		// Only claim a position while we genuinely have one. Once the card has left
-		// its anchor column there is no honest "3 of 27" to show.
-		var navPosition = ( navLiveIdx >= 0 && navList.length > 1 )
-			? { index: navLiveIdx + 1, total: navList.length, stage: stageName( stageBucketId( drawer.navStageId ) ) }
-			: null;
+		// its anchor column there is no honest "3 of 27" to show, but hiding the
+		// counter left the arrows stepping a column nothing named (a rejected
+		// candidate's "2 of 3" simply vanished). So a card that has MOVED to
+		// another column gets `left`: how many are still in the column the
+		// arrows walk ("2 left in New"). A card that is merely hidden by the
+		// search filter is not "moved", and keeps no counter, as before.
+		var navAnchorId = ( drawer && drawer.navStageId ) ? stageBucketId( drawer.navStageId ) : 0;
+		var navMovedOut = !! navAnchorId && navLiveIdx < 0 && ( apps || [] ).some( function ( a ) {
+			return a.id === drawer.id && stageBucketId( a.stage_id ) !== navAnchorId;
+		} );
+		var navPosition = null;
+		if ( navLiveIdx >= 0 && navList.length > 1 ) {
+			navPosition = { index: navLiveIdx + 1, total: navList.length, stage: stageName( navAnchorId ) };
+		} else if ( navMovedOut ) {
+			navPosition = { left: navList.length, stage: stageName( navAnchorId ) };
+		}
 
 		// Every stage always renders; closed (won/lost) stages collapse to a narrow
 		// strip when "Expand closed stages" is off. Counts include every stage, so

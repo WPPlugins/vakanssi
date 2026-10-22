@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 /**
- * A single brand accent (Settings -> Emails -> Branding) drives every
+ * A single brand accent (Settings -> General -> Company, "Brand color") drives every
  * candidate-facing surface: the careers list, the single job page, the
  * application form, and the candidate emails. Previously each surface hardcoded its own steel
  * blue, so the pages, the emails, and the site's own theme never matched.
@@ -32,7 +32,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Branding {
 
 	/**
-	 * The option holding the accent (shared with the email branding settings).
+	 * The option holding the accent, under `accent_color`. It lives in the email
+	 * settings option for history; Settings -> General edits it (see
+	 * Admin::save_brand_color()) and the Emails tab only carries it through.
 	 */
 	const OPTION = 'vakanssi_email_settings';
 
