@@ -12,6 +12,7 @@ use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Repositories\InterviewRepository;
 use Vakanssi\Modules\Email\EmailTemplates;
 use Vakanssi\Modules\Email\Mailer;
+use Vakanssi\Modules\Pipeline\InboxPage;
 use Vakanssi\Support\PlainText;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -183,8 +184,8 @@ final class InterviewService {
 	 * calendar CANCEL to every attendee for a row that had a time.
 	 *
 	 * A compare-and-swap UPDATE ({@see InterviewRepository::cancel_if_not_canceled()})
-	 * performs the actual transition, keyed on the row not already being
-	 * `canceled`, so two nearly-simultaneous cancels (a doubled click, a
+	 * performs the actual transition, keyed on the row still being in a
+	 * status other than canceled or completed, so two nearly-simultaneous cancels (a doubled click, a
 	 * retried request) cannot both send the CANCEL calendar message or both
 	 * bump SEQUENCE — only the request that wins the race does; the other is
 	 * a silent, side-effect-free no-op. Cancel is idempotent to the caller
@@ -199,10 +200,15 @@ final class InterviewService {
 	 *                                     CAS is attempted. Absent (the default,
 	 *                                     or an empty string) means no
 	 *                                     precondition — legacy behaviour.
+	 * A completed interview is refused with a 409 `vakanssi_conflict`, with or
+	 * without `$expected_status`: it took place, so a CANCEL would tell the
+	 * candidate a meeting they attended was called off (#15).
+	 *
 	 * @return bool|\WP_Error True if this call performed the cancellation, false
 	 *                        if the interview didn't exist or was already
 	 *                        canceled (idempotent no-op), or a WP_Error if
-	 *                        `$expected_status` doesn't match the live row.
+	 *                        `$expected_status` doesn't match the live row or
+	 *                        the interview is completed.
 	 */
 	public function cancel( $interview_id, $expected_status = null ) {
 		$interview_id = (int) $interview_id;
@@ -226,6 +232,13 @@ final class InterviewService {
 			return false;
 		}
 
+		// The precise message only. The refusal itself is the terminal-state
+		// predicate inside cancel_if_not_canceled()'s UPDATE, which a row completed
+		// between this read and that write also meets.
+		if ( 'completed' === (string) $interview['status'] ) {
+			return self::completed_cancel_error();
+		}
+
 		if ( 1 !== $this->repo->cancel_if_not_canceled( $interview_id, $expected_status ) ) {
 			// Nothing transitioned. Either another request canceled it first —
 			// an idempotent no-op with no duplicate side effects — or the row
@@ -233,6 +246,10 @@ final class InterviewService {
 			// rescheduled under us), which the caller must be told about rather
 			// than have silently applied.
 			$fresh = $this->repo->find( $interview_id );
+
+			if ( $fresh && 'completed' === (string) $fresh['status'] ) {
+				return self::completed_cancel_error();
+			}
 
 			if ( $fresh && 'canceled' !== (string) $fresh['status'] ) {
 				return new \WP_Error(
@@ -272,6 +289,19 @@ final class InterviewService {
 		do_action( 'vakanssi/interview/canceled', $interview_id, $interview );
 
 		return true;
+	}
+
+	/**
+	 * The refusal for canceling an interview that already took place.
+	 *
+	 * @return \WP_Error
+	 */
+	private static function completed_cancel_error() {
+		return new \WP_Error(
+			'vakanssi_conflict',
+			__( 'This interview is already completed, so it cannot be canceled.', 'vakanssi' ),
+			array( 'status' => 409 )
+		);
 	}
 
 	/**
@@ -389,8 +419,9 @@ final class InterviewService {
 	 *
 	 * A `scheduled` interview is editable: attendees hold a calendar entry, so
 	 * the bumped SEQUENCE plus a re-sent REQUEST makes their clients update the
-	 * same event in place. A canceled or completed interview is rejected as a
-	 * `vakanssi_conflict` (409).
+	 * same event in place. Every interviewer the edit removes gets one CANCEL
+	 * for their own copy ({@see send_removal_cancels()}). A canceled or
+	 * completed interview is rejected as a `vakanssi_conflict` (409).
 	 *
 	 * The transition is a compare-and-swap UPDATE
 	 * ({@see InterviewRepository::update_details_scheduled()}) keyed on the row
@@ -457,7 +488,13 @@ final class InterviewService {
 			? (string) $input['notes']
 			: (string) $interview['notes'];
 
-		$affected = $this->repo->update_details_scheduled( $interview_id, $title, $mode, $location, $duration, (string) wp_json_encode( $interviewers ), $notes, $status );
+		// Who this edit takes off the interview, from the list just read. The
+		// UPDATE below is keyed on that same stored list, so the set cannot go
+		// stale between here and the write.
+		$stored_ids = array_map( 'intval', (array) json_decode( (string) $interview['interviewers'], true ) );
+		$removed    = array_values( array_diff( array_unique( $stored_ids ), $interviewers ) );
+
+		$affected = $this->repo->update_details_scheduled( $interview_id, $title, $mode, $location, $duration, (string) wp_json_encode( $interviewers ), $notes, $status, (string) $interview['interviewers'] );
 		if ( 1 !== $affected ) {
 			return new \WP_Error( 'vakanssi_conflict', __( 'Someone else already changed this interview. Refresh to see its current state.', 'vakanssi' ), array( 'status' => 409 ) );
 		}
@@ -470,6 +507,9 @@ final class InterviewService {
 		// invite-result summary honest instead of reporting a silent 0/0 send.
 		if ( 'scheduled' === $status ) {
 			$this->send_invites( $updated, 'REQUEST' );
+			// The people taken off it still hold the calendar entry, with the
+			// candidate as an ATTENDEE, until something withdraws their copy.
+			$this->send_removal_cancels( $updated, $removed );
 		} else {
 			$this->last_invite_result = array(
 				'sent'   => 0,
@@ -546,11 +586,30 @@ final class InterviewService {
 	 * Public seam so another flow that confirms an interview reuses the exact
 	 * invite path.
 	 *
-	 * @param array<string, mixed> $row Interview row (with scheduled_at set).
-	 * @return void
+	 * Sends from the row as stored NOW, re-read here, never the copy the
+	 * caller read earlier in its request. The resend route used to mail the
+	 * row it read first, so an edit that removed an interviewer in between
+	 * left them with that edit's CANCEL and then a stale REQUEST that put the
+	 * event back. A row that is no longer `scheduled` sends nothing. This
+	 * narrows the window to the moment between this read and the send; it is
+	 * not a lock.
+	 *
+	 * @param array<string, mixed> $row Interview row (its `id` is what counts).
+	 * @return bool False when the interview is gone or no longer scheduled.
 	 */
 	public function send_scheduled_invite( array $row ) {
-		$this->send_invites( $row, 'REQUEST' );
+		$fresh = $this->repo->find( (int) ( $row['id'] ?? 0 ) );
+		if ( ! $fresh || 'scheduled' !== (string) $fresh['status'] ) {
+			$this->last_invite_result = array(
+				'sent'   => 0,
+				'failed' => 0,
+			);
+			return false;
+		}
+
+		$this->send_invites( $fresh, 'REQUEST' );
+
+		return true;
 	}
 
 	/**
@@ -681,69 +740,98 @@ final class InterviewService {
 		}
 
 		$organizer = $this->organizer_identity( (int) ( $interview['organizer_id'] ?? 0 ) );
-		$attendees = $this->attendees( $interview );
-
-		// One event, two documents. The notes are internal staff commentary
-		// (agenda, salary, "manager said no"): the HTML body, the page where a
-		// candidate picks a time and the candidate's .ics download all omit them on purpose, and this
-		// invite used to be the one path that mailed them to the candidate
-		// along with everyone else. Identity (UID + SEQUENCE) stays shared, so
-		// both audiences still accept into the SAME calendar entry.
-		$event = array(
-			'uid'       => (string) $interview['ics_uid'],
-			'sequence'  => (int) $interview['sequence'],
-			'method'    => $method,
-			'summary'   => $this->summary( $interview ),
-			'location'  => (string) $interview['location'],
-			'start'     => $start,
-			'duration'  => (int) $interview['duration'],
-			'dtstamp'   => time(),
-			'organizer' => $organizer,
-			'attendees' => $attendees,
-		);
-
-		$notes         = (string) $interview['notes'];
-		$candidate_ics = Ics::document( $event );
-		// Ics::document() omits DESCRIPTION entirely when it is empty, so with
-		// no notes the two documents are identical and only one is built.
-		$staff_ics = '' !== $notes
-			? Ics::document( array_merge( $event, array( 'description' => $notes ) ) )
-			: $candidate_ics;
+		$candidate = self::candidate_recipient( $interview );
+		$attendees = $this->attendees( $interview, $candidate );
 
 		// Everything from here down is rendered text, so it runs in the SITE's
 		// language rather than the language of whoever scheduled the interview.
 		// `wp_date()` is in here too: it localises month and day names, so
 		// without the pin a candidate could be told their interview is on
-		// "יום שלישי" purely because a Hebrew-speaking colleague booked it. See
+		// "יום שלישי" purely because a Hebrew-speaking colleague booked it. The
+		// calendar documents are built in here as well, because the SUMMARY
+		// of an interview with no title of its own is a translated word. See
 		// {@see \Vakanssi\Modules\Email\Mailer::in_site_locale()}.
 		$this->last_invite_result = Mailer::in_site_locale(
-			function () use ( $interview, $method, $organizer, $attendees, $start, $candidate_ics, $staff_ics ) {
+			function () use ( $interview, $method, $organizer, $candidate, $attendees, $start ) {
+				// One event, two documents. The notes are internal staff commentary
+				// (agenda, salary, "manager said no"): the HTML body, the page where a
+				// candidate picks a time and the candidate's .ics download all omit them on purpose, and this
+				// invite used to be the one path that mailed them to the candidate
+				// along with everyone else. Identity (UID + SEQUENCE) stays shared, so
+				// both audiences still accept into the SAME calendar entry.
+				$event = array(
+					'uid'       => (string) $interview['ics_uid'],
+					'sequence'  => (int) $interview['sequence'],
+					'method'    => $method,
+					'summary'   => self::summary( $interview ),
+					'location'  => (string) $interview['location'],
+					'start'     => $start,
+					'duration'  => (int) $interview['duration'],
+					'dtstamp'   => time(),
+					'organizer' => $organizer,
+					'attendees' => $attendees,
+				);
+
+				// The candidate's document is the public one and is built first,
+				// from shared fields only. The staff document is that event PLUS
+				// an allowlisted DESCRIPTION (the candidate's name, then the
+				// notes): never one shared document with fields taken out for
+				// the candidate, which is how notes reached a candidate before.
+				$candidate_ics = Ics::document( $event );
+				$staff_text    = array();
+				$name_line     = self::candidate_line( $candidate['name'] );
+				if ( '' !== $name_line ) {
+					$staff_text[] = $name_line;
+				}
+				if ( '' !== (string) $interview['notes'] ) {
+					$staff_text[] = (string) $interview['notes'];
+				}
+				// Ics::document() omits DESCRIPTION entirely when it is empty, so with
+				// nothing staff-only the two documents are identical and only one is built.
+				$staff_ics = array() !== $staff_text
+					? Ics::document( array_merge( $event, array( 'description' => implode( "\n\n", $staff_text ) ) ) )
+					: $candidate_ics;
+
 				$is_cancel = 'CANCEL' === $method;
-				$when      = wp_date( 'l, F j, Y \a\t g:i a', $start ) . ' (' . wp_timezone_string() . ')';
-				$subject   = $is_cancel
-					/* translators: %s: job title. */
-					? sprintf( __( 'Interview canceled: %s', 'vakanssi' ), $interview['job_title'] )
-					/* translators: %s: job title. */
-					: sprintf( __( 'Interview scheduled: %s', 'vakanssi' ), $interview['job_title'] );
+				$when      = self::when_text( $start );
+				$label     = self::subject_label( $interview );
+				if ( $is_cancel ) {
+					$subject = '' !== $label
+						/* translators: %s: job title, or the interview's own title when the job has none. */
+						? sprintf( __( 'Interview canceled: %s', 'vakanssi' ), $label )
+						/* translators: Email subject when neither the job nor the interview has a title. */
+						: __( 'Interview canceled', 'vakanssi' );
+				} else {
+					$subject = '' !== $label
+						/* translators: %s: job title, or the interview's own title when the job has none. */
+						? sprintf( __( 'Interview scheduled: %s', 'vakanssi' ), $label )
+						/* translators: Email subject when neither the job nor the interview has a title. */
+						: __( 'Interview scheduled', 'vakanssi' );
+				}
 
 				$intro = $is_cancel
 					? __( 'This interview has been canceled:', 'vakanssi' )
 					: __( 'An interview has been scheduled:', 'vakanssi' );
 
-				$body = $this->wrap_email(
-					'<p>' . esc_html( $intro ) . '</p>' .
-					'<p><strong>' . esc_html( $this->summary( $interview ) ) . '</strong><br>' .
+				// Same rule for the body: the candidate's inner HTML is built
+				// first and the staff copy only appends to it.
+				$public_inner = '<p>' . esc_html( $intro ) . '</p>' .
+					'<p><strong>' . esc_html( self::summary( $interview ) ) . '</strong><br>' .
 					esc_html( $when ) .
 					( '' !== (string) $interview['location'] ? '<br>' . esc_html( $interview['location'] ) : '' ) .
-					'</p>'
-				);
+					'</p>';
+
+				$candidate_body = $this->wrap_email( $public_inner );
+				$staff_body     = $this->wrap_email( $public_inner . self::candidate_line_html( $candidate['name'] ) . self::application_link_html( (int) $interview['application_id'] ) );
 
 				$template = $is_cancel ? 'interview_cancel' : 'interview_invite';
 
 				$sent   = 0;
 				$failed = 0;
 				foreach ( $attendees as $attendee ) {
-					$ics = empty( $attendee['is_candidate'] ) ? $staff_ics : $candidate_ics;
+					$is_candidate = ! empty( $attendee['is_candidate'] );
+					$ics          = $is_candidate ? $candidate_ics : $staff_ics;
+					$body         = $is_candidate ? $candidate_body : $staff_body;
 					if ( $this->mail_with_invite( $attendee['email'], $subject, $body, $ics, $organizer['email'], (int) $interview['application_id'], $template ) ) {
 						++$sent;
 					} else {
@@ -757,6 +845,133 @@ final class InterviewService {
 				);
 			}
 		);
+	}
+
+	/**
+	 * Withdraw the calendar entry of each interviewer an edit took off a
+	 * scheduled interview: one CANCEL each, for their copy only (#16).
+	 *
+	 * The remaining attendees get the REQUEST {@see send_invites()} already
+	 * sent; this adds nothing for them or for the candidate. Each removed
+	 * person's document carries the interview's UID and the just-bumped
+	 * SEQUENCE, so their client withdraws the entry it holds, and names only
+	 * that person as ATTENDEE: RFC 5546 has a CANCEL list the attendees being
+	 * removed, and the candidate's address, the other interviewers and the
+	 * notes have no business in it. It carries no STATUS line: RFC 5546
+	 * 3.2.5 reserves STATUS:CANCELLED for canceling the entire event and
+	 * forbids it when uninviting specific attendees.
+	 *
+	 * Only users who are STILL on the hiring roster are mailed, the same rule
+	 * {@see attendees()} applies: a user whose hiring role was taken away is
+	 * never sent candidate data, and a deleted user has nobody to mail. An
+	 * address that also received this edit's REQUEST (the candidate's, or a
+	 * remaining interviewer's, compared trimmed and case-insensitively) is
+	 * skipped, because a CANCEL there would withdraw the entry just updated.
+	 *
+	 * Logged as `interview_cancel`, the label every interview cancellation
+	 * already uses for staff and candidate rows alike, and counted into
+	 * {@see last_invite_result()} so the drawer's "some emails failed" stays true.
+	 *
+	 * @param array<string, mixed> $interview   Interview row after the edit (fresh).
+	 * @param array<int, int>      $removed_ids User ids taken off the interview.
+	 * @return void
+	 */
+	private function send_removal_cancels( array $interview, array $removed_ids ) {
+		$removed_ids = InterviewerRoster::valid_ids( $removed_ids );
+		$start       = ! empty( $interview['scheduled_at'] ) ? strtotime( $interview['scheduled_at'] . ' UTC' ) : 0;
+		if ( array() === $removed_ids || $start <= 0 ) {
+			return;
+		}
+
+		$organizer = $this->organizer_identity( (int) ( $interview['organizer_id'] ?? 0 ) );
+		$candidate = self::candidate_recipient( $interview );
+
+		// Every address this edit's REQUEST went to: the live candidate and
+		// the remaining interviewers. A CANCEL to one of them would withdraw
+		// the entry that REQUEST just updated, so those are never sent one.
+		$keep = array();
+		foreach ( $this->attendees( $interview, $candidate ) as $attendee ) {
+			$keep[ strtolower( trim( (string) $attendee['email'] ) ) ] = true;
+		}
+
+		// Site language, not the editor's. See send_invites().
+		$result = Mailer::in_site_locale(
+			function () use ( $interview, $removed_ids, $organizer, $candidate, $start, $keep ) {
+				$label   = self::subject_label( $interview );
+				$subject = '' !== $label
+					/* translators: %s: job title, or the interview's own title when the job has none. */
+					? sprintf( __( 'Removed from interview: %s', 'vakanssi' ), $label )
+					/* translators: Email subject when neither the job nor the interview has a title. */
+					: __( 'Removed from interview', 'vakanssi' );
+
+				// Staff audience: they were on it, so the candidate's name lets
+				// them match the entry being withdrawn.
+				$body = $this->wrap_email(
+					'<p>' . esc_html__( 'You are no longer an interviewer for this interview, so it has been canceled for you:', 'vakanssi' ) . '</p>' .
+					'<p><strong>' . esc_html( self::summary( $interview ) ) . '</strong><br>' .
+					esc_html( self::when_text( $start ) ) .
+					'</p>' .
+					self::candidate_line_html( $candidate['name'] )
+				);
+
+				$sent   = 0;
+				$failed = 0;
+				foreach ( $removed_ids as $uid ) {
+					$user = get_userdata( $uid );
+					if ( ! $user || ! is_email( $user->user_email ) || isset( $keep[ strtolower( trim( (string) $user->user_email ) ) ] ) ) {
+						continue;
+					}
+
+					$ics = Ics::document(
+						array(
+							'uid'       => (string) $interview['ics_uid'],
+							'sequence'  => (int) $interview['sequence'],
+							'method'    => 'CANCEL',
+							'uninvite'  => true,
+							'summary'   => self::summary( $interview ),
+							'location'  => (string) $interview['location'],
+							'start'     => $start,
+							'duration'  => (int) $interview['duration'],
+							'dtstamp'   => time(),
+							'organizer' => $organizer,
+							'attendees' => array(
+								array(
+									'email' => $user->user_email,
+									'name'  => $user->display_name,
+								),
+							),
+						)
+					);
+
+					if ( $this->mail_with_invite( $user->user_email, $subject, $body, $ics, $organizer['email'], (int) $interview['application_id'], 'interview_cancel' ) ) {
+						++$sent;
+					} else {
+						++$failed;
+					}
+				}
+
+				return array(
+					'sent'   => $sent,
+					'failed' => $failed,
+				);
+			}
+		);
+
+		$this->last_invite_result = array(
+			'sent'   => (int) $this->last_invite_result['sent'] + (int) $result['sent'],
+			'failed' => (int) $this->last_invite_result['failed'] + (int) $result['failed'],
+		);
+	}
+
+	/**
+	 * The interview's time as the emails print it, with the site's timezone.
+	 * Call it in the site's locale: wp_date() localises day and month names.
+	 *
+	 * @param int $start Start (Unix).
+	 * @return string
+	 */
+	private static function when_text( $start ) {
+		return wp_date( 'l, F j, Y \a\t g:i a', (int) $start ) . ' (' . wp_timezone_string() . ')';
 	}
 
 	/**
@@ -875,6 +1090,66 @@ final class InterviewService {
 	}
 
 	/**
+	 * The staff-only "Candidate: <name>" line, as plain text, or '' when the
+	 * name is blank (erased, or never given). Call it in the site's locale.
+	 *
+	 * Staff audience only: it goes into the interviewers' body and calendar
+	 * DESCRIPTION, never into the candidate's copy, which is built without it.
+	 *
+	 * @param string $name Live candidate name, as stored.
+	 * @return string
+	 */
+	private static function candidate_line( $name ) {
+		$name = trim( (string) $name );
+		if ( '' === $name ) {
+			return '';
+		}
+
+		/* translators: %s: the candidate's name. Shown to interviewers only. */
+		return sprintf( __( 'Candidate: %s', 'vakanssi' ), $name );
+	}
+
+	/**
+	 * {@see candidate_line()} as an HTML paragraph for the staff body, or ''.
+	 *
+	 * @param string $name Live candidate name, as stored.
+	 * @return string
+	 */
+	private static function candidate_line_html( $name ) {
+		$line = self::candidate_line( $name );
+
+		return '' !== $line ? '<p>' . esc_html( $line ) . '</p>' : '';
+	}
+
+	/**
+	 * A staff-only "Open the application" link to the board drawer, or ''.
+	 *
+	 * The same board URL the recruiter notifications and mention emails link
+	 * to. Guarded on the Applications module the way
+	 * {@see \Vakanssi\Modules\Email\Notifications} guards it: with that module
+	 * off the board slug is not registered and the link would go nowhere.
+	 *
+	 * @param int $application_id Application id.
+	 * @return string
+	 */
+	private static function application_link_html( $application_id ) {
+		if ( $application_id <= 0 || ! vakanssi_module_active( 'pipeline' ) ) {
+			return '';
+		}
+
+		$url = add_query_arg(
+			array(
+				'page' => InboxPage::SLUG,
+				'view' => 'board',
+				'open' => (int) $application_id,
+			),
+			admin_url( 'admin.php' )
+		);
+
+		return '<p><a href="' . esc_url( $url ) . '">' . esc_html__( 'Open the application', 'vakanssi' ) . '</a></p>';
+	}
+
+	/**
 	 * Build the attendee list (candidate + interviewers) with names.
 	 *
 	 * Each row carries `is_candidate`, because the candidate and the staff
@@ -882,16 +1157,16 @@ final class InterviewService {
 	 * {@see send_invites()}. `Ics::document()` reads only `email` and `name`
 	 * from these rows, so the extra key never reaches the ATTENDEE property.
 	 *
-	 * @param array<string, mixed> $interview Interview row.
+	 * @param array<string, mixed>             $interview Interview row.
+	 * @param array{email:string, name:string} $candidate The live candidate identity ({@see candidate_recipient()}).
 	 * @return array<int, array{email:string, name:string, is_candidate:bool}>
 	 */
-	private function attendees( array $interview ) {
+	private function attendees( array $interview, array $candidate ) {
 		$attendees = array();
 
 		// The candidate is added separately from — and is never validated
 		// against — the interviewer roster; they are always a legitimate
 		// attendee of their own interview.
-		$candidate = self::candidate_recipient( $interview );
 		if ( is_email( $candidate['email'] ) ) {
 			$attendees[] = array(
 				'email'        => $candidate['email'],
@@ -921,20 +1196,50 @@ final class InterviewService {
 	}
 
 	/**
-	 * Human summary line for an interview ("Phone screen — Senior PHP Engineer").
+	 * Human summary line for an interview ("Phone screen · Senior PHP Engineer").
+	 *
+	 * Never empty: it is the calendar entry's SUMMARY and the bold line of
+	 * every interview email, and an edit can blank the interview's title on a
+	 * job that has none. Call it in the site's locale; the fallback is
+	 * translated. Public so every interview email shares one rule.
 	 *
 	 * @param array<string, mixed> $interview Interview row.
 	 * @return string
 	 */
-	private function summary( array $interview ) {
+	public static function summary( array $interview ) {
 		$title = (string) ( $interview['title'] ?? '' );
 		$job   = (string) ( $interview['job_title'] ?? '' );
 
-		if ( '' !== $title && '' !== $job ) {
+		if ( '' !== trim( $title ) && '' !== trim( $job ) ) {
 			return $title . ' · ' . $job;
 		}
 
-		return '' !== $title ? $title : $job;
+		$one = '' !== trim( $title ) ? $title : $job;
+
+		return '' !== trim( $one ) ? $one : __( 'Interview', 'vakanssi' );
+	}
+
+	/**
+	 * What an interview email's subject names after "Interview scheduled: ":
+	 * the job title, or the interview's own title when the job has none, or ''
+	 * when both are blank (the caller then uses the subject without a colon).
+	 *
+	 * Before this, a job with no title was mailed as "Interview scheduled: "
+	 * with nothing after the colon. Public so every interview email shares
+	 * one rule.
+	 *
+	 * @param array<string, mixed> $interview Interview row.
+	 * @return string
+	 */
+	public static function subject_label( array $interview ) {
+		$job = (string) ( $interview['job_title'] ?? '' );
+		if ( '' !== trim( $job ) ) {
+			return $job;
+		}
+
+		$title = (string) ( $interview['title'] ?? '' );
+
+		return '' !== trim( $title ) ? $title : '';
 	}
 
 	/**

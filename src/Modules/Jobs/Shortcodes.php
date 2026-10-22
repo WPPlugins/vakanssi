@@ -683,14 +683,49 @@ class Shortcodes {
 	 * are closed, across every page: the full total minus the same query
 	 * restricted to open roles.
 	 *
+	 * When a callback is hooked on `vakanssi/intake/block_expired_jobs` it
+	 * may keep some expired jobs open, and their rows do not say "closed"
+	 * ({@see JobEligibility::closed_by_expiry()}). The expired ones are then
+	 * fetched as ids (one query, plus one to prime their meta) and asked the
+	 * same question, so the count and the rows agree. Without a callback the
+	 * answer is the date alone and no extra query runs.
+	 *
 	 * @param array<string, mixed> $atts  Resolved shortcode attributes.
 	 * @param int                  $total found_posts of the full listing.
 	 * @return int
 	 */
 	private function closed_total( array $atts, $total ) {
-		$atts['include_expired'] = 'false';
+		$open_atts                    = $atts;
+		$open_atts['include_expired'] = 'false';
+		$expired                      = max( 0, (int) $total - $this->count_matching( $open_atts ) );
+		if ( 0 === $expired || ! has_filter( 'vakanssi/intake/block_expired_jobs' ) ) {
+			return $expired;
+		}
 
-		return max( 0, (int) $total - $this->count_matching( $atts ) );
+		$ids = array_map(
+			'intval',
+			(array) $this->query_jobs(
+				$atts,
+				array(
+					'fields'         => 'ids',
+					'posts_per_page' => -1,
+					'nopaging'       => true,
+					'paged'          => 1,
+					'no_found_rows'  => true,
+					'meta_query'     => JobFields::expired_jobs_meta_query(), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- the closed-jobs complement of the open-jobs clause, run only when a block_expired_jobs callback is hooked and the listing spans several pages.
+				)
+			)->posts
+		);
+		update_meta_cache( 'post', $ids );
+
+		$closed = 0;
+		foreach ( $ids as $id ) {
+			if ( JobEligibility::closed_by_expiry( $id, $this->fields->closing_date( $id ) ) ) {
+				++$closed;
+			}
+		}
+
+		return $closed;
 	}
 
 	/**
@@ -1075,7 +1110,10 @@ class Shortcodes {
 	private function render_job_row( $post, array $atts, array &$departments = array(), &$closed = 0 ) {
 		$f          = $this->fields->get( $post->ID );
 		$employment = JobFields::employment_types();
-		$is_closed  = JobEligibility::is_expired( $f['valid_through'] );
+		// The same answer the row's Apply control and the job page get
+		// (JobEligibility::apply_state()): an expired job that
+		// `vakanssi/intake/block_expired_jobs` keeps open is not closed.
+		$is_closed = JobEligibility::closed_by_expiry( $post->ID, $f['valid_through'] );
 
 		if ( $is_closed ) {
 			++$closed;

@@ -43,8 +43,9 @@ class JobEligibility {
 	const APPLY_SOON = 'soon';
 
 	/**
-	 * Applications are not being accepted: the job has expired, or it is not a
-	 * job at all.
+	 * Applications are not being accepted: the job has expired (and
+	 * `vakanssi/intake/block_expired_jobs` has not kept it open), or it is not
+	 * a job at all.
 	 */
 	const APPLY_CLOSED = 'closed';
 
@@ -172,7 +173,7 @@ class JobEligibility {
 
 		$f = $this->fields->get( $post_id );
 
-		if ( self::is_expired( $f['valid_through'] ) ) {
+		if ( self::closed_by_expiry( $post_id, $f['valid_through'] ) ) {
 			return self::APPLY_CLOSED;
 		}
 
@@ -220,6 +221,30 @@ class JobEligibility {
 		$ts = JobFields::closing_timestamp( $valid_through );
 
 		return null !== $ts && $ts < time();
+	}
+
+	/**
+	 * Whether a job has stopped taking applications because its closing date
+	 * has passed: it has expired AND `vakanssi/intake/block_expired_jobs`
+	 * (docs/HOOKS.md) still says to refuse them.
+	 *
+	 * The one place that filter is asked. The apply endpoint
+	 * ({@see \Vakanssi\Modules\Intake\CaptureService::job_closed()}) and the
+	 * job page ({@see apply_state()}) both call this, so a site that keeps an
+	 * expired job open gets the form on the page as well as at the endpoint,
+	 * and the two cannot disagree. Search visibility is not decided here: an
+	 * expired job leaves Google either way ({@see is_expired()}).
+	 *
+	 * @param int    $job_id        Job id.
+	 * @param string $valid_through Y-m-d closing date, or ''.
+	 * @return bool
+	 */
+	public static function closed_by_expiry( $job_id, $valid_through ) {
+		if ( ! self::is_expired( $valid_through ) ) {
+			return false;
+		}
+
+		return (bool) apply_filters( 'vakanssi/intake/block_expired_jobs', true, (int) $job_id );
 	}
 
 	/**

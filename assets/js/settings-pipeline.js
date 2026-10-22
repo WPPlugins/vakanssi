@@ -162,8 +162,13 @@
 			var needed = ! ( box && box.checked );
 			name.required = needed;
 			if ( needed ) {
-				// Spaces alone are no name either; the server trims them away.
-				name.setAttribute( 'pattern', '.*\\S.*' );
+				// A name needs one visible character. Spaces, zero-width and
+				// other invisible characters alone are no name: the same class
+				// as VisibleText::BLANK_CLASS, which the server refuses with.
+				// [\s\S], not ".": "." stops at U+2028/U+2029. The browser's
+				// Unicode tables can be newer than PHP's PCRE, so a format
+				// character added since (U+0890, U+13439...) may differ.
+				name.setAttribute( 'pattern', '[\\s\\S]*[^\\s\\p{Z}\\p{Cc}\\p{Cf}\\u115F\\u1160\\u3164\\uFFA0\\u2800\\u034F\\u17B4\\u17B5\\u180B-\\u180F\\uFE00-\\uFE0F\\u{E0000}-\\u{E0FFF}][\\s\\S]*' );
 			} else {
 				name.removeAttribute( 'pattern' );
 				name.setCustomValidity( '' );

@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -217,6 +217,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.2 =
+* Fixed: a completed interview can no longer be cancelled, so nobody is told that a meeting which took place was called off.
+* Fixed: an interviewer you remove from an interview gets a calendar cancellation for their copy. Everyone else gets one update, as before.
+* Changed: interview invites to your team name the candidate and link to the application. The candidate's own invite is unchanged.
+* Fixed: interview emails for a job without a title no longer have a subject that ends in a colon.
+* Fixed: Resend sends the interview as it is now, not as it was when the drawer opened.
+* Changed: a site that keeps taking applications after the closing date (the vakanssi/intake/block_expired_jobs filter) now shows the form on the job page too, without the past closing date. Google stops listing the job, as for any expired job.
+* Fixed: a stage name made only of invisible characters, such as a non-breaking space, is refused.
+* Fixed: the setup wizard's careers-page check notices widget changes, new posts and menu items deleted outside the menu screen, and two quick "Add to menu" clicks add one item.
+
 = 1.2.1 =
 * Fixed: Hiring HQ counts only roles that are taking applications. Expired, password-protected, draft and sample jobs no longer count as open, and a site with no jobs no longer says every role is receiving applications.
 * Fixed: Hiring HQ's latest applications include hired, rejected and withdrawn ones, with their status.
@@ -233,13 +243,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Changed: after applying, candidates see a confirmation with what happens next instead of an empty form.
 * Fixed: jobs written in the block editor no longer send editor comments to Google for Jobs, and a job without a title is no longer marked eligible or published there. The job editor's readiness checklist now updates as you type and publish, and an untitled job reads "(no title)" on staff screens and in exports.
 * Fixed: on the apply form, a "too long" refusal no longer uses up the hourly limit, a long cover letter (Hebrew and emoji included) is kept whole after an error, a letter at the length limit with line breaks is no longer refused, and a job that has closed no longer says the answers were kept.
-
-= 1.1.2 =
-* Fixed: when staff change a candidate's email address, the old address stays on file for the privacy tools. Erasing, exporting or expiring that person also covers emails sent to the old address and stored copies of their details. A privacy request made with the old address does not find them, because the change is often a typo fix and that address may be someone else's.
-* Fixed: the application drawer asks before discarding a half-typed note or a half-filled interview form, when closing, stepping to another candidate, moving a stage in the List view or following a link out.
-* Fixed: imported salaries written with dots between thousands, such as "€45.000", keep their full amount. Currencies written with three decimals, such as KWD, still read "800.000" as 800.
-* Fixed: on MariaDB, updating Vakanssi no longer alters its database tables again on every update.
-* Fixed: the Applications list no longer looks up each row's job separately.
-* Fixed: a VAKANSSI_STORAGE_DIR that points at the root of the server's file system, such as / or C:\, is refused, on multisite too.
-* Changed: the Applications screen carries its job, stage and candidate filters as whole numbers only.
 

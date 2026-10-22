@@ -167,9 +167,11 @@ class JobDetails {
 
 		// On an expired job, the admin can opt to replace the whole listing with
 		// just the closed notice; the noindex + dropped schema already keep it
-		// out of search either way.
+		// out of search either way. Not on one that
+		// `vakanssi/intake/block_expired_jobs` keeps open: that page still
+		// takes applications, so it keeps its description and form.
 		$f = $this->fields->get( $post_id );
-		if ( JobEligibility::is_expired( $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
+		if ( JobEligibility::closed_by_expiry( $post_id, $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
 			return $sample . wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
 		}
 
@@ -431,8 +433,11 @@ class JobDetails {
 
 		if ( '' !== $f['valid_through'] && JobFields::detail_field_visible( 'closing' ) ) {
 			$ts      = JobFields::closing_timestamp( $f['valid_through'] );
-			$expired = JobEligibility::is_expired( $f['valid_through'] );
-			if ( $ts && ! ( $expired && $this->setting_on( 'expired_hide_closing_date' ) ) ) {
+			$expired = JobEligibility::closed_by_expiry( $post_id, $f['valid_through'] );
+			// A date that has passed on a job `vakanssi/intake/block_expired_jobs`
+			// keeps open is neither a deadline nor a closing: leave the row out.
+			$kept_open = ! $expired && JobEligibility::is_expired( $f['valid_through'] );
+			if ( $ts && ! $kept_open && ! ( $expired && $this->setting_on( 'expired_hide_closing_date' ) ) ) {
 				// An expired job reads "Closed on"; an open one, "Closing date".
 				$label  = $expired ? __( 'Closed on', 'vakanssi' ) : __( 'Closing date', 'vakanssi' );
 				$rows[] = array(

@@ -43,6 +43,9 @@ final class Ics {
 	 *     @type array{email:string,name:string} $organizer Organizer.
 	 *     @type array<int, array{email:string,name:string}> $attendees Attendees.
 	 *     @type string                    $url         Optional event URL.
+	 *     @type bool                      $uninvite    CANCEL only: the document removes the
+	 *                                                  listed attendees, not the whole event,
+	 *                                                  so it carries no STATUS (RFC 5546 3.2.5).
 	 * }
 	 *
 	 * Summary, description, location and the organizer and attendee names
@@ -87,7 +90,12 @@ final class Ics {
 			$lines[] = self::prop( 'URL', (string) $event['url'] );
 		}
 
-		$lines[] = self::prop( 'STATUS', 'CANCEL' === $method ? 'CANCELLED' : 'CONFIRMED' );
+		// RFC 5546 3.2.5: a CANCEL sets STATUS:CANCELLED to cancel the entire
+		// event, and MUST NOT include it when uninviting specific attendees.
+		$uninvite = 'CANCEL' === $method && ! empty( $event['uninvite'] );
+		if ( ! $uninvite ) {
+			$lines[] = self::prop( 'STATUS', 'CANCEL' === $method ? 'CANCELLED' : 'CONFIRMED' );
+		}
 
 		if ( ! empty( $organizer['email'] ) ) {
 			$lines[] = self::prop(

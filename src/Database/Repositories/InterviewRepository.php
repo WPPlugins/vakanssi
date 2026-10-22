@@ -104,44 +104,54 @@ class InterviewRepository extends Repository {
 	 * Atomically cancel an interview — the CAS every cancel() call goes
 	 * through, so two nearly-simultaneous cancels (a doubled click, a
 	 * retried request) cannot both perform the transition: the conditional
-	 * UPDATE only matches while the row is not already `canceled`, and
+	 * UPDATE only matches while the row is in a cancellable status, and
 	 * `sequence` bumps in the same statement (never a PHP-side read+1) so a
 	 * concurrent writer can't clobber another's bump. Returns the number of
 	 * rows actually changed: `1` for the request that performed the
-	 * transition, `0` for any that lost the race (or found it already
-	 * canceled) — the caller re-finds the row on success to get the
-	 * accurate bumped sequence for the outgoing CANCEL calendar message.
+	 * transition, `0` for any that lost the race or found the row already
+	 * canceled or completed. The caller re-finds the row on success to get
+	 * the accurate bumped sequence for the outgoing CANCEL calendar message.
 	 *
-	 * @param int $id Interview id.
-	 * @return int Rows affected (1 = canceled by this call, 0 = already canceled).
+	 * ## The cancellable statuses
+	 *
+	 * Anything but the two terminal states, written into each UPDATE below:
+	 * not `canceled` (already done) and not `completed`. A completed interview
+	 * took place, and canceling it rewrote that history and mailed the
+	 * candidate a calendar CANCEL for a meeting they had attended (#15). Every
+	 * other status is still ahead and can be called off.
+	 *
+	 * @param int         $id              Interview id.
+	 * @param string|null $expected_status Optional status the row must also be in.
+	 * @return int Rows affected (1 = canceled by this call, 0 = nothing changed).
 	 */
 	public function cancel_if_not_canceled( $id, $expected_status = null ) {
 		global $wpdb;
 
-		$table = $this->full_table();
+		$table    = $this->full_table();
+		$expected = null !== $expected_status && '' !== $expected_status;
 
-		// The caller's precondition belongs IN the predicate, not in a PHP
-		// comparison before it. `status <> 'canceled'` alone also matches a
-		// COMPLETED interview, so a cancel racing a complete found the row
-		// already completed and cancelled it anyway — both requests answered
-		// 200 and the candidate was emailed a cancellation for an interview a
-		// colleague had just marked as done (measured: 12 of 20 collisions).
-		// Binding `expected_status` here makes the database arbitrate, the same
-		// way ApplicationDetailsService::claim_details_version() had to stop
-		// comparing in PHP.
-		if ( null !== $expected_status && '' !== $expected_status ) {
-			$affected = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-				$wpdb->prepare( "UPDATE %i SET status = 'canceled', sequence = sequence + 1, updated_at = %s WHERE id = %d AND status <> 'canceled' AND status = %s", array( $table, current_time( 'mysql', true ), (int) $id, (string) $expected_status ) )
+		// Both branches carry the terminal states IN the predicate, so the database
+		// decides, not a PHP read taken before the write. The old predicate,
+		// `status <> 'canceled'`, also matched a COMPLETED interview: with no
+		// precondition it canceled one outright, and with
+		// `expected_status=completed` it did the same.
+		//
+		// The caller's precondition belongs IN the predicate too, not in a PHP
+		// comparison before it: a cancel racing a complete used to find the row
+		// already completed and cancel it anyway (measured: 12 of 20
+		// collisions). Binding `expected_status` here makes the database
+		// arbitrate, the same way ApplicationDetailsService::claim_details_version()
+		// had to stop comparing in PHP.
+
+		if ( $expected ) {
+			return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+				$wpdb->prepare( "UPDATE %i SET status = 'canceled', sequence = sequence + 1, updated_at = %s WHERE id = %d AND status NOT IN ('canceled', 'completed') AND status = %s", array( $table, current_time( 'mysql', true ), (int) $id, (string) $expected_status ) )
 			);
-
-			return (int) $affected;
 		}
 
-		$affected = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-			$wpdb->prepare( "UPDATE %i SET status = 'canceled', sequence = sequence + 1, updated_at = %s WHERE id = %d AND status <> 'canceled'", array( $table, current_time( 'mysql', true ), (int) $id ) )
+		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+			$wpdb->prepare( "UPDATE %i SET status = 'canceled', sequence = sequence + 1, updated_at = %s WHERE id = %d AND status NOT IN ('canceled', 'completed')", array( $table, current_time( 'mysql', true ), (int) $id ) )
 		);
-
-		return (int) $affected;
 	}
 
 	/**
@@ -195,20 +205,36 @@ class InterviewRepository extends Repository {
 	 * attendees hold a calendar entry, so the caller re-sends the invite and the
 	 * bumped SEQUENCE makes their clients update it in place.
 	 *
-	 * @param int    $id           Interview id.
-	 * @param string $title        Title.
-	 * @param string $mode         Mode (video/phone/onsite).
-	 * @param string $location     Location.
-	 * @param int    $duration     Duration in minutes.
-	 * @param string $interviewers JSON-encoded array of interviewer user ids.
-	 * @param string $notes           Internal notes (staff calendar document only).
-	 * @param string $required_status Status the row must still be in. Default `scheduled`.
-	 * @return int Rows affected (1 = updated, 0 = the row was in another status).
+	 * `$expected_interviewers`, when given, is bound the same way: the caller
+	 * mails a cancellation to everyone it is removing, worked out from the
+	 * list it READ, so the write must still find that list. Otherwise an edit
+	 * racing another edit that added someone would drop them without telling
+	 * them (#16).
+	 *
+	 * @param int         $id                    Interview id.
+	 * @param string      $title                 Title.
+	 * @param string      $mode                  Mode (video/phone/onsite).
+	 * @param string      $location              Location.
+	 * @param int         $duration              Duration in minutes.
+	 * @param string      $interviewers          JSON-encoded array of interviewer user ids.
+	 * @param string      $notes                 Internal notes (staff calendar document only).
+	 * @param string      $required_status       Status the row must still be in. Default `scheduled`.
+	 * @param string|null $expected_interviewers Stored `interviewers` value the row must still hold
+	 *                                           (NULL in the column matches ''). Null = not checked.
+	 * @return int Rows affected (1 = updated, 0 = the row was in another status or list).
 	 */
-	public function update_details_scheduled( $id, $title, $mode, $location, $duration, $interviewers, $notes = '', $required_status = 'scheduled' ) {
+	public function update_details_scheduled( $id, $title, $mode, $location, $duration, $interviewers, $notes = '', $required_status = 'scheduled', $expected_interviewers = null ) {
 		global $wpdb;
 
 		$table = $this->full_table();
+
+		if ( null !== $expected_interviewers ) {
+			$affected = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+				$wpdb->prepare( "UPDATE %i SET title = %s, mode = %s, location = %s, duration = %d, interviewers = %s, notes = %s, sequence = sequence + 1, updated_at = %s WHERE id = %d AND status = %s AND COALESCE(interviewers, '') = %s", array( $table, (string) $title, (string) $mode, (string) $location, (int) $duration, (string) $interviewers, (string) $notes, current_time( 'mysql', true ), (int) $id, (string) $required_status, (string) $expected_interviewers ) )
+			);
+
+			return (int) $affected;
+		}
 
 		$affected = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_interviews; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
 			$wpdb->prepare( 'UPDATE %i SET title = %s, mode = %s, location = %s, duration = %d, interviewers = %s, notes = %s, sequence = sequence + 1, updated_at = %s WHERE id = %d AND status = %s', array( $table, (string) $title, (string) $mode, (string) $location, (int) $duration, (string) $interviewers, (string) $notes, current_time( 'mysql', true ), (int) $id, (string) $required_status ) )

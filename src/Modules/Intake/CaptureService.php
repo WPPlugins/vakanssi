@@ -176,7 +176,7 @@ class CaptureService {
 		}
 
 		$valid_through = (string) get_post_meta( $job_id, JobFields::META_VALID_THROUGH, true );
-		if ( JobEligibility::is_expired( $valid_through ) && apply_filters( 'vakanssi/intake/block_expired_jobs', true, $job_id ) ) {
+		if ( JobEligibility::closed_by_expiry( $job_id, $valid_through ) ) {
 			return new \WP_Error( 'vakanssi_job_closed', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
 		}
 
@@ -217,14 +217,10 @@ class CaptureService {
 	 * never claims a role is open while its page says it is closed. The
 	 * intake gate ({@see job_closed()}) then has to agree, which adds sample
 	 * jobs, a password, the `vakanssi/intake/enabled` switch and the
-	 * published-status check.
-	 *
-	 * Known open question, left as it is on purpose: with
-	 * `vakanssi/intake/block_expired_jobs` returning false the intake endpoint
-	 * keeps accepting an expired job's applications, but its page still says
-	 * the position is closed, because apply_state() does not read that
-	 * filter. Which of the two is right is an owner decision. Until it is
-	 * made, this follows the page: what a visitor can see is what counts.
+	 * published-status check. Both read the closing date through
+	 * {@see JobEligibility::closed_by_expiry()}, so an expired job that
+	 * `vakanssi/intake/block_expired_jobs` keeps open counts here exactly
+	 * when its page offers a way to apply.
 	 *
 	 * Read as the public would: a password is per visitor and `job_closed()`
 	 * reads it through the current request's cookie, so a recruiter who once

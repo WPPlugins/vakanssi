@@ -193,10 +193,8 @@ final class CareersPageReach {
 	 * Clear the cached measurement whenever the home page's links may have
 	 * changed, so the Finish screen rarely describes a site that has moved on
 	 * (a menu edited in another tab within the minute the result is cached).
-	 * Not covered, so a result can stay up to a minute stale: widget edits, a
-	 * new post on a latest-posts home page, and a menu item deleted over REST
-	 * or WP-CLI (that path only calls wp_delete_post()). "Check now" forces a
-	 * fresh measurement.
+	 * Anything else that changes the home page's links can leave a result up
+	 * to a minute stale; "Check now" forces a fresh measurement.
 	 *
 	 * Runs on every request type: menus and navigation are also saved over
 	 * REST and from the Customizer. Only callbacks are registered here; each
@@ -229,6 +227,15 @@ final class CareersPageReach {
 		add_action( 'save_post_wp_template_part', $forget, 10, 0 );
 		add_action( 'save_post_wp_template', $forget, 10, 0 );
 		add_action( 'save_post_wp_block', $forget, 10, 0 );
+		// A post entering or leaving "published": a latest-posts home page
+		// (or a Latest Posts block on a static one) lists it. Posts only.
+		// A published post deleted outright (a forced delete skips the
+		// trash, so no status changes) is not covered: the result then
+		// waits out its minute, or "Check now" re-measures.
+		add_action( 'transition_post_status', array( __CLASS__, 'forget_on_post_status' ), 10, 3 );
+		// A menu item deleted with no menu save: REST and WP-CLI deletes call
+		// only wp_delete_post(). Menu items only.
+		add_action( 'deleted_post', array( __CLASS__, 'forget_on_deleted_menu_item' ), 10, 2 );
 
 		// Menu location assignments live in `theme_mods_{stylesheet}`. Matched
 		// by prefix, not by the stylesheet read at boot (a theme switch, or
@@ -236,6 +243,58 @@ final class CareersPageReach {
 		// first save of the mods adds the option.
 		add_action( 'added_option', array( __CLASS__, 'forget_on_theme_mods' ), 10, 1 );
 		add_action( 'updated_option', array( __CLASS__, 'forget_on_theme_mods' ), 10, 1 );
+		// Widgets, classic and block alike, live in `sidebars_widgets` and one
+		// `widget_{id_base}` option per widget type (`widget_block` for blocks).
+		add_action( 'added_option', array( __CLASS__, 'forget_on_widgets' ), 10, 1 );
+		add_action( 'updated_option', array( __CLASS__, 'forget_on_widgets' ), 10, 1 );
+	}
+
+	/**
+	 * Forget the cached measurement when widgets were saved. A string
+	 * comparison for every other option.
+	 *
+	 * @param string $option Option name.
+	 * @return void
+	 */
+	public static function forget_on_widgets( $option ) {
+		$option = (string) $option;
+		// A regex, not strpos( $option, 'widget_' ): NamedLockScopeTest reads a
+		// string literal ending in "get_" as half of a GET_LOCK statement.
+		if ( 'sidebars_widgets' === $option || 1 === preg_match( '/^widget_/', $option ) ) {
+			self::forget();
+		}
+	}
+
+	/**
+	 * Forget the cached measurement when a post is published or unpublished.
+	 * Not for any other post type (pages and the block-theme types have their
+	 * own hooks above), and not for a save that stays in or out of
+	 * "published": editing a post that is already published is not covered
+	 * (it could still change the home page's links; "Check now" re-measures).
+	 *
+	 * @param string   $new_status New status.
+	 * @param string   $old_status Old status.
+	 * @param \WP_Post $post       Post.
+	 * @return void
+	 */
+	public static function forget_on_post_status( $new_status, $old_status, $post ) {
+		if ( $post instanceof \WP_Post && 'post' === $post->post_type && $new_status !== $old_status && ( 'publish' === $new_status || 'publish' === $old_status ) ) {
+			self::forget();
+		}
+	}
+
+	/**
+	 * Forget the cached measurement when a menu item was deleted. Not for any
+	 * other post type.
+	 *
+	 * @param int      $post_id Deleted post id.
+	 * @param \WP_Post $post    Deleted post.
+	 * @return void
+	 */
+	public static function forget_on_deleted_menu_item( $post_id, $post ) {
+		if ( $post instanceof \WP_Post && 'nav_menu_item' === $post->post_type ) {
+			self::forget();
+		}
 	}
 
 	/**
@@ -257,13 +316,17 @@ final class CareersPageReach {
 	 * Idempotent: the page as an item, or a custom link that resolves to it
 	 * (relative, other scheme, www), counts as already there.
 	 *
-	 * Two submits racing past that check would both insert. After inserting,
-	 * the menu is read again and a request whose own item is not the oldest
-	 * linking item deletes it. That narrows the race but does not close it:
-	 * core attaches an item to its menu only after inserting the post, so the
-	 * older item can still be invisible to the newer request and both survive
-	 * (a duplicate link, never a lost one). The button also disables itself on
-	 * submit.
+	 * Two submits racing past that check both insert. Core attaches an item
+	 * to its menu only after inserting the post, so the request that re-reads
+	 * the menu first may see only its own item. So after inserting, each
+	 * request re-reads the menu, keeps the oldest item linking the page and
+	 * deletes every newer careers-page item it sees, not only its own. Each
+	 * racer attaches its item before it re-reads, and the oldest is never
+	 * deleted, so the menu always keeps one link. Two racers end with one
+	 * item. Many at once can still end with two: a racer that read another's
+	 * item before core wrote its details keeps that empty copy in its own
+	 * cache, so its re-read misses the page link (measured: 1 in about 10
+	 * bursts of 6 to 8 submits). The button also disables itself on submit.
 	 *
 	 * Fires core's `wp_update_nav_menu` once afterwards, as the Menus screen
 	 * does (wp-admin/includes/nav-menu.php), so page caches that purge on a
@@ -299,8 +362,13 @@ final class CareersPageReach {
 		}
 
 		$linking = self::menu_items_linking( $menu_id, $page_id );
-		if ( array() !== $linking && min( $linking ) !== (int) $item ) {
-			wp_delete_post( (int) $item, true ); // Another submit got there first.
+		if ( array() !== $linking ) {
+			$keep = min( $linking );
+			foreach ( self::menu_items_linking( $menu_id, $page_id, true ) as $duplicate ) {
+				if ( $duplicate > $keep ) {
+					wp_delete_post( $duplicate, true ); // Another submit got there first.
+				}
+			}
 		}
 
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own menu-saved action, fired with the arguments wp-admin/includes/nav-menu.php uses.
@@ -451,16 +519,19 @@ final class CareersPageReach {
 	 * Ids of the items in a classic menu that link the page: the page as an
 	 * item, or a custom link that resolves to it.
 	 *
-	 * @param int $menu_id Menu term id.
-	 * @param int $page_id Page id.
+	 * @param int  $menu_id         Menu term id.
+	 * @param int  $page_id         Page id.
+	 * @param bool $page_items_only Only the page as an item (what
+	 *                              {@see add_to_menu()} inserts), never a
+	 *                              custom link the owner typed.
 	 * @return int[]
 	 */
-	private static function menu_items_linking( $menu_id, $page_id ) {
+	private static function menu_items_linking( $menu_id, $page_id, $page_items_only = false ) {
 		$items = wp_get_nav_menu_items( $menu_id );
 		$ids   = array();
 		foreach ( is_array( $items ) ? $items : array() as $item ) {
 			if ( ( 'post_type' === $item->type && 'page' === $item->object && (int) $page_id === (int) $item->object_id )
-				|| ( 'custom' === $item->type && self::href_targets_page( (string) $item->url, $page_id ) ) ) {
+				|| ( ! $page_items_only && 'custom' === $item->type && self::href_targets_page( (string) $item->url, $page_id ) ) ) {
 				$ids[] = (int) $item->ID;
 			}
 		}

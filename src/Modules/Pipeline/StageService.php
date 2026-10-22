@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Pipeline;
 
 use Vakanssi\Database\Repositories\StageRepository;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -184,7 +185,8 @@ class StageService {
 	 * no id is inserted; an existing stage absent from the input is deleted —
 	 * but ONLY if no applications sit in it (else the whole save is refused so a
 	 * stage's candidates are never orphaned). The pipeline must always keep at
-	 * least one `open` entry stage. A new row with a blank name is ignored; an
+	 * least one `open` entry stage. A new row with a blank name (no visible
+	 * character, {@see VisibleText}) is ignored; an
 	 * existing stage with a blank name refuses the save (`vakanssi_stage_unnamed`),
 	 * because absence is the delete signal and a cleared name is not one.
 	 *
@@ -201,7 +203,12 @@ class StageService {
 		$rows = array();
 		foreach ( $input as $row ) {
 			$name = isset( $row['name'] ) ? sanitize_text_field( (string) $row['name'] ) : '';
-			if ( '' === trim( $name ) ) {
+			// "Blank" is "no visible character" (VisibleText), not trim():
+			// trim() strips ASCII whitespace only, so a name of only a
+			// no-break, ideographic or zero-width space used to save as an
+			// invisible stage. The stored name is otherwise left exactly as
+			// sanitize_text_field() returned it.
+			if ( ! VisibleText::has_visible( $name ) ) {
 				// A NEW row left blank is the "add a stage" affordance nobody
 				// used, and is ignored. An EXISTING stage with its name cleared
 				// is not a delete: dropping it here used to remove the stage and

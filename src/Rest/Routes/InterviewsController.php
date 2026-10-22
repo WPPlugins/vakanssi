@@ -385,7 +385,11 @@ final class InterviewsController extends AbstractController {
 		}
 
 		$service = new InterviewService();
-		$service->send_scheduled_invite( $interview );
+		// Re-read inside: an interview canceled or completed since the check
+		// above gets no invite.
+		if ( ! $service->send_scheduled_invite( $interview ) ) {
+			return new \WP_Error( 'vakanssi_bad_state', __( 'Only a scheduled interview can have its invite resent.', 'vakanssi' ), array( 'status' => 409 ) );
+		}
 
 		$payload = array( 'interviews' => ( new InterviewService() )->build_payload( (int) $interview['application_id'] ) );
 		return new \WP_REST_Response( $this->with_invite_summary( $payload, $service ), 200 );
