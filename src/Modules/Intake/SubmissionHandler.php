@@ -15,6 +15,7 @@ use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\UploadedFile;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -275,7 +276,9 @@ class SubmissionHandler {
 
 		// A null email is one the two sanitisers disagreed about (see above):
 		// the applicant never typed the address sanitisation would produce.
-		if ( '' === $data['first_name'] || '' === $data['last_name'] || null === $email || '' === $email ) {
+		// A name with no visible character (a no-break or zero-width space)
+		// is a blank name: trim() strips ASCII whitespace only.
+		if ( ! VisibleText::has_visible( $data['first_name'] ) || ! VisibleText::has_visible( $data['last_name'] ) || null === $email || '' === $email ) {
 			$this->fail( $job_id, __( 'Please provide your name and a valid email address.', 'vakanssi' ) );
 		}
 
@@ -333,7 +336,7 @@ class SubmissionHandler {
 		 * so an added key is inert for storage and simply travels through to the
 		 * `vakanssi/application/created` payload.
 		 *
-		 * @since 0.33.44
+		 * @since 0.34.1
 		 *
 		 * @param array<string, mixed> $data   Sanitized submission data.
 		 * @param int                  $job_id Job id.

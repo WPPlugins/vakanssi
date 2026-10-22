@@ -181,7 +181,7 @@ class EmailSettingsPage {
 			'last_name'       => __( 'The candidate\'s last name.', 'vakanssi' ),
 			'full_name'       => __( 'The candidate\'s full name.', 'vakanssi' ),
 			'job_title'       => __( 'The title of the job applied for.', 'vakanssi' ),
-			'company'         => __( 'Your company name (from Settings → Company; defaults to the site title).', 'vakanssi' ),
+			'company'         => __( 'Your company name, set in Settings → General (defaults to the site title).', 'vakanssi' ),
 			'stage'           => __( 'The hiring stage the candidate moved to.', 'vakanssi' ),
 			'site_name'       => __( 'Your site title.', 'vakanssi' ),
 			'candidate_email' => __( 'The candidate\'s email address.', 'vakanssi' ),
@@ -243,7 +243,7 @@ class EmailSettingsPage {
 		// themselves are set under General → Company.
 		$show_logo = ! isset( $settings['show_logo'] ) || (bool) $settings['show_logo'];
 
-		SettingsUi::card_open( 'palette', __( 'Branding', 'vakanssi' ), __( 'The logo and brand color at the top of every candidate email. Both are set under General → Company.', 'vakanssi' ), '', '', 'branding', 'guide/emails#branding' );
+		SettingsUi::card_open( 'palette', __( 'Branding', 'vakanssi' ), __( 'The logo and brand color at the top of every candidate email. Both are set in Settings → General.', 'vakanssi' ), '', '', 'branding', 'guide/emails#branding' );
 		SettingsUi::row(
 			__( 'Show logo in emails', 'vakanssi' ),
 			static function () use ( $option, $show_logo ) {

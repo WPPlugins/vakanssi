@@ -105,6 +105,23 @@ class Admin {
 	);
 
 	/**
+	 * Settings tabs a module contributes: tab id => the id of the module that
+	 * registers it.
+	 *
+	 * A module that is off registers nothing, so its tab id is then unknown to
+	 * the settings registry. This map is how the missing-tab notice tells "that
+	 * feature is off" apart from "there is no such tab": a tab id that merely
+	 * equals a module id (`notes`, `privacy`) is not a tab. Pinned against the
+	 * running registry by MissingTabNoticeTest.
+	 */
+	const MODULE_SETTINGS_TABS = array(
+		'application'      => 'intake',
+		'emails'           => 'email',
+		'interviews'       => 'interviews',
+		'pipeline'         => 'pipeline',
+	);
+
+	/**
 	 * Mime types the company logo accepts — the email-safe raster set. SVG is
 	 * not rendered by Gmail/Outlook; WebP is not rendered by Outlook desktop.
 	 */
@@ -2098,8 +2115,9 @@ class Admin {
 	 * Render the "Apply button on the careers listing" toggle.
 	 *
 	 * This is the only lever for sites on the plugin's own /jobs/ archive, whose
-	 * template renders `[vakanssi_jobs archive="main"]` with no attributes. Pages
-	 * that embed the block or shortcode can still override it per embed.
+	 * template renders `[vakanssi_jobs archive="main"]` with no attributes. A page
+	 * that embeds the shortcode can override it with `apply_button`; the Jobs
+	 * block has no such attribute, so a block listing always follows this.
 	 *
 	 * @return void
 	 */
@@ -2110,7 +2128,7 @@ class Admin {
 			<input type="checkbox" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[careers_apply_button]" value="1" <?php checked( $checked ); ?> />
 			<?php esc_html_e( 'Show an Apply button on every role in the careers listing.', 'vakanssi' ); ?>
 		</label>
-		<p class="description"><?php esc_html_e( 'Closed roles never show it. A block or shortcode can override this per listing with apply_button="true".', 'vakanssi' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Closed roles never show it. To change this for one listing, add apply_button="true" or apply_button="false" to the [vakanssi_jobs] shortcode.', 'vakanssi' ); ?></p>
 		<?php
 	}
 
@@ -2512,71 +2530,175 @@ class Admin {
 	 * Deliberately a notice rather than a redirect: the admin asked for a
 	 * specific screen and is entitled to know it was not honoured.
 	 *
-	 * @param string $tab The requested tab id, or '' when nothing was missing.
+	 * Several different things look alike here, and each gets its own
+	 * sentence: a tab that exists but this account cannot open; a tab whose
+	 * feature(s) are not running, named, and split by why (the operator
+	 * switched them off, or they are on but cannot run: a feature they need is
+	 * off, or it is not available on this site); and an address that names no
+	 * tab any feature could bring back. A tab id that merely equals a module
+	 * id (`?tab=notes`) used to be read as "switched off", which told the
+	 * admin a feature had a tab it never has.
+	 *
+	 * @param string                         $tab      The requested tab id, or '' when nothing was missing.
+	 * @param array<string, string|string[]> $owners   Tab id => the module id(s) that register it; any one of them running brings it back.
+	 * @param string                         $fallback Label of the tab shown instead.
+	 * @param bool                           $hidden   Whether the tab exists but this user cannot open it.
 	 * @return void
 	 */
-	private function render_missing_tab_notice( $tab ) {
+	private function render_missing_tab_notice( $tab, array $owners, $fallback, $hidden = false ) {
 		if ( '' === $tab ) {
 			return;
 		}
 
-		$module = $this->module_for_settings_tab( $tab );
-
-		$features_url = add_query_arg(
-			array(
-				'page' => self::MENU_SLUG . '-tools',
-				'tab'  => 'features',
-			),
-			admin_url( 'admin.php' )
-		);
-
-		$lede = null === $module
-			? __( 'The settings tab you asked for is not available, so this is another tab.', 'vakanssi' )
-			: sprintf(
-				/* translators: %s: Feature name, e.g. "Interviews". */
-				__( 'The %s settings tab is not available because that feature is switched off, so this is another tab.', 'vakanssi' ),
-				$module->label()
+		if ( $hidden ) {
+			printf(
+				'<div class="notice notice-warning"><p>%s</p></div>',
+				esc_html(
+					sprintf(
+						/* translators: %s: label of the tab shown instead, e.g. "General". */
+						__( 'Your account cannot open that tab, so you are on %s instead.', 'vakanssi' ),
+						$fallback
+					)
+				)
 			);
+			return;
+		}
+
+		$not_running = $this->owners_not_running( $tab, $owners );
+		if ( array() === $not_running ) {
+			printf(
+				'<div class="notice notice-warning"><p>%s</p></div>',
+				esc_html(
+					sprintf(
+						/* translators: %s: label of the tab shown instead, e.g. "General". */
+						__( 'That tab does not exist, so you are on %s instead.', 'vakanssi' ),
+						$fallback
+					)
+				)
+			);
+			return;
+		}
+
+		// "Switched off" only when the operator turned every one of them off;
+		// a module whose own switch is on but cannot run (a feature it needs
+		// is off, or it is not available) is "not running", and turning it
+		// "back on" would change nothing.
+		$labels  = array();
+		$all_off = true;
+		$modules = $this->container->get( 'modules' );
+		foreach ( $not_running as $module ) {
+			$labels[] = $module->label();
+			if ( \Vakanssi\Core\Modules\ModuleState::REASON_DISABLED !== $modules->state( $module->id() )->reason() ) {
+				$all_off = false;
+			}
+		}
+		$names = self::or_list( $labels );
+		$count = count( $labels );
+
+		if ( $all_off ) {
+			$lede = sprintf(
+				/* translators: 1: feature name(s), e.g. "Interviews" or "CSV Import or Import", 2: label of the tab shown instead, e.g. "General". */
+				_n(
+					'That tab needs %1$s, which is switched off, so you are on %2$s instead.',
+					'That tab needs %1$s, which are switched off, so you are on %2$s instead.',
+					$count,
+					'vakanssi'
+				),
+				$names,
+				$fallback
+			);
+		} else {
+			$lede = sprintf(
+				/* translators: 1: feature name(s), e.g. "Interviews" or "CSV Import or Import", 2: label of the tab shown instead, e.g. "General". */
+				_n(
+					'That tab needs %1$s, which is not running, so you are on %2$s instead.',
+					'That tab needs %1$s, which are not running, so you are on %2$s instead.',
+					$count,
+					'vakanssi'
+				),
+				$names,
+				$fallback
+			);
+		}
+
+		// One neutral pointer for every case: "Turn it back on" is wrong for a
+		// list (any one of them is enough), and not enough for a switched-off
+		// module that also needs another feature (its state reads "disabled"
+		// first; see ModuleRegistry::effective_reason()). The Features screen
+		// says what each one needs.
+		$more = current_user_can( Capabilities::MANAGE_SETTINGS )
+			? sprintf(
+				'<a href="%s">%s</a>',
+				esc_url(
+					add_query_arg(
+						array(
+							'page' => self::MENU_SLUG . '-tools',
+							'tab'  => 'features',
+						),
+						admin_url( 'admin.php' )
+					)
+				),
+				esc_html__( 'See which features are on under Tools, Features.', 'vakanssi' )
+			)
+			: '';
 
 		printf(
 			'<div class="notice notice-warning"><p>%s %s</p></div>',
 			esc_html( $lede ),
-			current_user_can( Capabilities::MANAGE_SETTINGS )
-				? sprintf(
-					'<a href="%s">%s</a>',
-					esc_url( $features_url ),
-					esc_html__( 'Check which features are on under Tools, Features.', 'vakanssi' )
-				)
-				: ''
+			wp_kses_post( $more )
 		);
 	}
 
 	/**
-	 * The module that would own a settings tab id, when it can be resolved.
+	 * Feature names joined with "or": any one of them brings the tab back.
+	 *
+	 * @param string[] $labels Feature names.
+	 * @return string
+	 */
+	private static function or_list( array $labels ) {
+		$last = (string) array_pop( $labels );
+		if ( array() === $labels ) {
+			return $last;
+		}
+
+		return sprintf(
+			/* translators: 1: feature names separated by commas, 2: the last feature name. Example: "CSV Import or Import". */
+			__( '%1$s or %2$s', 'vakanssi' ),
+			implode( ', ', $labels ),
+			$last
+		);
+	}
+
+	/**
+	 * The modules that register a tab and are not running now: the ones that
+	 * would bring it back.
 	 *
 	 * A module that did not boot never registered its tab, so the settings
-	 * registry cannot answer this. Matching is by module id, which covers every
-	 * tab whose id is also a module id.
+	 * registry cannot answer this; {@see MODULE_SETTINGS_TABS} (and the Tools
+	 * screen's own list, which counts Import only while a rival plugin's data
+	 * is on the site) can. Empty when the tab has no owner, or when every
+	 * owner is running: then the tab is missing for some other reason, and no
+	 * feature is to blame.
 	 *
-	 * @param string $tab Tab id.
-	 * @return \Vakanssi\Core\Modules\ModuleInterface|null
+	 * @param string                         $tab    Tab id.
+	 * @param array<string, string|string[]> $owners Tab id => module id(s).
+	 * @return array<int, \Vakanssi\Core\Modules\ModuleInterface>
 	 */
-	private function module_for_settings_tab( $tab ) {
+	private function owners_not_running( $tab, array $owners ) {
 		$modules = $this->container->has( 'modules' ) ? $this->container->get( 'modules' ) : null;
-		if ( ! $modules ) {
-			return null;
+		if ( ! $modules || ! isset( $owners[ $tab ] ) ) {
+			return array();
 		}
 
-		// Several tab ids are also module ids ('pipeline', 'interviews',
-		// 'import'). Accept that only when the module really is inactive,
-		// otherwise a tab missing for some unrelated reason would be blamed on
-		// a feature that is running perfectly well.
-		$direct = $modules->get( $tab );
-		if ( null !== $direct && ! $modules->is_active( $tab ) ) {
-			return $direct;
+		$not_running = array();
+		foreach ( (array) $owners[ $tab ] as $id ) {
+			$module = $modules->get( $id );
+			if ( null !== $module && ! $modules->is_active( $id ) ) {
+				$not_running[] = $module;
+			}
 		}
 
-		return null;
+		return $not_running;
 	}
 
 	/**
@@ -3362,9 +3484,9 @@ class Admin {
 		$links_desc = '';
 		if ( ! $links_ok ) {
 			$links_desc = sprintf(
-				/* translators: 1: conflicting label(s), 2: URL base. */
-				__( '“%1$s” also uses the /%2$s/ base, so job links 404. Fix it under Settings → Job URLs.', 'vakanssi' ),
-				implode( ', ', wp_list_pluck( $conflicts, 'label' ) ),
+				/* translators: 1: what uses the base, e.g. the page “Jobs”, 2: URL base. */
+				__( 'The /%2$s/ URL base is already used by %1$s, so job links 404. Fix it under Settings → Job URLs.', 'vakanssi' ),
+				\Vakanssi\Modules\Jobs\PermalinkConflicts::describe( $conflicts ),
 				PermalinkBase::base()
 			);
 		}
@@ -3952,12 +4074,13 @@ class Admin {
 		if ( '' === $active || ! isset( $tabs[ $active ] ) ) {
 			$active = (string) array_key_first( $tabs );
 		}
+		$fallback = isset( $tabs[ $active ]['label'] ) ? (string) $tabs[ $active ]['label'] : '';
 
 		?>
 		<div class="wrap vakanssi-wrap vakanssi-settings-screen">
 			<h1><?php esc_html_e( 'Settings', 'vakanssi' ); ?></h1>
 			<?php settings_errors(); ?>
-			<?php $this->render_missing_tab_notice( $missing ); ?>
+			<?php $this->render_missing_tab_notice( $missing, self::MODULE_SETTINGS_TABS, $fallback, '' !== $missing && $registry->has( $missing ) ); ?>
 			<?php
 			$tab_icons = array(
 				'general'       => 'gear',
@@ -4170,7 +4293,14 @@ class Admin {
 		<div class="wrap vakanssi-wrap vakanssi-settings-screen">
 			<h1><?php esc_html_e( 'Tools', 'vakanssi' ); ?></h1>
 			<?php settings_errors(); ?>
-			<?php $this->render_missing_tab_notice( $missing ); ?>
+			<?php
+			// Import is the only Tools tab a module owns. import_cards() shows
+			// the CSV card while CSV Import runs, and the migration card only
+			// while Import runs AND a rival plugin's data is on the site, so
+			// Import can bring the tab back only when there is such data.
+			$import_owners = array() === \Vakanssi\Modules\Import\SourceRegistry::detect_all() ? array( 'csv_import' ) : array( 'csv_import', 'import' );
+			$this->render_missing_tab_notice( $missing, array( 'import' => $import_owners ), (string) $tabs['status']['label'] );
+			?>
 			<?php
 			$this->render_tab_shell(
 				$tabs,

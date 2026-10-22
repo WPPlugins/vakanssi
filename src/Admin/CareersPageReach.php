@@ -311,39 +311,91 @@ final class CareersPageReach {
 	}
 
 	/**
+	 * Seconds a submit waits for another one to finish adding the page.
+	 */
+	const MENU_LOCK_WAIT = 5;
+
+	/**
 	 * Append the page to the header menu, unless that menu already links it.
 	 *
 	 * Idempotent: the page as an item, or a custom link that resolves to it
 	 * (relative, other scheme, www), counts as already there.
 	 *
-	 * Two submits racing past that check both insert. Core attaches an item
-	 * to its menu only after inserting the post, so the request that re-reads
-	 * the menu first may see only its own item. So after inserting, each
-	 * request re-reads the menu, keeps the oldest item linking the page and
-	 * deletes every newer careers-page item it sees, not only its own. Each
-	 * racer attaches its item before it re-reads, and the oldest is never
-	 * deleted, so the menu always keeps one link. Two racers end with one
-	 * item. Many at once can still end with two: a racer that read another's
-	 * item before core wrote its details keeps that empty copy in its own
-	 * cache, so its re-read misses the page link (measured: 1 in about 10
-	 * bursts of 6 to 8 submits). The button also disables itself on submit.
+	 * Concurrent submits on one site run the check, the insert and the
+	 * clean-up one at a time: each takes a MySQL named lock (scoped to this
+	 * site's database and table prefix) and waits up to
+	 * {@see self::MENU_LOCK_WAIT} seconds for it. A submit that waited then
+	 * finds the item the previous one added and adds nothing. A submit that
+	 * never gets the lock inserts nothing: it returns true when the menu
+	 * already links the page, otherwise a `vakanssi_menu_busy` error (the
+	 * Finish screen then says it could not add the page). The lock is
+	 * released before this returns, so before the handler redirects and
+	 * exits.
 	 *
-	 * Fires core's `wp_update_nav_menu` once afterwards, as the Menus screen
-	 * does (wp-admin/includes/nav-menu.php), so page caches that purge on a
-	 * menu save see this one too.
+	 * Second line, for an insert made without this lock (the Menus screen,
+	 * another plugin):
+	 * after inserting, the menu is re-read, the oldest item linking the page
+	 * is kept and every newer careers-page item is deleted, not only this
+	 * one. Each menu item's cached post meta is dropped before every read,
+	 * because a request that read another request's item before core wrote
+	 * its meta keeps that empty copy in its own cache and would not see the
+	 * item link the page (1.2.2 release QA: 1 duplicate in about 10 bursts
+	 * of 6 to 8 submits, before the lock).
+	 *
+	 * Fires core's `wp_update_nav_menu` once after an insert, as the Menus
+	 * screen does (wp-admin/includes/nav-menu.php), so page caches that purge
+	 * on a menu save see this one too.
 	 *
 	 * @param int $page_id Careers page id.
 	 * @return true|\WP_Error True when the menu now holds the page.
 	 */
 	public static function add_to_menu( $page_id ) {
+		global $wpdb;
+
 		$page_id = (int) $page_id;
 		$menu    = self::header_menu();
 		if ( ! self::is_published_page( $page_id ) || null === $menu ) {
 			return new \WP_Error( 'vakanssi_no_header_menu', 'No header menu to add the careers page to.' );
 		}
 		$menu_id = (int) $menu->term_id;
+
+		$lock = vakanssi_lock_name( 'careers_menu' );
+		if ( 1 !== (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, self::MENU_LOCK_WAIT ) ) ) { // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- MySQL named lock (GET_LOCK) so two requests cannot add the careers page to the menu at once; no WordPress API takes a named lock, and a lock result is never cached.
+			self::forget_item_meta( $menu_id );
+			return array() !== self::menu_items_linking( $menu_id, $page_id )
+				? true
+				: new \WP_Error( 'vakanssi_menu_busy', 'Another request is adding the careers page to the menu.' );
+		}
+
+		try {
+			$added = self::insert_once( $menu_id, $page_id );
+		} finally {
+			$wpdb->query( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- releases the MySQL named lock taken above with GET_LOCK; no WordPress API releases a named lock.
+		}
+
+		if ( is_wp_error( $added ) ) {
+			return $added;
+		}
+		if ( $added ) {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own menu-saved action, fired with the arguments wp-admin/includes/nav-menu.php uses.
+			do_action( 'wp_update_nav_menu', $menu_id, array() );
+		}
+
+		return true;
+	}
+
+	/**
+	 * The check, the insert and the keep-oldest clean-up, run under the lock.
+	 *
+	 * @param int $menu_id Menu term id.
+	 * @param int $page_id Careers page id.
+	 * @return bool|\WP_Error True when this call inserted an item, false when
+	 *                        the menu already linked the page.
+	 */
+	private static function insert_once( $menu_id, $page_id ) {
+		self::forget_item_meta( $menu_id );
 		if ( array() !== self::menu_items_linking( $menu_id, $page_id ) ) {
-			return true;
+			return false;
 		}
 
 		$item = wp_update_nav_menu_item(
@@ -361,20 +413,33 @@ final class CareersPageReach {
 			return $item;
 		}
 
+		self::forget_item_meta( $menu_id );
 		$linking = self::menu_items_linking( $menu_id, $page_id );
 		if ( array() !== $linking ) {
 			$keep = min( $linking );
 			foreach ( self::menu_items_linking( $menu_id, $page_id, true ) as $duplicate ) {
 				if ( $duplicate > $keep ) {
-					wp_delete_post( $duplicate, true ); // Another submit got there first.
+					wp_delete_post( $duplicate, true ); // Another insert got there first.
 				}
 			}
 		}
 
-		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's own menu-saved action, fired with the arguments wp-admin/includes/nav-menu.php uses.
-		do_action( 'wp_update_nav_menu', $menu_id, array() );
-
 		return true;
+	}
+
+	/**
+	 * Drop this request's cached post meta of every item in the menu, so the
+	 * next read loads it from the database. Another request may have written
+	 * an item's meta after this one cached it as empty.
+	 *
+	 * @param int $menu_id Menu term id.
+	 * @return void
+	 */
+	private static function forget_item_meta( $menu_id ) {
+		$ids = get_objects_in_term( (int) $menu_id, 'nav_menu' );
+		foreach ( is_array( $ids ) ? $ids : array() as $id ) {
+			wp_cache_delete( (int) $id, 'post_meta' );
+		}
 	}
 
 	/**

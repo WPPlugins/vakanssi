@@ -42,7 +42,9 @@ final class Multisite {
 		}
 
 		add_filter( 'wpmu_drop_tables', array( $this, 'drop_tables' ), 10, 2 );
-		add_action( 'wp_delete_site', array( $this, 'delete_site_files' ) );
+		// Priority 5: core's own wp_uninitialize_site() runs at 10 and drops the
+		// site's tables, which the CV cleanup still needs to read.
+		add_action( 'wp_uninitialize_site', array( $this, 'delete_site_files' ), 5 );
 	}
 
 	/**
@@ -83,10 +85,15 @@ final class Multisite {
 	/**
 	 * Delete the stored CVs belonging to a site being deleted.
 	 *
-	 * Runs on `wp_delete_site` (before the site's tables are dropped) and is
-	 * scoped by switching into the site, so ProtectedStorage resolves that
-	 * site's own directory. Only fires for a real deletion — `wp_delete_site`
-	 * does not run when a site is merely archived or marked deleted.
+	 * Runs on `wp_uninitialize_site` at priority 5: after every
+	 * `wp_validate_site_deletion` check has let the deletion go ahead, and
+	 * before core's own `wp_uninitialize_site()` (priority 10) drops the
+	 * site's tables. The purge needs them: a CV in a previous storage folder
+	 * is deleted by the name the site's files table records, and
+	 * `wp_delete_site` fires only after the tables are gone. Scoped by
+	 * switching into the site, so ProtectedStorage resolves that site's own
+	 * directory. Only fires for a real deletion, not when a site is archived
+	 * or marked deleted.
 	 *
 	 * @param \WP_Site $site The site being deleted.
 	 * @return void

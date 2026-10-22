@@ -9,6 +9,7 @@ namespace Vakanssi\Modules\Import\Csv;
 
 use Vakanssi\Modules\Import\Sources\WpJobOpeningsSource;
 use Vakanssi\Modules\Jobs\JobFields;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -106,7 +107,8 @@ final class ColumnMap {
 
 		$errors = array();
 		$title  = isset( $raw['title'] ) ? trim( $raw['title'] ) : '';
-		if ( '' === $title ) {
+		// A value with no visible character counts as blank, see VisibleText.
+		if ( ! VisibleText::has_visible( $title ) ) {
 			return array(
 				'data'   => array(),
 				'errors' => array( __( 'Row skipped: no job title.', 'vakanssi' ) ),

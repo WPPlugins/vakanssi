@@ -432,13 +432,15 @@ final class InterviewsController extends AbstractController {
 			return new \WP_Error( 'vakanssi_not_found', __( 'Interview not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 
-		// Null when absent. For a null the service keeps the stored title,
-		// mode and duration, and stores an empty location. A value that is
-		// present is cleaned exactly as schedule() cleans the same field.
-		$title    = $request->get_param( 'title' );
-		$mode     = $request->get_param( 'mode' );
-		$location = $request->get_param( 'location' );
-		$duration = $request->get_param( 'duration' );
+		// Null when absent. For a null the service keeps the stored value of
+		// that field (title, mode, location, duration, interviewers, notes). A
+		// value that is present is cleaned exactly as schedule() cleans the
+		// same field; an empty `interviewers` array still means "nobody".
+		$title        = $request->get_param( 'title' );
+		$mode         = $request->get_param( 'mode' );
+		$location     = $request->get_param( 'location' );
+		$duration     = $request->get_param( 'duration' );
+		$interviewers = $request->get_param( 'interviewers' );
 
 		$service = new InterviewService();
 		$result  = $service->update_details(
@@ -448,7 +450,7 @@ final class InterviewsController extends AbstractController {
 				'mode'         => null === $mode ? null : sanitize_key( (string) $mode ),
 				'location'     => self::unchanged_or( $location, $interview['location'], 'sanitize_text_field' ),
 				'duration'     => null === $duration ? null : absint( $duration ),
-				'interviewers' => (array) $request->get_param( 'interviewers' ),
+				'interviewers' => null === $interviewers ? null : (array) $interviewers,
 				// Passed through as null when absent so the service can tell
 				// "clear the notes" from "this caller does not manage notes".
 				'notes'        => self::unchanged_or( $request->get_param( 'notes' ), $interview['notes'] ?? '', 'sanitize_textarea_field' ),

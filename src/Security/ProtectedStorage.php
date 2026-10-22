@@ -2054,6 +2054,15 @@ class ProtectedStorage {
 	 * site's own `site-<id>` segment on multisite, as {@see base_dir()} applies
 	 * it, so a lookup never reaches another site's folder.
 	 *
+	 * On the main site of a network, also those roots WITHOUT the segment: a
+	 * single site converted into a network stored its CVs in the root itself
+	 * until the conversion made its folder `site-1`. Only a root carrying the
+	 * storage marker counts, and only single-site storage writes the marker
+	 * into a root (a network writes it into each `site-<id>` folder), so the
+	 * root of a network that never was a single site is never searched.
+	 * Lookups name this site's own stored files, and another site's files sit
+	 * in its own `site-<id>` folder, which a lookup in the root never enters.
+	 *
 	 * Each is used only when {@see usable_previous_dir()} proves it is one of
 	 * this plugin's storage folders. The current folder is never listed here.
 	 * Read and delete only: nothing is ever copied or moved into or out of
@@ -2069,31 +2078,47 @@ class ProtectedStorage {
 	 * {@see previous_dirs()} keyed by where each came from: `default` (this
 	 * site's own uploads folder) and `custom` (the remembered root), each a
 	 * real path or '' when absent, unusable or the current folder itself.
+	 * On the main site of a network, `network_current`, `network_default` and
+	 * `network_custom` are the same roots (the current one included) without
+	 * the `site-<id>` segment: where the site stored its CVs before it became
+	 * a network.
 	 *
-	 * @return array{default: string, custom: string}
+	 * @return array{default: string, custom: string, network_current: string, network_default: string, network_custom: string}
 	 */
 	private function previous_dirs_by_kind() {
 		$dirs = array(
-			'default' => '',
-			'custom'  => '',
+			'default'         => '',
+			'custom'          => '',
+			'network_current' => '',
+			'network_default' => '',
+			'network_custom'  => '',
 		);
 		if ( ! $this->has_valid_location() ) {
 			return $dirs;
 		}
 
-		$state = $this->roots_state();
-		$roots = array(
-			'default' => $this->default_base_dir(),
-			'custom'  => $state['previous'],
-		);
-
 		$segment = $this->site_segment();
+		$state   = $this->roots_state();
+		$roots   = array(
+			'default' => array( $this->default_base_dir(), $segment ),
+			'custom'  => array( $state['previous'], $segment ),
+		);
+		// Only the main site of the main network kept its uploads folder
+		// through the conversion (core gives every other site
+		// `uploads/sites/<id>`), so only it can have CVs in the bare root.
+		if ( '' !== $segment && is_multisite() && is_main_site() && is_main_network() ) {
+			$roots['network_current'] = array( $this->storage_root(), '' );
+			$roots['network_default'] = array( $this->default_base_dir(), '' );
+			$roots['network_custom']  = array( $state['previous'], '' );
+		}
+
 		$current = realpath( (string) $this->base_dir() );
 		foreach ( $roots as $kind => $root ) {
+			list( $root, $tail ) = $root;
 			if ( '' === $root || is_link( untrailingslashit( $root ) ) ) {
 				continue;
 			}
-			$real = $this->usable_previous_dir( untrailingslashit( $root ) . ( '' !== $segment ? '/' . $segment : '' ) );
+			$real = $this->usable_previous_dir( untrailingslashit( $root ) . ( '' !== $tail ? '/' . $tail : '' ) );
 			if ( false !== $real && $real !== $current && ! in_array( $real, $dirs, true ) ) {
 				$dirs[ $kind ] = $real;
 			}
@@ -2283,6 +2308,11 @@ class ProtectedStorage {
 	 *    and the folder (guard files and marker included) only once nothing
 	 *    else is left in it. Anything else is left in place and counted as
 	 *    remaining.
+	 *  - a network's bare storage root, searched on the main site for the CVs
+	 *    it stored before the conversion ({@see previous_dirs()}), is treated
+	 *    the same way, except that the other sites' `site-<id>` folders in it
+	 *    are neither touched nor counted as remaining; while any is there, the
+	 *    root and its guards stay.
 	 *
 	 * Used by the opt-in uninstall purge,
 	 * {@see \Vakanssi\Core\Multisite::delete_site_files()} and
@@ -2327,14 +2357,16 @@ class ProtectedStorage {
 
 		// Checked again before each: a previous folder inside the current one
 		// is gone already, and nothing may have turned it into something unsafe.
-		foreach ( $previous as $folder ) {
+		foreach ( $previous as $kind => $folder ) {
 			if ( '' === $folder || $this->usable_previous_dir( $folder ) !== $folder ) {
 				continue;
 			}
 			if ( null === $known ) {
 				$known = ( new \Vakanssi\Database\Repositories\FileRepository() )->all_paths();
 			}
-			$survivors = array_merge( $survivors, $this->delete_known( $folder, (array) $known ) );
+			// A network root also holds the other sites' `site-<id>` folders.
+			$network_root = 0 === strpos( (string) $kind, 'network_' );
+			$survivors    = array_merge( $survivors, $this->delete_known( $folder, (array) $known, $network_root ) );
 		}
 
 		if ( array() !== $survivors ) {
@@ -2361,14 +2393,22 @@ class ProtectedStorage {
 	 * anything else in it; then, only when nothing but the plugin's own guard
 	 * files is left, those and the folder itself.
 	 *
-	 * @param string             $real  Real path of the folder.
-	 * @param array<int, string> $known Stored file names.
+	 * @param string             $real          Real path of the folder.
+	 * @param array<int, string> $known         Stored file names.
+	 * @param bool               $network_root  Whether the folder is a network's
+	 *                                          storage root: a real folder (not
+	 *                                          a link) named `site-<id>` in it
+	 *                                          is another site's storage, so it
+	 *                                          is left alone and not counted,
+	 *                                          and it keeps the guards and the
+	 *                                          root in place.
 	 * @return array<int, string> Paths that still exist: a named file that
 	 *                            survived its delete, every entry that is not
-	 *                            a named file or a guard, and the folder while
+	 *                            a named file, a guard or (in a network root)
+	 *                            a site's folder, and the folder while
 	 *                            anything is left in it.
 	 */
-	private function delete_known( $real, array $known ) {
+	private function delete_known( $real, array $known, $network_root = false ) {
 		$survivors = array();
 		foreach ( array_unique( array_map( 'basename', array_map( 'strval', $known ) ) ) as $stored ) {
 			$path = '' !== $stored ? $this->resolve_in( $real, $stored ) : false;
@@ -2387,21 +2427,30 @@ class ProtectedStorage {
 
 		$ours   = array();
 		$others = array();
+		$sites  = array();
 		foreach ( $entries as $entry ) {
 			if ( '.' === $entry || '..' === $entry ) {
 				continue;
 			}
+			$path = trailingslashit( $real ) . $entry;
 			// The guards, and a write probe accepts_writes() left behind.
 			if ( in_array( $entry, self::GUARD_FILES, true ) || 1 === preg_match( '/^\.probe-[0-9a-f]{16}\.tmp$/', $entry ) ) {
-				$ours[] = trailingslashit( $real ) . $entry;
+				$ours[] = $path;
+			} elseif ( $network_root && 1 === preg_match( '/^' . preg_quote( self::SITE_PREFIX, '/' ) . '[0-9]+$/', $entry ) && ! is_link( $path ) && is_dir( $path ) ) {
+				$sites[] = $path;
 			} else {
-				$others[] = trailingslashit( $real ) . $entry;
+				$others[] = $path;
 			}
 		}
 		if ( array() !== $others ) {
 			// Not this site's to delete, or not deleted: the guards stay so
 			// whatever is left keeps its protection.
 			return array_values( array_unique( array_merge( $survivors, $others ) ) );
+		}
+		if ( array() !== $sites ) {
+			// Other sites still store here: their folders are theirs to purge,
+			// and the root's guards stay to protect them.
+			return $survivors;
 		}
 
 		foreach ( $ours as $path ) {
@@ -2424,6 +2473,9 @@ class ProtectedStorage {
 	 * unreadable folder is a survivor here, and is named as such, without
 	 * throwing out of an uninstall before its tables are dropped.
 	 *
+	 * When anything survives, the folder keeps its storage marker (not
+	 * counted as a survivor), so a later purge can still prove it is ours.
+	 *
 	 * @param string $real Real path of the folder.
 	 * @return array<int, string> Paths that still exist after the attempt.
 	 */
@@ -2435,8 +2487,16 @@ class ProtectedStorage {
 
 		$survivors = array();
 
+		// The storage marker goes last, and stays while anything else
+		// survived: it is what proves the folder is ours to a later purge,
+		// which refuses an unmarked folder.
+		if ( in_array( self::SENTINEL, $entries, true ) ) {
+			$entries   = array_values( array_diff( $entries, array( self::SENTINEL ) ) );
+			$entries[] = self::SENTINEL;
+		}
+
 		foreach ( $entries as $entry ) {
-			if ( '.' === $entry || '..' === $entry ) {
+			if ( '.' === $entry || '..' === $entry || ( self::SENTINEL === $entry && array() !== $survivors ) ) {
 				continue;
 			}
 			$path = trailingslashit( $real ) . $entry;

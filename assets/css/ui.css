@@ -19,7 +19,10 @@
 	position: fixed;
 	inset-block-end: 16px;
 	inset-inline-end: 16px;
-	z-index: 100000; /* above the admin bar (99999) and any open Modal. */
+	/* One above a Modal's overlay (core: 100000). At an equal z-index the
+	   later element in the DOM wins, so a region created before the drawer
+	   opened sat UNDER its overlay. Below core popovers (1000000). */
+	z-index: 100001;
 	display: flex;
 	flex-direction: column;
 	align-items: flex-end;

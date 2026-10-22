@@ -75,6 +75,42 @@ class CsvImportPage {
 	}
 
 	/**
+	 * The largest CSV the importer accepts, in bytes.
+	 *
+	 * One reader for the upload check and the error message, so the limit the
+	 * message names is the one that refused the file.
+	 *
+	 * @return int
+	 */
+	public static function max_bytes() {
+		return (int) apply_filters( 'vakanssi/csv_import/max_bytes', 5 * MB_IN_BYTES );
+	}
+
+	/**
+	 * The size limit to name in the "too large" message: the smaller of the
+	 * importer's own limit and the largest upload PHP accepts
+	 * (upload_max_filesize and post_max_size). A file over either is refused,
+	 * so the smaller one is the real limit.
+	 *
+	 * Read from PHP directly, not through wp_max_upload_size(): on multisite
+	 * that also applies the network's media upload quota (core's
+	 * upload_size_limit_filter), which this importer never checks.
+	 *
+	 * @return int
+	 */
+	public static function effective_limit() {
+		$limit = self::max_bytes();
+		foreach ( array( 'upload_max_filesize', 'post_max_size' ) as $directive ) {
+			$server = (int) wp_convert_hr_to_bytes( (string) ini_get( $directive ) );
+			if ( $server > 0 ) {
+				$limit = min( $limit, $server );
+			}
+		}
+
+		return $limit;
+	}
+
+	/**
 	 * Hook the admin-post handlers.
 	 *
 	 * No longer registers a visible (or hidden) submenu — the CSV importer is
@@ -206,6 +242,12 @@ class CsvImportPage {
 		if ( ! is_array( $file ) || ! isset( $file['tmp_name'], $file['name'], $file['error'] ) ) {
 			return 'no_file';
 		}
+		// Over PHP's own upload limit (upload_max_filesize, or a form's
+		// MAX_FILE_SIZE) the file never arrives: that is "too large", not a
+		// failed upload.
+		if ( in_array( (int) $file['error'], array( UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE ), true ) ) {
+			return 'too_big';
+		}
 		if ( UPLOAD_ERR_OK !== (int) $file['error'] ) {
 			return 'upload_failed';
 		}
@@ -217,8 +259,12 @@ class CsvImportPage {
 		if ( 'csv' !== strtolower( (string) pathinfo( $name, PATHINFO_EXTENSION ) ) ) {
 			return 'not_csv';
 		}
-		$max = (int) apply_filters( 'vakanssi/csv_import/max_bytes', 5 * MB_IN_BYTES );
-		if ( (int) $file['size'] <= 0 || (int) $file['size'] > $max ) {
+		// A zero-byte file arrives as a normal upload (error 0, size 0); it is
+		// not "too large" and must not be called that.
+		if ( (int) $file['size'] <= 0 ) {
+			return 'empty';
+		}
+		if ( (int) $file['size'] > self::max_bytes() ) {
 			return 'too_big';
 		}
 
@@ -405,7 +451,12 @@ class CsvImportPage {
 			'upload_failed' => __( 'The upload failed. Please try again.', 'vakanssi' ),
 			'not_uploaded'  => __( 'The upload was not valid.', 'vakanssi' ),
 			'not_csv'       => __( 'Please upload a .csv file.', 'vakanssi' ),
-			'too_big'       => __( 'That file is too large.', 'vakanssi' ),
+			'empty'         => __( 'That file is empty.', 'vakanssi' ),
+			'too_big'       => sprintf(
+				/* translators: %s: the size limit, e.g. "5 MB". */
+				__( 'That file is larger than the %s limit.', 'vakanssi' ),
+				size_format( self::effective_limit() )
+			),
 			'not_text'      => __( 'That file is not a text CSV.', 'vakanssi' ),
 			'parse_failed'  => __( 'The CSV could not be read. Check it has a header row and at least one data row.', 'vakanssi' ),
 			'expired'       => __( 'Your upload expired. Please upload the file again.', 'vakanssi' ),
@@ -534,11 +585,21 @@ class CsvImportPage {
 			?>
 			<p class="description">
 				<?php
-				/* translators: %d: number of jobs (an upper bound; rows without a title are skipped). */
-				echo esc_html( sprintf( _n( 'This will create up to %d new job.', 'This will create up to %d new jobs.', count( $rows ), 'vakanssi' ), count( $rows ) ) );
+				// Not "this will create N jobs": which rows become jobs depends on
+				// the mapping still being chosen above, and CsvImportRunner skips
+				// a row with no title, and (skip box ticked) a row matching any
+				// job, including one an earlier row of this file just created.
+				// A truncated file kept only the first max_rows rows, so its row
+				// count is not the file's: say what is read instead, once.
 				if ( ! empty( $stored['truncated'] ) ) {
-					echo ' ' . esc_html__( 'Note: the file was larger than the import limit and was truncated.', 'vakanssi' );
+					/* translators: %d: number of rows the importer reads (the import limit). */
+					echo esc_html( sprintf( _n( 'The file is longer than the import limit, so only its first %d row is read.', 'The file is longer than the import limit, so only its first %d rows are read.', count( $rows ), 'vakanssi' ), count( $rows ) ) );
+				} else {
+					/* translators: %d: number of data rows in the uploaded file. */
+					echo esc_html( sprintf( _n( 'The file has %d row.', 'The file has %d rows.', count( $rows ), 'vakanssi' ), count( $rows ) ) );
 				}
+				echo ' ' . esc_html__( 'Rows with no job title are skipped.', 'vakanssi' );
+				echo ' ' . esc_html__( 'While the skip box is ticked, so is any row that matches a job you already have, including one created earlier in this file.', 'vakanssi' );
 				?>
 			</p>
 			<?php submit_button( __( 'Import jobs', 'vakanssi' ) ); ?>
@@ -586,11 +647,15 @@ class CsvImportPage {
 	 */
 	private function render_run_step( $done, $created, $skipped, $batch_nonce_ok ) {
 		if ( $done ) {
+			// Two sentences, so each count takes its own plural form.
 			echo '<div class="notice notice-success"><p>' . esc_html(
 				sprintf(
-				/* translators: 1: created count, 2: skipped count. */
-					__( 'Import complete: %1$d jobs created, %2$d skipped.', 'vakanssi' ),
-					$created,
+					/* translators: %d: number of jobs created. */
+					_n( 'Import complete: %d job created.', 'Import complete: %d jobs created.', $created, 'vakanssi' ),
+					$created
+				) . ' ' . sprintf(
+					/* translators: %d: number of CSV rows skipped. */
+					_n( '%d row skipped.', '%d rows skipped.', $skipped, 'vakanssi' ),
 					$skipped
 				)
 			) . '</p></div>';
@@ -604,8 +669,8 @@ class CsvImportPage {
 		// batch nonce, clicks; after a real batch the script submits it instead.
 		echo '<p>' . esc_html(
 			sprintf(
-			/* translators: %d: created so far. */
-				__( 'Importing… %d jobs created so far.', 'vakanssi' ),
+				/* translators: %d: number of jobs created so far. */
+				_n( 'Importing… %d job created so far.', 'Importing… %d jobs created so far.', $created, 'vakanssi' ),
 				$created
 			)
 		) . '</p>';

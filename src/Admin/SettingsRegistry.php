@@ -74,6 +74,21 @@ final class SettingsRegistry {
 	}
 
 	/**
+	 * Whether a tab is registered at all, whoever may open it.
+	 *
+	 * {@see tabs()} drops the tabs the current user cannot open, so a tab
+	 * missing from it may still exist; this tells the two apart.
+	 *
+	 * @param string $id Tab id.
+	 * @return bool
+	 */
+	public function has( $id ) {
+		$this->tabs();
+
+		return isset( $this->tabs[ (string) $id ] );
+	}
+
+	/**
 	 * The current user's visible tabs, ordered by priority.
 	 *
 	 * @return array<string, array<string, mixed>>

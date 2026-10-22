@@ -16,6 +16,7 @@ use Vakanssi\Support\ClientIp;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\RateCounter;
 use Vakanssi\Support\Svg;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -353,8 +354,9 @@ class ApplicationForm {
 					$job_post  = get_post( $post_id );
 					$job_title = $job_post ? trim( wp_strip_all_tags( get_the_title( new \WP_Post( (object) array_merge( get_object_vars( $job_post ), array( 'post_password' => '' ) ) ) ) ) ) : '';
 					// Blank when nothing visible is left (a lone &nbsp; or zero-width
-					// space included); the check decodes, the printed title does not.
-					if ( '' === trim( str_replace( array( "\u{00A0}", "\u{200B}", "\u{3000}" ), '', html_entity_decode( $job_title, ENT_QUOTES, 'UTF-8' ) ) ) ) {
+					// space included, {@see VisibleText}); the check decodes, the
+					// printed title does not.
+					if ( ! VisibleText::has_visible( html_entity_decode( $job_title, ENT_QUOTES, 'UTF-8' ) ) ) {
 						$job_title = '';
 					}
 					if ( '' === $job_title ) {

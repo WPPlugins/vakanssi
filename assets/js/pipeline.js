@@ -603,25 +603,42 @@
 
 		// Transient "Moved to <stage>" confirmation. The Board sets
 		// props.movedStageId/Name after a *confirmed* move (so the lost/won
-		// email-confirm path can't flash it early); it auto-clears after 4s.
-		var movedNoticeState = useState( '' );
-		var moved = movedNoticeState[ 0 ];
-		var setMoved = movedNoticeState[ 1 ];
+		// email-confirm path can't flash it early). It is a toast, not a row in
+		// the drawer: a row between the stage bar and the panes pushed both panes
+		// down when it appeared and pulled them back up 4 s later, under the
+		// operator's pointer. The stage bar already shows the new stage as current.
+		var movedToastRef = useRef( null );
 		useEffect( function () {
-			if ( ! props.movedStageId ) {
+			function retire() {
+				if ( movedToastRef.current && movedToastRef.current.dismiss ) {
+					movedToastRef.current.dismiss();
+				}
+				movedToastRef.current = null;
+			}
+			if ( ! props.movedStageId || ! props.movedStageName ) {
 				// Includes the swap case: the host zeroes movedStageId the moment
-				// the drawer opens a different application. Returning without
-				// clearing left the PREVIOUS candidate's "Moved to <stage>" banner
-				// pinned over the new one, with no timer left to retire it.
-				setMoved( '' );
+				// the drawer opens a different application, and the previous
+				// candidate's "Moved to <stage>" must not stay up over the new one.
+				retire();
 				return undefined;
 			}
-			setMoved( props.movedStageName || '' );
-			var timer = setTimeout( function () { setMoved( '' ); }, 4000 );
-			return function () { clearTimeout( timer ); };
+			movedToastRef.current = shared.ui.toast( {
+				id: 'vakanssi-drawer-moved',
+				tone: 'success',
+				message: sprintf( /* translators: %s: destination pipeline stage name. */ __( 'Moved to %s', 'vakanssi' ), props.movedStageName ),
+			} );
+			return undefined;
 			// props.id is in the deps for the rare commit where the id changes while
 			// movedStageId happens to hold the same non-zero value.
-		}, [ props.movedStageId, props.id ] );
+		}, [ props.movedStageId, props.movedStageName, props.id ] );
+		// Closing the drawer retires it too.
+		useEffect( function () {
+			return function () {
+				if ( movedToastRef.current && movedToastRef.current.dismiss ) {
+					movedToastRef.current.dismiss();
+				}
+			};
+		}, [] );
 
 		// The host's latest server-known stage for THIS app (a confirmed move's
 		// response, or a conflict's fresh GET), adopted into the drawer's own
@@ -1169,11 +1186,20 @@
 		// then check whether it actually landed, and fall back to a row above the
 		// body if not.
 		var navSlotRef = useRef( null );
+		// Whether THIS render produced a stepper (set where navRow is built below).
+		var navRenderedRef = useRef( false );
 		var navInHeaderState = useState( true );
 		var navInHeader = navInHeaderState[ 0 ];
 		var setNavInHeader = navInHeaderState[ 1 ];
 		useLayoutEffect( function () {
-			if ( ! navInHeader ) { return; }
+			// Judge only a render that produced a stepper. A drawer opened on a
+			// candidate with no sequence (alone in their column) renders none, and
+			// reading that as "the header dropped it" moved the stepper into the
+			// body for good: the first move out of the column then inserted a row
+			// above the panes and pushed them down, and moving back pulled them up
+			// again. A stepper that WAS rendered but did not mount in the header
+			// (a Modal without headerActions) still falls back to the body row.
+			if ( ! navInHeader || ! navRenderedRef.current ) { return; }
 			var landed = navSlotRef.current && navSlotRef.current.closest
 				&& navSlotRef.current.closest( '.components-modal__header' );
 			if ( ! landed ) { setNavInHeader( false ); }
@@ -1787,11 +1813,6 @@
 				props.drawerConflict
 					? el( shared.ui.Banner, { tone: 'warning', role: 'alert', actions: props.drawerConflict.actions }, props.drawerConflict.message )
 					: null,
-				moved
-					? el( 'div', { className: 'vakanssi-drawer-moved', role: 'status' },
-						sprintf( /* translators: %s: destination pipeline stage name. */ __( 'Moved to %s', 'vakanssi' ), moved )
-					)
-					: null,
 				el( 'div', { className: 'vakanssi-drawer-layout' },
 					rail,
 					// Keying on the edit mode forces the tab set back to Overview
@@ -1921,6 +1942,7 @@
 				navButton( 'next', props.onNext, navLabel( true, props.navNextName ) )
 			)
 			: null;
+		navRenderedRef.current = !! navRow;
 
 		return el(
 			Modal,

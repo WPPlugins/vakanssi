@@ -111,7 +111,7 @@ final class Activator {
 			$base                       = PermalinkBase::first_free();
 			$settings['permalink_base'] = $base;
 			update_option( 'vakanssi_settings', $settings );
-			set_transient( \Vakanssi\Modules\Jobs\PermalinkConflicts::AUTOSELECTED, $base, WEEK_IN_SECONDS );
+			\Vakanssi\Modules\Jobs\PermalinkConflicts::remember_autoselected( $base, PermalinkBase::DEFAULT_BASE, WEEK_IN_SECONDS );
 		}
 
 		// 4. Record install metadata.

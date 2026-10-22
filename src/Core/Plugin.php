@@ -164,8 +164,11 @@ final class Plugin {
 		/**
 		 * Fires once the plugin has finished booting.
 		 *
-		 * The earliest stable hook for extensions to register modules,
-		 * services, or REST routes.
+		 * Every active module has already booted by now, so this is too late
+		 * to register a module: one added here reads as active but its boot()
+		 * never runs. Register modules on `vakanssi/modules/register`, which
+		 * fires inside the module load above; use this hook for services and
+		 * for hooking into the running site.
 		 *
 		 * @param Plugin $plugin The plugin instance.
 		 */

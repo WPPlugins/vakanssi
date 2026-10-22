@@ -30,9 +30,55 @@ final class PermalinkConflicts {
 	const ACTION = 'vakanssi_fix_permalink_base';
 
 	/**
-	 * Transient set by the Activator when it auto-selected a base.
+	 * Transient holding the base Vakanssi moved job URLs to, after the base
+	 * they were on clashed with something else. Set by the Activator (a clash
+	 * on the default base) and by the setup wizard (a clash on the current
+	 * base); read here and by the wizard's Welcome step.
 	 */
 	const AUTOSELECTED = 'vakanssi_permalink_autoselected';
+
+	/**
+	 * Companion transient: the base that clashed. A separate key rather than
+	 * an array in {@see AUTOSELECTED}, because every reader of that one treats
+	 * it as a string. A transient from before this key existed has no
+	 * companion, and the notice then names no base rather than guess one.
+	 */
+	const AUTOSELECTED_FROM = 'vakanssi_permalink_autoselected_from';
+
+	/**
+	 * Record that job URLs moved from a clashing base to a free one.
+	 *
+	 * @param string $chosen  The base job URLs now use.
+	 * @param string $clashed The base that was taken.
+	 * @param int    $ttl     Seconds to keep the message.
+	 * @return void
+	 */
+	public static function remember_autoselected( $chosen, $clashed, $ttl ) {
+		set_transient( self::AUTOSELECTED, (string) $chosen, $ttl );
+		set_transient( self::AUTOSELECTED_FROM, (string) $clashed, $ttl );
+	}
+
+	/**
+	 * Drop the "we moved your job URLs" message once it has been shown.
+	 *
+	 * @return void
+	 */
+	public static function forget_autoselected() {
+		delete_transient( self::AUTOSELECTED );
+		delete_transient( self::AUTOSELECTED_FROM );
+	}
+
+	/**
+	 * The base that clashed before the last automatic move, or '' when not
+	 * recorded (a transient written by an older version).
+	 *
+	 * @return string
+	 */
+	public static function autoselected_from() {
+		$from = get_transient( self::AUTOSELECTED_FROM );
+
+		return is_string( $from ) ? sanitize_title( $from ) : '';
+	}
 
 	/**
 	 * Hook registration.
@@ -55,18 +101,41 @@ final class PermalinkConflicts {
 			return;
 		}
 
-		// One-time confirmation after activation auto-picked a free base.
+		// One-time confirmation after an automatic move to a free base.
 		$autoselected = get_transient( self::AUTOSELECTED );
 		if ( is_string( $autoselected ) && '' !== $autoselected ) {
-			delete_transient( self::AUTOSELECTED );
+			$from = self::autoselected_from();
+			self::forget_autoselected();
+			// Name the base that actually clashed (activation: the default;
+			// the wizard: whatever the site was on), and look again at what
+			// holds it now.
+			$held_by = '' === $from ? '' : self::describe( PermalinkBase::conflicts( $from ) );
+			if ( '' === $from ) {
+				$reason = sprintf(
+					/* translators: %s: chosen URL base. */
+					__( 'Vakanssi set your job URLs to /%s/ because the URL base they used before was taken by something else on this site.', 'vakanssi' ),
+					$autoselected
+				);
+			} elseif ( '' === $held_by ) {
+				$reason = sprintf(
+					/* translators: 1: chosen URL base, 2: the URL base that was taken. */
+					__( 'Vakanssi set your job URLs to /%1$s/ because something else on this site was using /%2$s/.', 'vakanssi' ),
+					$autoselected,
+					$from
+				);
+			} else {
+				$reason = sprintf(
+					/* translators: 1: chosen URL base, 2: the URL base that was taken, 3: what uses it, e.g. the page “Jobs”. */
+					__( 'Vakanssi set your job URLs to /%1$s/ because /%2$s/ is already used by %3$s.', 'vakanssi' ),
+					$autoselected,
+					$from,
+					$held_by
+				);
+			}
 			printf(
-				'<div class="notice notice-info is-dismissible"><p>%s</p></div>',
-				sprintf(
-					/* translators: 1: chosen URL base, 2: default URL base. */
-					esc_html__( 'Vakanssi set your job URLs to /%1$s/ because another plugin already uses /%2$s/. You can change this under Hiring → Settings.', 'vakanssi' ),
-					esc_html( $autoselected ),
-					esc_html( PermalinkBase::DEFAULT_BASE )
-				)
+				'<div class="notice notice-info is-dismissible"><p>%s %s</p></div>',
+				esc_html( $reason ),
+				esc_html__( 'You can change this under Hiring → Settings.', 'vakanssi' )
 			);
 		}
 
@@ -91,7 +160,6 @@ final class PermalinkConflicts {
 
 		$base      = PermalinkBase::base();
 		$free_base = PermalinkBase::first_free();
-		$labels    = implode( ', ', wp_list_pluck( $conflicts, 'label' ) );
 		$fix_url   = wp_nonce_url( admin_url( 'admin-post.php?action=' . self::ACTION ), self::ACTION );
 
 		?>
@@ -99,11 +167,13 @@ final class PermalinkConflicts {
 			<p>
 				<strong><?php esc_html_e( 'Vakanssi: your job links are broken.', 'vakanssi' ); ?></strong>
 				<?php
-				printf(
-					/* translators: 1: conflicting plugin/page label(s), 2: URL base. */
-					esc_html__( 'The “%1$s” plugin also uses the /%2$s/ URL base, so Vakanssi job pages return 404.', 'vakanssi' ),
-					esc_html( $labels ),
-					esc_html( $base )
+				echo esc_html(
+					sprintf(
+						/* translators: 1: what uses the base, e.g. the page “Jobs”, 2: URL base. */
+						__( 'The /%2$s/ URL base is already used by %1$s, so Vakanssi job pages return 404.', 'vakanssi' ),
+						self::describe( $conflicts ),
+						$base
+					)
 				);
 				?>
 			</p>
@@ -167,6 +237,40 @@ final class PermalinkConflicts {
 	}
 
 	/**
+	 * Name each foreign claim for what it is: a page, a post type or a
+	 * taxonomy (see {@see PermalinkBase::conflicts()}), never "a plugin".
+	 *
+	 * @param array<int, array{type: string, id: string, label: string}> $conflicts Claims.
+	 * Plain text: callers escape it for the place they print it.
+	 *
+	 * @return string A translated list such as: the page “Jobs” and the “Jobs” post type. Empty for no claims.
+	 */
+	public static function describe( array $conflicts ) {
+		$names = array();
+		foreach ( $conflicts as $conflict ) {
+			$label = isset( $conflict['label'] ) ? trim( (string) $conflict['label'] ) : '';
+			if ( '' === $label ) {
+				// A page saved without a title: the same placeholder the job
+				// screens use, not a pair of empty quotes.
+				$label = __( '(no title)', 'vakanssi' );
+			}
+			$type = isset( $conflict['type'] ) ? (string) $conflict['type'] : '';
+			if ( 'page' === $type ) {
+				/* translators: %s: page title. */
+				$names[] = sprintf( __( 'the page “%s”', 'vakanssi' ), $label );
+			} elseif ( 'taxonomy' === $type ) {
+				/* translators: %s: taxonomy name, e.g. “Job Categories”. */
+				$names[] = sprintf( __( 'the “%s” taxonomy', 'vakanssi' ), $label );
+			} else {
+				/* translators: %s: post type name, e.g. “Jobs”. */
+				$names[] = sprintf( __( 'the “%s” post type', 'vakanssi' ), $label );
+			}
+		}
+
+		return array() === $names ? '' : wp_sprintf( '%l', $names );
+	}
+
+	/**
 	 * Register the Site Health direct test.
 	 *
 	 * @param array<string, array<string, mixed>> $tests Site Health tests.
@@ -212,15 +316,15 @@ final class PermalinkConflicts {
 		}
 
 		return array(
-			'label'       => __( 'Vakanssi job URLs conflict with another plugin', 'vakanssi' ),
+			'label'       => __( 'Vakanssi job URLs are not unique', 'vakanssi' ),
 			'status'      => 'critical',
 			'badge'       => $badge,
 			'description' => sprintf(
 				'<p>%s</p>',
 				sprintf(
-					/* translators: 1: conflicting label(s), 2: URL base. */
-					esc_html__( '“%1$s” also uses the /%2$s/ URL base, so Vakanssi job pages return 404. Change the job URL base in Hiring → Settings.', 'vakanssi' ),
-					esc_html( implode( ', ', wp_list_pluck( $conflicts, 'label' ) ) ),
+					/* translators: 1: what uses the base, e.g. the page “Jobs”, 2: URL base. */
+					esc_html__( 'The /%2$s/ URL base is already used by %1$s, so Vakanssi job pages return 404. Change the job URL base in Hiring → Settings.', 'vakanssi' ),
+					esc_html( self::describe( $conflicts ) ),
 					esc_html( $base )
 				)
 			),

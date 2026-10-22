@@ -9,6 +9,7 @@ namespace Vakanssi\Modules\Notes;
 
 use Vakanssi\Database\Repositories\NoteRepository;
 use Vakanssi\Audit\AuditLogger;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -47,7 +48,8 @@ final class NotesService {
 	 */
 	public function post_note( $application_id, $author_id, $body, $raw_mentions = array() ) {
 		$body = trim( (string) $body );
-		if ( '' === $body ) {
+		// A value with no visible character counts as blank, see VisibleText.
+		if ( ! VisibleText::has_visible( $body ) ) {
 			return new \WP_Error( 'vakanssi_empty_note', __( 'The note is empty.', 'vakanssi' ) );
 		}
 
@@ -147,7 +149,10 @@ final class NotesService {
 		}
 
 		$body = trim( (string) $body );
-		if ( '' === $body ) {
+		// A body with no visible character is empty, unless it is the body the
+		// note already has (stored before 1.2.3): a save that changes only the
+		// mentions must not be refused.
+		if ( '' === $body || ( ! VisibleText::has_visible( $body ) && trim( (string) $note['body'] ) !== $body ) ) {
 			return new \WP_Error( 'vakanssi_empty_note', __( 'The note is empty.', 'vakanssi' ), array( 'status' => 400 ) );
 		}
 

@@ -14,6 +14,7 @@ use Vakanssi\Modules\Email\EmailTemplates;
 use Vakanssi\Modules\Email\Mailer;
 use Vakanssi\Modules\Pipeline\InboxPage;
 use Vakanssi\Support\PlainText;
+use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -135,8 +136,9 @@ final class InterviewService {
 				'interviewers'    => (string) wp_json_encode( $interviewer ),
 				// `??` is not enough: the REST controller always SETS `title`, to ''
 				// when the field was left blank, so the key exists and the default
-				// never fired — leaving the invite with no name of its own.
-				'title'           => '' !== trim( (string) ( $input['title'] ?? '' ) )
+				// never fired — leaving the invite with no name of its own. Blank
+				// is "no visible character", so a no-break space is blank too.
+				'title'           => VisibleText::has_visible( (string) ( $input['title'] ?? '' ) )
 					? (string) $input['title']
 					: __( 'Interview', 'vakanssi' ),
 				'stage_id'        => (int) ( $input['stage_id'] ?? 0 ),
@@ -423,6 +425,9 @@ final class InterviewService {
 	 * for their own copy ({@see send_removal_cancels()}). A canceled or
 	 * completed interview is rejected as a `vakanssi_conflict` (409).
 	 *
+	 * A field missing from $input, or null, keeps its stored value; an empty
+	 * `interviewers` array removes every interviewer.
+	 *
 	 * The transition is a compare-and-swap UPDATE
 	 * ({@see InterviewRepository::update_details_scheduled()}) keyed on the row
 	 * still being in the status this call read, with the SEQUENCE bump happening
@@ -456,15 +461,36 @@ final class InterviewService {
 			return new \WP_Error( 'vakanssi_conflict', __( 'This interview is no longer in a state that can be edited.', 'vakanssi' ), array( 'status' => 409 ) );
 		}
 
-		$interviewers = array_values( array_unique( array_map( 'intval', (array) ( $input['interviewers'] ?? array() ) ) ) );
-		$rejected     = $this->rejected_interviewer_error( $interviewers );
-		if ( $rejected ) {
-			return $rejected;
+		// Who this edit takes off the interview is computed against the list
+		// just read. The UPDATE below is keyed on that same stored list, so the
+		// set cannot go stale between here and the write.
+		$stored_ids = array_map( 'intval', (array) json_decode( (string) $interview['interviewers'], true ) );
+
+		// A field that is absent (or null) keeps its stored value, for every
+		// field: an API client that only changes the title must not empty the
+		// interviewer list, which would mail each of them a cancellation. An
+		// empty array is a real "no interviewers". Only a sent list is checked
+		// against the roster; a kept one was checked when it was stored, and
+		// attendees() checks the roster again before anything is mailed.
+		if ( isset( $input['interviewers'] ) ) {
+			$interviewers = array_values( array_unique( array_map( 'intval', (array) $input['interviewers'] ) ) );
+			$rejected     = $this->rejected_interviewer_error( $interviewers );
+			if ( $rejected ) {
+				return $rejected;
+			}
+		} else {
+			$interviewers = array_values( array_unique( $stored_ids ) );
 		}
 
-		$title    = (string) ( $input['title'] ?? $interview['title'] );
+		$title = (string) ( $input['title'] ?? $interview['title'] );
+		// A sent title with no visible character is stored as a blank one is,
+		// so the emails and calendar entry fall back to the job's name. A
+		// title stored before 1.2.3 and sent back unchanged is left as it is.
+		if ( isset( $input['title'] ) && $title !== (string) $interview['title'] && ! VisibleText::has_visible( $title ) ) {
+			$title = '';
+		}
 		$mode     = $this->clean_mode( $input['mode'] ?? $interview['mode'] );
-		$location = (string) ( $input['location'] ?? '' );
+		$location = (string) ( $input['location'] ?? $interview['location'] );
 		// A length that was not sent, or that equals the stored one (the edit form
 		// sends the current length on every save), keeps the stored one exactly,
 		// even one above today's maximum saved before it existed: editing the
@@ -479,20 +505,8 @@ final class InterviewService {
 		} else {
 			$duration = (int) $interview['duration'];
 		}
-		// `??` against the stored value, not '': an edit form that does not send
-		// the field at all (an older island, or an API client that only wants to
-		// change the location) must not silently erase the notes. `location`
-		// above defaults to '' because the form always sends it; `notes` is
-		// newer, so a payload without it means "leave them alone".
-		$notes = array_key_exists( 'notes', $input ) && null !== $input['notes']
-			? (string) $input['notes']
-			: (string) $interview['notes'];
-
-		// Who this edit takes off the interview, from the list just read. The
-		// UPDATE below is keyed on that same stored list, so the set cannot go
-		// stale between here and the write.
-		$stored_ids = array_map( 'intval', (array) json_decode( (string) $interview['interviewers'], true ) );
-		$removed    = array_values( array_diff( array_unique( $stored_ids ), $interviewers ) );
+		$notes   = (string) ( $input['notes'] ?? $interview['notes'] );
+		$removed = array_values( array_diff( array_unique( $stored_ids ), $interviewers ) );
 
 		$affected = $this->repo->update_details_scheduled( $interview_id, $title, $mode, $location, $duration, (string) wp_json_encode( $interviewers ), $notes, $status, (string) $interview['interviewers'] );
 		if ( 1 !== $affected ) {

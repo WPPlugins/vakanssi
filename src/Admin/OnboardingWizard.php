@@ -454,7 +454,7 @@ final class OnboardingWizard {
 
 		$this->save_brand_color( $input );
 
-		delete_transient( PermalinkConflicts::AUTOSELECTED );
+		PermalinkConflicts::forget_autoselected();
 
 		$this->resolve_base_conflict();
 
@@ -523,9 +523,10 @@ final class OnboardingWizard {
 			return;
 		}
 
+		$clashed = PermalinkBase::base();
 		Admin::update_settings_raw( array( 'permalink_base' => $free ) );
 		vakanssi_update_option( 'flush_rewrites', '1' );
-		set_transient( PermalinkConflicts::AUTOSELECTED, $free, DAY_IN_SECONDS );
+		PermalinkConflicts::remember_autoselected( $free, $clashed, DAY_IN_SECONDS );
 	}
 
 	/**
@@ -1460,7 +1461,7 @@ final class OnboardingWizard {
 		// The wizard has delivered these messages itself (the Welcome scan and
 		// the receipt), so they must not come back as dashboard notices a
 		// second later.
-		delete_transient( PermalinkConflicts::AUTOSELECTED );
+		PermalinkConflicts::forget_autoselected();
 
 		if ( $this->import_step_available() && array() === $this->finished_imports()
 			&& class_exists( \Vakanssi\Modules\Import\ImportPage::class ) && get_current_user_id() > 0 ) {
@@ -1892,9 +1893,9 @@ final class OnboardingWizard {
 				<p class="hp-field-error" role="alert">
 					<?php
 					printf(
-						/* translators: %s: conflicting plugin/page label(s). */
-						esc_html__( '“%s” also uses this URL base, so job links currently 404. Pick a different base under Settings → Job URLs.', 'vakanssi' ),
-						esc_html( implode( ', ', wp_list_pluck( $conflicts, 'label' ) ) )
+						/* translators: %s: what uses the base, e.g. the page “Jobs”. */
+						esc_html__( 'This URL base is already used by %s, so job links currently 404. Pick a different base under Settings → Job URLs.', 'vakanssi' ),
+						esc_html( PermalinkConflicts::describe( $conflicts ) )
 					);
 					?>
 				</p>
@@ -1909,11 +1910,11 @@ final class OnboardingWizard {
 					<p>
 						<?php
 						printf(
-							/* translators: 1: URL base the wizard will switch to, 2: current URL base, 3: conflicting plugin/page label(s). */
-							esc_html__( 'Job links will use /%1$s/ instead of /%2$s/, which %3$s already uses on this site. Change it any time under Settings → Job URLs.', 'vakanssi' ),
+							/* translators: 1: URL base the wizard will switch to, 2: current URL base, 3: what uses it, e.g. the page “Jobs”. */
+							esc_html__( 'Job links will use /%1$s/ instead of /%2$s/, which is already used by %3$s. Change it any time under Settings → Job URLs.', 'vakanssi' ),
 							esc_html( $free ),
 							esc_html( $base ),
-							esc_html( implode( ', ', wp_list_pluck( $conflicts, 'label' ) ) )
+							esc_html( PermalinkConflicts::describe( $conflicts ) )
 						);
 						?>
 					</p>
@@ -2381,7 +2382,15 @@ final class OnboardingWizard {
 					__( 'Job pages will live under /%s/', 'vakanssi' ),
 					$autobase
 				),
-				'text'  => __( 'The usual /jobs/ address is taken on this site. Change it anytime under Settings → Job URLs.', 'vakanssi' ),
+				// Name the base that clashed: activation records /jobs/, a
+				// wizard move records the base the site was on.
+				'text'  => '' === PermalinkConflicts::autoselected_from()
+					? __( 'The address job pages used before is taken on this site. Change it anytime under Settings → Job URLs.', 'vakanssi' )
+					: sprintf(
+						/* translators: %s: the URL base that was taken, e.g. jobs. */
+						__( 'The /%s/ address is taken on this site. Change it anytime under Settings → Job URLs.', 'vakanssi' ),
+						PermalinkConflicts::autoselected_from()
+					),
 				'tag'   => __( 'Heads-up', 'vakanssi' ),
 				'tone'  => 'amber',
 			);

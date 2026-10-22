@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.2
+Stable tag: 1.2.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -111,8 +111,13 @@ so the two stay in step.
 
 Yes, activated per site or network-wide. Each site keeps its own jobs, candidates, CVs and
 settings (data is never shared between sites), and each site chooses independently whether
-deleting the plugin also deletes its hiring data. When Vakanssi is network-activated, deleting
-a site removes that site's Vakanssi data with it. There is no network-level configuration screen; settings are per site.
+deleting the plugin also deletes its hiring data. There is no network-level configuration screen; settings are per site.
+
+Network activation is the recommended setup: deleting a site then removes that site's Vakanssi
+data with it. With per-site activation, a site deleted where Vakanssi is not active keeps its
+Vakanssi tables, and its CVs when they are in a custom storage folder, until you remove them by
+hand. A single site turned into a network keeps finding the CVs it stored before, and Site Health
+names the folder to move them from.
 
 = Does it work on Nginx? =
 
@@ -217,6 +222,20 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.3 =
+* Fixed: moving a candidate in the drawer no longer makes the drawer jump. The confirmation is a short message in the corner, and the previous/next arrows stay in the drawer's title bar.
+* Fixed: on a site turned into a multisite network, the main site keeps finding, exporting and deleting the CVs it stored before the change, and uninstalling with "Delete all data" removes them.
+* Fixed: deleting a site in a network no longer logs database errors, and also removes its CVs from a previous storage folder.
+* Fixed: a data removal that could not delete every CV can be run again to finish the job.
+* Changed: on multisite, network activation is the recommended setup. With per-site activation, a site deleted where Vakanssi is not active keeps its Vakanssi data until removed by hand.
+* Fixed: two quick clicks on "Add to menu" in the setup wizard add the careers page once.
+* Fixed: an interview update sent through the REST API without a list of interviewers keeps them, instead of removing everyone and emailing them a cancellation.
+* Fixed: applicant names, notes and interview titles made only of invisible characters, such as a non-breaking space, are treated as blank. Data you already saved is not changed.
+* Fixed: the CSV job import says when a file is empty or too large (and names the limit), counts "1 job" correctly, and no longer promises a new job for every row.
+* Fixed: a link to a settings or Tools tab that is not there says why, and names the feature that would bring it back.
+* Fixed: when another page, post type or taxonomy uses your job address, the notice names it instead of calling it a plugin.
+* Fixed: email help says the company name is set in Settings > General, and the Apply button help names the shortcode option that can override it.
+
 = 1.2.2 =
 * Fixed: a completed interview can no longer be cancelled, so nobody is told that a meeting which took place was called off.
 * Fixed: an interviewer you remove from an interview gets a calendar cancellation for their copy. Everyone else gets one update, as before.
@@ -236,11 +255,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: the Applications page no longer logs a permission error for recruiters on every load.
 * Added: the setup wizard's last screen says whether your home page links to the careers page, and on classic themes can add it to your header menu.
 * Changed: the brand colour is now in Settings > General, next to your company name and logo. It also works with the Email module off.
-
-= 1.2.0 =
-* Fixed: sample data from the setup wizard is now seen only by signed-in staff. It never appears on the careers page, in search or in Google for Jobs, and sample jobs take no applications. Removing sample data keeps any sample job a real person applied to, and the Applications board no longer hides applications when no job is published.
-* Fixed: on classic themes such as Twenty Twenty-One, job descriptions keep their paragraph, list and heading spacing, and the Apply button and filter chips keep your brand colour.
-* Changed: after applying, candidates see a confirmation with what happens next instead of an empty form.
-* Fixed: jobs written in the block editor no longer send editor comments to Google for Jobs, and a job without a title is no longer marked eligible or published there. The job editor's readiness checklist now updates as you type and publish, and an untitled job reads "(no title)" on staff screens and in exports.
-* Fixed: on the apply form, a "too long" refusal no longer uses up the hourly limit, a long cover letter (Hebrew and emoji included) is kept whole after an error, a letter at the length limit with line breaks is no longer refused, and a job that has closed no longer says the answers were kept.
 

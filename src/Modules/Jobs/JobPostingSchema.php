@@ -242,7 +242,7 @@ class JobPostingSchema {
 			'sameAs' => home_url( '/' ),
 		);
 
-		// Prefer the Settings → Company logo; keep the site icon as fallback.
+		// Prefer the company logo (Settings → General); keep the site icon as fallback.
 		$logo_id = absint( vakanssi_setting( 'company_logo_id', 0 ) );
 		$logo    = $logo_id ? (string) wp_get_attachment_image_url( $logo_id, 'full' ) : '';
 		if ( '' === $logo ) {

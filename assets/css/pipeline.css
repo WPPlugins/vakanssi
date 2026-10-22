@@ -498,18 +498,6 @@
 	50% { box-shadow: 0 0 0 5px rgba( 26, 127, 55, 0.28 ); }
 }
 
-/* Inline "Moved to <stage>" confirmation in the drawer (role=status). */
-.vakanssi-drawer-moved {
-	margin-block-start: 8px;
-	padding: 6px 10px;
-	border-radius: var(--vakanssi-radius, 6px);
-	background: #eef7f0;
-	background: color-mix( in srgb, var(--vakanssi-success, #1a7f37) 10%, var(--vakanssi-surface, #fff) );
-	color: var(--vakanssi-success, #1a7f37);
-	font-weight: 600;
-	font-size: 13px;
-}
-
 /* Candidate initials monogram (avatar fallback) — shared by cards + list rows.
    Its bg/fg come inline from the server (per-candidate colour). */
 .vakanssi-monogram {
@@ -798,7 +786,7 @@ body.rtl .vakanssi-drawer-nav-chev {
 }
 
 /* A stale-move conflict banner (vakanssi.ui.Banner) sits right under the
-   stage bar — the same top gap as the "Moved to <stage>" confirmation below,
+   stage bar, with an 8px top gap,
    scoped to this exact placement so the shared, placement-agnostic
    .vakanssi-banner rule in ui.css stays margin-free for its other call sites
    (e.g. the details-form conflict banner). */
