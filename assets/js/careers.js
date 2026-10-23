@@ -97,6 +97,18 @@
 		var extraComplete = false; // every other page arrived (nav can stay hidden while filtering)
 		var slots = []; // rows per page, in page order; this page's slot holds the server-rendered rows
 
+		// Every team a row is listed under: its own teams and their parent
+		// teams, as the server's `department` attribute matches them. A row
+		// rebuilt by a listing_row filter may carry only the older single
+		// data-hp-dept; match that alone then.
+		function rowTeams( row ) {
+			var teams = row.getAttribute( 'data-hp-depts' );
+			if ( null === teams ) {
+				teams = row.getAttribute( 'data-hp-dept' ) || '';
+			}
+			return teams.split( /\s+/ );
+		}
+
 		function filtering() {
 			return !! ( state.q || state.dept || state.remote );
 		}
@@ -236,7 +248,7 @@
 				if ( ! active && row.hasAttribute( 'data-hp-extra' ) ) {
 					ok = false;
 				}
-				if ( ok && state.dept && row.getAttribute( 'data-hp-dept' ) !== state.dept ) {
+				if ( ok && state.dept && rowTeams( row ).indexOf( state.dept ) < 0 ) {
 					ok = false;
 				}
 				if ( ok && state.remote && '1' !== row.getAttribute( 'data-hp-remote' ) ) {

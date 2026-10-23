@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Import\Sources;
 use Vakanssi\Modules\Import\ImportLog;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobTaxonomies;
+use Vakanssi\Modules\Jobs\TermNames;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -158,8 +159,8 @@ class WpJobManagerSource extends AbstractSource {
 			);
 		}
 
-		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_CATEGORY ), JobTaxonomies::DEPARTMENT );
-		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_REGION ), JobTaxonomies::LOCATION );
+		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_CATEGORY ), JobTaxonomies::DEPARTMENT, $log );
+		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_REGION ), JobTaxonomies::LOCATION, $log );
 		$this->assign_employment_types( $new_id, $this->source_term_names( $post->ID, self::TAX_TYPE ), (int) $post->ID, $log );
 
 		$this->map_job_meta( $post, $new_id, $log );
@@ -182,12 +183,17 @@ class WpJobManagerSource extends AbstractSource {
 	private function map_job_meta( \WP_Post $post, $new_id, ImportLog $log ) {
 		$location = sanitize_text_field( (string) get_post_meta( $post->ID, '_job_location', true ) );
 		if ( '' !== $location ) {
-			update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, $location );
+			// update_post_meta() unslashes; slashed so a backslash survives. A
+			// location that cannot be a term ("—") is not shown either; the
+			// log line comes from assign_terms() below.
+			if ( '' !== TermNames::usable( $location ) ) {
+				update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, wp_slash( $location ) );
+			}
 			// Core WP Job Manager has no location taxonomy (Regions is an add-on),
 			// so the free-text `_job_location` is the only structured location we
 			// get — also map it to the Vakanssi location taxonomy so location
 			// filtering works, not just the display label.
-			$this->assign_terms( $new_id, array( $location ), JobTaxonomies::LOCATION );
+			$this->assign_terms( $new_id, array( $location ), JobTaxonomies::LOCATION, $log );
 		}
 
 		$regions = $this->source_term_names( $post->ID, self::TAX_REGION );

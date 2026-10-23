@@ -163,14 +163,16 @@ class SimpleJobBoardSource extends AbstractSource {
 			return 0;
 		}
 
-		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_CATEGORY ), JobTaxonomies::DEPARTMENT );
+		$this->assign_terms( $new_id, $this->source_term_names( $post->ID, self::TAX_CATEGORY ), JobTaxonomies::DEPARTMENT, $log );
 		$locations = $this->source_term_names( $post->ID, self::TAX_LOCATION );
-		$this->assign_terms( $new_id, $locations, JobTaxonomies::LOCATION );
+		$this->assign_terms( $new_id, $locations, JobTaxonomies::LOCATION, $log );
 		// The single-job page and the JobPosting schema read the location from
 		// the display-label meta (locality falls back to it) — a term-only
-		// import left the job with no visible location. First term wins.
-		if ( isset( $locations[0] ) && '' !== $locations[0] ) {
-			update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, $locations[0] );
+		// import left the job with no visible location. The first name that
+		// could be a term wins; update_post_meta() unslashes, so it is slashed.
+		$label = self::first_usable_name( $locations );
+		if ( '' !== $label ) {
+			update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, wp_slash( $label ) );
 		}
 		$this->map_country( $new_id, $locations, $log );
 		$this->assign_employment_types( $new_id, $this->source_term_names( $post->ID, self::TAX_TYPE ), (int) $post->ID, $log );

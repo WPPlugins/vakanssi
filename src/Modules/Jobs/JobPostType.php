@@ -44,6 +44,108 @@ class JobPostType {
 		// front end — the single-job page renders the title via the theme/core
 		// block, which we do not control. Belt-and-braces with output escaping.
 		add_filter( 'wp_insert_post_data', array( $this, 'enforce_plain_title' ) );
+		// Job wording for the notices after a save (classic editor) and after
+		// a bulk action on All Jobs; core otherwise says "Post updated.".
+		add_filter( 'post_updated_messages', array( $this, 'updated_messages' ) );
+		add_filter( 'bulk_post_updated_messages', array( $this, 'bulk_updated_messages' ), 10, 2 );
+	}
+
+	/**
+	 * The notices shown after saving a job in the classic editor.
+	 *
+	 * Mirrors core's own post messages (wp-admin/edit-form-advanced.php) with
+	 * "Job". The block editor reads the item_* labels instead
+	 * ({@see self::register_post_type()}). Message 5 (a revision restored)
+	 * appears only when core has one for posts, which it builds from the
+	 * request; the revision's date is left out rather than read again here.
+	 *
+	 * @param array<string, array<int, string|false>> $messages Messages per post type.
+	 * @return array<string, array<int, string|false>>
+	 */
+	public function updated_messages( $messages ) {
+		if ( ! is_array( $messages ) ) {
+			return $messages;
+		}
+		$post = get_post();
+		if ( ! $post instanceof \WP_Post || self::POST_TYPE !== $post->post_type ) {
+			return $messages;
+		}
+
+		$view      = '';
+		$preview   = '';
+		$scheduled = '';
+		if ( is_post_type_viewable( self::POST_TYPE ) ) {
+			$permalink = (string) get_permalink( $post );
+			$view      = sprintf( ' <a href="%1$s">%2$s</a>', esc_url( $permalink ), esc_html__( 'View job', 'vakanssi' ) );
+			$preview   = sprintf( ' <a target="_blank" href="%1$s">%2$s</a>', esc_url( (string) get_preview_post_link( $post ) ), esc_html__( 'Preview job', 'vakanssi' ) );
+			$scheduled = sprintf( ' <a target="_blank" href="%1$s">%2$s</a>', esc_url( $permalink ), esc_html__( 'Preview job', 'vakanssi' ) );
+		}
+		$when = sprintf(
+			/* translators: 1: date, 2: time. */
+			__( '%1$s at %2$s', 'vakanssi' ),
+			get_the_date( '', $post ),
+			get_the_time( '', $post )
+		);
+
+		$restored = isset( $messages['post'][5] ) && false !== $messages['post'][5];
+
+		$messages[ self::POST_TYPE ] = array(
+			0  => '',
+			1  => esc_html__( 'Job updated.', 'vakanssi' ) . $view,
+			2  => esc_html__( 'Custom field updated.', 'vakanssi' ),
+			3  => esc_html__( 'Custom field deleted.', 'vakanssi' ),
+			4  => esc_html__( 'Job updated.', 'vakanssi' ),
+			5  => $restored ? esc_html__( 'Job restored from a revision.', 'vakanssi' ) : false,
+			6  => esc_html__( 'Job published.', 'vakanssi' ) . $view,
+			7  => esc_html__( 'Job saved.', 'vakanssi' ),
+			8  => esc_html__( 'Job submitted.', 'vakanssi' ) . $preview,
+			/* translators: %s: date and time the job is scheduled to publish. */
+			9  => sprintf( esc_html__( 'Job scheduled for: %s.', 'vakanssi' ), '<strong>' . esc_html( $when ) . '</strong>' ) . $scheduled,
+			10 => esc_html__( 'Job draft updated.', 'vakanssi' ) . $preview,
+		);
+
+		return $messages;
+	}
+
+	/**
+	 * The notices shown on All Jobs after a bulk action.
+	 *
+	 * Core prints these (after one sprintf() of the count), so they are
+	 * escaped here, as the save messages above are.
+	 *
+	 * @param array<string, array<string, string>> $messages Messages per post type.
+	 * @param array<string, int>                   $counts   Items affected per action.
+	 * @return array<string, array<string, string>>
+	 */
+	public function bulk_updated_messages( $messages, $counts ) {
+		if ( ! is_array( $messages ) ) {
+			return $messages;
+		}
+		$counts = wp_parse_args(
+			is_array( $counts ) ? $counts : array(),
+			array(
+				'updated'   => 0,
+				'locked'    => 0,
+				'deleted'   => 0,
+				'trashed'   => 0,
+				'untrashed' => 0,
+			)
+		);
+
+		$messages[ self::POST_TYPE ] = array(
+			/* translators: %s: number of jobs. */
+			'updated'   => esc_html( _n( '%s job updated.', '%s jobs updated.', (int) $counts['updated'], 'vakanssi' ) ),
+			/* translators: %s: number of jobs. */
+			'locked'    => esc_html( _n( '%s job not updated, somebody is editing it.', '%s jobs not updated, somebody is editing them.', (int) $counts['locked'], 'vakanssi' ) ),
+			/* translators: %s: number of jobs. */
+			'deleted'   => esc_html( _n( '%s job permanently deleted.', '%s jobs permanently deleted.', (int) $counts['deleted'], 'vakanssi' ) ),
+			/* translators: %s: number of jobs. */
+			'trashed'   => esc_html( _n( '%s job moved to the Trash.', '%s jobs moved to the Trash.', (int) $counts['trashed'], 'vakanssi' ) ),
+			/* translators: %s: number of jobs. */
+			'untrashed' => esc_html( _n( '%s job restored from the Trash.', '%s jobs restored from the Trash.', (int) $counts['untrashed'], 'vakanssi' ) ),
+		);
+
+		return $messages;
 	}
 
 	/**
@@ -117,18 +219,35 @@ class JobPostType {
 	 */
 	public function register_post_type() {
 		$labels = array(
-			'name'               => _x( 'Jobs', 'post type general name', 'vakanssi' ),
-			'singular_name'      => _x( 'Job', 'post type singular name', 'vakanssi' ),
-			'menu_name'          => _x( 'Jobs', 'admin menu', 'vakanssi' ),
-			'add_new'            => __( 'Add New', 'vakanssi' ),
-			'add_new_item'       => __( 'Add New Job', 'vakanssi' ),
-			'edit_item'          => __( 'Edit Job', 'vakanssi' ),
-			'new_item'           => __( 'New Job', 'vakanssi' ),
-			'view_item'          => __( 'View Job', 'vakanssi' ),
-			'search_items'       => __( 'Search Jobs', 'vakanssi' ),
-			'not_found'          => __( 'No jobs found', 'vakanssi' ),
-			'not_found_in_trash' => __( 'No jobs found in Trash', 'vakanssi' ),
-			'all_items'          => __( 'All Jobs', 'vakanssi' ),
+			'name'                     => _x( 'Jobs', 'post type general name', 'vakanssi' ),
+			'singular_name'            => _x( 'Job', 'post type singular name', 'vakanssi' ),
+			'menu_name'                => _x( 'Jobs', 'admin menu', 'vakanssi' ),
+			'add_new'                  => __( 'Add New', 'vakanssi' ),
+			'add_new_item'             => __( 'Add New Job', 'vakanssi' ),
+			'edit_item'                => __( 'Edit Job', 'vakanssi' ),
+			'new_item'                 => __( 'New Job', 'vakanssi' ),
+			'view_item'                => __( 'View Job', 'vakanssi' ),
+			'search_items'             => __( 'Search Jobs', 'vakanssi' ),
+			'not_found'                => __( 'No jobs found', 'vakanssi' ),
+			'not_found_in_trash'       => __( 'No jobs found in Trash', 'vakanssi' ),
+			'all_items'                => __( 'All Jobs', 'vakanssi' ),
+			'view_items'               => __( 'View Jobs', 'vakanssi' ),
+			'archives'                 => __( 'Job Archives', 'vakanssi' ),
+			'attributes'               => __( 'Job Attributes', 'vakanssi' ),
+			'insert_into_item'         => __( 'Insert into job', 'vakanssi' ),
+			'uploaded_to_this_item'    => __( 'Uploaded to this job', 'vakanssi' ),
+			'filter_items_list'        => __( 'Filter jobs list', 'vakanssi' ),
+			'items_list_navigation'    => __( 'Jobs list navigation', 'vakanssi' ),
+			'items_list'               => __( 'Jobs list', 'vakanssi' ),
+			// The block editor's notices after a save.
+			'item_published'           => __( 'Job published.', 'vakanssi' ),
+			'item_published_privately' => __( 'Job published privately.', 'vakanssi' ),
+			'item_reverted_to_draft'   => __( 'Job reverted to draft.', 'vakanssi' ),
+			'item_trashed'             => __( 'Job trashed.', 'vakanssi' ),
+			'item_scheduled'           => __( 'Job scheduled.', 'vakanssi' ),
+			'item_updated'             => __( 'Job updated.', 'vakanssi' ),
+			'item_link'                => __( 'Job Link', 'vakanssi' ),
+			'item_link_description'    => __( 'A link to a job.', 'vakanssi' ),
 		);
 
 		$cap = Capabilities::MANAGE_JOBS;

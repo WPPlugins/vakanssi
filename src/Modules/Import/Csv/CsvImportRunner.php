@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Import\Csv;
 
 use Vakanssi\Modules\Import\ImportLog;
+use Vakanssi\Modules\Import\Sources\AbstractSource;
 use Vakanssi\Modules\Jobs\JobFields;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -108,6 +109,11 @@ final class CsvImportRunner {
 						__( 'Heads up: some imported jobs have a location that does not name a country, so no country code was set. Google for Jobs needs one; open each job and set the country (or, for remote jobs, the eligible countries).', 'vakanssi' )
 					);
 				}
+			}
+			// Not `$skipped`: that is the batch's count of skipped rows.
+			foreach ( $writer->skipped_terms() as $skipped_term ) {
+				/* translators: 1: CSV line number, 2: warning message. */
+				$log->add( sprintf( __( 'Line %1$d: %2$s', 'vakanssi' ), $line, AbstractSource::skipped_term_message( $skipped_term['taxonomy'], $skipped_term['name'] ) ) );
 			}
 			foreach ( $out['errors'] as $err ) {
 				/* translators: 1: CSV line number, 2: warning message. */

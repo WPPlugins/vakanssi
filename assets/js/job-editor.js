@@ -60,6 +60,22 @@
 		return el ? String( el.value ).trim() : '';
 	}
 
+	// The city the save will store, read the way JobFields::save() reads it:
+	// a picked location is its own name, "+ Add a new location…" is the
+	// typed name, and an empty picker is no city. The typed field is only
+	// read when the picker asks for it (or there is no picker at all).
+	function locationCity() {
+		var picker = document.getElementById( 'vakanssi_location_term' );
+		if ( ! picker || '__new' === picker.value ) {
+			return fieldVal( 'vakanssi_locality' );
+		}
+		if ( '' === picker.value ) {
+			return '';
+		}
+		var option = picker.options[ picker.selectedIndex ];
+		return option ? String( option.textContent ).trim() : '';
+	}
+
 	/* ---------- progressive disclosure (unchanged behaviour) ---------- */
 
 	function hasToken( attrValue, value ) {
@@ -531,7 +547,7 @@
 			locSub = locOk ? t.locOk : t.locTodoCountries;
 		} else {
 			var country = fieldVal( 'vakanssi_country' );
-			var city = fieldVal( 'vakanssi_locality' );
+			var city = locationCity();
 			locOk = '' !== country && '' !== city;
 			locSub = locOk ? t.locOk : ( ! country && ! city ? t.locTodoBoth : ( ! country ? t.locTodoCountry : t.locTodoCity ) );
 		}

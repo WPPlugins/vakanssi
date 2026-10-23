@@ -333,7 +333,10 @@ class Shortcodes {
 
 		// Render the rows first so we can collect the teams present (for the
 		// filter chips) before printing the toolbar above them.
+		// $team_rows: how many rows each team matches, so a picker none of
+		// whose teams narrows the list is not offered (see below).
 		$departments = array();
+		$team_rows   = array();
 		$closed      = 0;
 		$samples     = 0;
 		ob_start();
@@ -342,7 +345,7 @@ class Shortcodes {
 			if ( SampleJobs::STATUS === get_post_status() ) {
 				++$samples;
 			}
-			$this->render_job_row( get_post(), $atts, $departments, $closed );
+			$this->render_job_row( get_post(), $atts, $departments, $closed, $team_rows );
 		}
 		$rows  = (string) ob_get_clean();
 		$count = $paginated ? (int) $query->found_posts : (int) $query->post_count;
@@ -374,17 +377,26 @@ class Shortcodes {
 			&& $total_pages > 1
 			&& ( $total_pages - 1 ) <= self::MAX_FETCHED_PAGES
 			&& array_intersect( $controls, array( 'search', 'department', 'remote' ) );
+		$team_total  = (int) $query->post_count;
 		if ( $reach_all && in_array( 'department', $controls, true ) ) {
-			$departments = $this->all_departments( $query, $atts, $use_main ) + $departments;
+			list( $all, $team_rows, $team_total ) = $this->all_departments( $query, $atts, $use_main );
+			$departments                          = $all + $departments;
 		}
 		$page_urls = $reach_all ? $this->page_urls( $total_pages, $paged ) : array();
 
 		asort( $departments );
 
-		// The team picker needs more than one team to be worth a control;
-		// asking for it alone on a single-team board must leave no bar at all
-		// rather than an empty one, which reads as a stray gap.
-		if ( count( $departments ) < 2 ) {
+		// The team picker needs more than one team to be worth a control, and
+		// at least one team that leaves some role out: with a parent team
+		// offered beside its sub-team, a board whose roles all sit in one
+		// sub-team would otherwise offer two choices that both show
+		// everything. Asking for it alone on such a board must leave no bar
+		// at all rather than an empty one, which reads as a stray gap.
+		$narrows = false;
+		foreach ( $team_rows as $matched ) {
+			$narrows = $narrows || $matched < $team_total;
+		}
+		if ( count( $departments ) < 2 || ! $narrows ) {
 			$controls = array_values( array_diff( $controls, array( 'department' ) ) );
 		}
 		$show_filters = ! empty( $controls );
@@ -729,17 +741,18 @@ class Shortcodes {
 	}
 
 	/**
-	 * Every team the whole listing spans (slug => name), across all pages.
+	 * Every team the whole listing spans, across all pages.
 	 *
 	 * The per-page render only sees this page's rows; on a multi-page listing
 	 * the picker built from those alone would hide teams that happen to sort
 	 * onto later pages. One id-only query over the same selection, then the
-	 * terms attached to those ids.
+	 * terms attached to those ids, with their parent teams, as each row
+	 * carries them ({@see self::job_teams()}).
 	 *
 	 * @param \WP_Query            $query    The listing's query (this page).
 	 * @param array<string, mixed> $atts     Resolved shortcode attributes.
 	 * @param bool                 $use_main Whether $query is the archive main query.
-	 * @return array<string, string>
+	 * @return array{0: array<string, string>, 1: array<string, int>, 2: int} Teams (slug => name), roles per team, roles in all.
 	 */
 	private function all_departments( \WP_Query $query, array $atts, $use_main ) {
 		$overrides = array(
@@ -759,33 +772,52 @@ class Shortcodes {
 		}
 		$ids = array_map( 'intval', (array) $ids );
 		if ( ! $ids ) {
-			return array();
+			return array( array(), array(), 0 );
 		}
-		// A row shows (and filters by) its FIRST team in name order — see
-		// render_job_row(); the picker must offer exactly those, or a second
-		// team on a multi-team job would be offered and then match nothing.
-		$terms = wp_get_object_terms(
-			$ids,
-			JobTaxonomies::DEPARTMENT,
-			array(
-				'fields'  => 'all_with_object_id',
-				'orderby' => 'name',
-				'order'   => 'ASC',
-			)
-		);
-		$out   = array();
-		$seen  = array();
+		$terms = wp_get_object_terms( $ids, JobTaxonomies::DEPARTMENT, array( 'fields' => 'all_with_object_id' ) );
+		$by_id = array();
 		if ( ! is_wp_error( $terms ) ) {
 			foreach ( $terms as $term ) {
-				$object_id = (int) $term->object_id;
-				if ( isset( $seen[ $object_id ] ) ) {
-					continue;
-				}
-				$seen[ $object_id ] = true;
-				$out[ $term->slug ] = $term->name;
+				$by_id[ (int) $term->object_id ][] = $term;
 			}
 		}
-		return $out;
+		$teams = array();
+		$rows  = array();
+		foreach ( $by_id as $job_terms ) {
+			$job_teams = $this->job_teams( $job_terms );
+			$teams    += $job_teams;
+			foreach ( array_keys( $job_teams ) as $slug ) {
+				$rows[ $slug ] = ( $rows[ $slug ] ?? 0 ) + 1;
+			}
+		}
+		return array( $teams, $rows, count( $ids ) );
+	}
+
+	/**
+	 * The teams a job is listed under (slug => name): each department it is
+	 * in and every parent of those.
+	 *
+	 * The `department` attribute's tax query includes sub-teams and matches
+	 * any of a job's teams, so `department="engineering"` lists the Backend
+	 * sub-team's roles and a role in Engineering and Sales alike. A row
+	 * carries these, and careers.js matches the picker against any of them,
+	 * so picking a team shows what that attribute would list.
+	 *
+	 * @param \WP_Term[] $terms The job's department terms.
+	 * @return array<string, string>
+	 */
+	private function job_teams( array $terms ) {
+		$teams = array();
+		foreach ( $terms as $term ) {
+			$teams[ $term->slug ] = $term->name;
+			foreach ( get_ancestors( (int) $term->term_id, JobTaxonomies::DEPARTMENT, 'taxonomy' ) as $ancestor_id ) {
+				$ancestor = get_term( (int) $ancestor_id, JobTaxonomies::DEPARTMENT );
+				if ( $ancestor instanceof \WP_Term ) {
+					$teams[ $ancestor->slug ] = $ancestor->name;
+				}
+			}
+		}
+		return $teams;
 	}
 
 	/**
@@ -1107,7 +1139,7 @@ class Shortcodes {
 	 * @param array<string, mixed> $atts Resolved shortcode attributes.
 	 * @return void
 	 */
-	private function render_job_row( $post, array $atts, array &$departments = array(), &$closed = 0 ) {
+	private function render_job_row( $post, array $atts, array &$departments = array(), &$closed = 0, array &$team_rows = array() ) {
 		$f          = $this->fields->get( $post->ID );
 		$employment = JobFields::employment_types();
 		// The same answer the row's Apply control and the job page get
@@ -1119,16 +1151,20 @@ class Shortcodes {
 			++$closed;
 		}
 
-		// Primary team (department taxonomy) — shown as an eyebrow + drives the
-		// filter chips. The first assigned term wins.
+		// The first assigned team is the row's eyebrow (and data-hp-dept, kept
+		// for custom code that reads it). The team picker matches every team
+		// the job is listed under (data-hp-depts, see job_teams()).
 		$dept_name = '';
 		$dept_slug = '';
+		$teams     = array();
 		$terms     = get_the_terms( $post, JobTaxonomies::DEPARTMENT );
 		if ( is_array( $terms ) && ! empty( $terms ) ) {
-			$dept_name = $terms[0]->name;
-			$dept_slug = $terms[0]->slug;
-			if ( ! isset( $departments[ $dept_slug ] ) ) {
-				$departments[ $dept_slug ] = $dept_name;
+			$dept_name    = $terms[0]->name;
+			$dept_slug    = $terms[0]->slug;
+			$teams        = $this->job_teams( $terms );
+			$departments += $teams;
+			foreach ( array_keys( $teams ) as $slug ) {
+				$team_rows[ $slug ] = ( $team_rows[ $slug ] ?? 0 ) + 1;
 			}
 		}
 
@@ -1216,10 +1252,10 @@ class Shortcodes {
 			. $meta_html;
 
 		// Lowercased haystack for the client-side search filter (careers.js).
-		$search = strtolower( trim( wp_strip_all_tags( get_the_title( $post ) . ' ' . $dept_name . ' ' . $location . ' ' . $type . ' ' . $workplace_label ) ) );
+		$search = strtolower( trim( wp_strip_all_tags( get_the_title( $post ) . ' ' . implode( ' ', $teams ) . ' ' . $location . ' ' . $type . ' ' . $workplace_label ) ) );
 
 		$row_html = sprintf(
-			'<li class="vakanssi-job%1$s" data-hp-dept="%2$s" data-hp-remote="%3$s"%4$s data-hp-search="%5$s"><a class="vakanssi-job-link" href="%6$s"><span class="vakanssi-job-main">%7$s</span>%8$s</a>%9$s</li>',
+			'<li class="vakanssi-job%1$s" data-hp-dept="%2$s" data-hp-depts="%10$s" data-hp-remote="%3$s"%4$s data-hp-search="%5$s"><a class="vakanssi-job-link" href="%6$s"><span class="vakanssi-job-main">%7$s</span>%8$s</a>%9$s</li>',
 			'' !== $apply_html ? ' vakanssi-job--apply' : '',
 			esc_attr( $dept_slug ),
 			$is_remote ? '1' : '0',
@@ -1228,7 +1264,8 @@ class Shortcodes {
 			esc_url( (string) get_permalink( $post ) ),
 			$main_html,
 			$go_html,
-			$apply_html
+			$apply_html,
+			esc_attr( implode( ' ', array_keys( $teams ) ) )
 		);
 
 		/**

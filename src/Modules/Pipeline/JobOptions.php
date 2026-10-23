@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Pipeline;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\SampleJobs;
+use Vakanssi\Modules\Jobs\TermNames;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\PlainText;
@@ -139,9 +140,11 @@ final class JobOptions {
 						/* translators: %s: job title. Marks a sample job in the board's job selector. */
 						? sprintf( __( '%s (sample)', 'vakanssi' ), JobTitle::label( PlainText::from_html( get_the_title( $job ) ) ) )
 						: JobTitle::label( PlainText::from_html( get_the_title( $job ) ) ),
+					// Plain text, as the title: a city or label copied from a
+					// term name is stored HTML-encoded ("Haifa &amp; Krayot").
 					'location' => self::location_for(
-						(string) get_post_meta( $job->ID, JobFields::META_DISPLAY_LABEL, true ),
-						(string) get_post_meta( $job->ID, JobFields::META_LOCALITY, true ),
+						TermNames::plain_text( get_post_meta( $job->ID, JobFields::META_DISPLAY_LABEL, true ) ),
+						TermNames::plain_text( get_post_meta( $job->ID, JobFields::META_LOCALITY, true ) ),
 						(string) get_post_meta( $job->ID, JobFields::META_COUNTRY, true )
 					),
 				);

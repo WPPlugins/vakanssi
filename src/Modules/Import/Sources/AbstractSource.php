@@ -15,10 +15,13 @@ use Vakanssi\Modules\Import\ImportLog;
 use Vakanssi\Modules\Import\LocationCountry;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\JobTaxonomies;
+use Vakanssi\Modules\Jobs\TermNames;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Support\EmailIdentity;
 use Vakanssi\Support\EmailInput;
+use Vakanssi\Support\PlainText;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -280,44 +283,97 @@ abstract class AbstractSource implements SourceInterface {
 	}
 
 	/**
-	 * Ensure terms exist in a Vakanssi taxonomy (slug-based reuse, mirroring
-	 * LocationTermSync) and assign them to the imported job.
+	 * Ensure terms exist in a Vakanssi taxonomy and assign them to the
+	 * imported job, logging each name that cannot be a term.
 	 *
-	 * Term ids are resolved explicitly — never passed as names — so a numeric
-	 * term name is not mistaken for a term id by `wp_set_object_terms()`.
-	 *
-	 * @param int      $new_id   New Vakanssi job id.
-	 * @param string[] $names    Term names.
-	 * @param string   $taxonomy Target taxonomy.
+	 * @param int            $new_id   New Vakanssi job id.
+	 * @param string[]       $names    Term names.
+	 * @param string         $taxonomy Target taxonomy.
+	 * @param ImportLog|null $log      Import log for skipped names.
 	 * @return void
 	 */
-	protected function assign_terms( $new_id, array $names, $taxonomy ) {
-		$ids = array();
+	protected function assign_terms( $new_id, array $names, $taxonomy, $log = null ) {
+		foreach ( self::assign_term_names( $new_id, $names, $taxonomy ) as $skipped ) {
+			if ( $log instanceof ImportLog ) {
+				$log->add( self::skipped_term_message( $taxonomy, $skipped ) );
+			}
+		}
+	}
+
+	/**
+	 * Find or create each named term (TermNames: slug-based reuse, the same
+	 * rule as the job editor's Location picker) and add them to the job.
+	 *
+	 * Term ids are resolved explicitly, never passed as names, so a numeric
+	 * term name is not mistaken for a term id by `wp_set_object_terms()`. A
+	 * name with nothing visible or an empty slug ("???", an em dash) is
+	 * skipped: looked up as is, it matched the first term in the taxonomy.
+	 *
+	 * Shared by every importer, the CSV one included.
+	 *
+	 * @param int      $new_id   Job id.
+	 * @param string[] $names    Term names, unslashed (plain or HTML-encoded).
+	 * @param string   $taxonomy Target taxonomy.
+	 * @return string[] The non-empty names that were skipped.
+	 */
+	public static function assign_term_names( $new_id, array $names, $taxonomy ) {
+		$ids     = array();
+		$skipped = array();
 
 		foreach ( $names as $name ) {
+			$name = trim( (string) $name );
 			if ( '' === $name ) {
 				continue;
 			}
-
-			$existing = term_exists( $name, $taxonomy );
-			if ( is_array( $existing ) ) {
-				$ids[] = (int) $existing['term_id'];
-				continue;
-			}
-			if ( is_int( $existing ) && $existing > 0 ) {
-				$ids[] = $existing;
+			if ( '' === TermNames::usable( $name ) ) {
+				$skipped[] = $name;
 				continue;
 			}
 
-			$created = wp_insert_term( $name, $taxonomy );
-			if ( ! is_wp_error( $created ) ) {
-				$ids[] = (int) $created['term_id'];
+			$term_id = TermNames::find_or_create( $name, $taxonomy );
+			if ( $term_id > 0 ) {
+				$ids[] = $term_id;
 			}
 		}
 
 		if ( array() !== $ids ) {
-			wp_set_object_terms( $new_id, $ids, $taxonomy, true );
+			wp_set_object_terms( (int) $new_id, $ids, $taxonomy, true );
 		}
+
+		return $skipped;
+	}
+
+	/**
+	 * The import-log line for a department or location name that was skipped.
+	 *
+	 * @param string $taxonomy Taxonomy.
+	 * @param string $name     The name as the source had it.
+	 * @return string
+	 */
+	public static function skipped_term_message( $taxonomy, $name ) {
+		$name = PlainText::from_html( $name );
+
+		return JobTaxonomies::LOCATION === $taxonomy
+			/* translators: %s: a location name from the imported data. */
+			? sprintf( __( 'The location "%s" was skipped: it has no letters or numbers.', 'vakanssi' ), $name )
+			/* translators: %s: a department name from the imported data. */
+			: sprintf( __( 'The department "%s" was skipped: it has no letters or numbers.', 'vakanssi' ), $name );
+	}
+
+	/**
+	 * The first name in a list that can be a term, or ''.
+	 *
+	 * @param string[] $names Term names.
+	 * @return string
+	 */
+	public static function first_usable_name( array $names ) {
+		foreach ( $names as $name ) {
+			if ( '' !== TermNames::usable( $name ) ) {
+				return (string) $name;
+			}
+		}
+
+		return '';
 	}
 
 	/**

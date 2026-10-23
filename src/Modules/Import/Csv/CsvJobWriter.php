@@ -8,9 +8,11 @@
 namespace Vakanssi\Modules\Import\Csv;
 
 use Vakanssi\Modules\Import\LocationCountry;
+use Vakanssi\Modules\Import\Sources\AbstractSource;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\JobTaxonomies;
+use Vakanssi\Modules\Jobs\TermNames;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -24,11 +26,20 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class CsvJobWriter {
 
 	/**
+	 * Department and location names the last create() skipped.
+	 *
+	 * @var array<int, array{taxonomy: string, name: string}>
+	 */
+	private $skipped = array();
+
+	/**
 	 * @param array<string,mixed> $data    Normalized row (ColumnMap::apply()['data']).
 	 * @param bool                $publish Publish (true) or import as draft (false).
 	 * @return int New job id, or 0 on failure.
 	 */
 	public function create( array $data, $publish ) {
+		$this->skipped = array();
+
 		$new_id = wp_insert_post(
 			wp_slash(
 				array(
@@ -51,11 +62,15 @@ final class CsvJobWriter {
 		update_post_meta( $new_id, '_vakanssi_import_source', 'csv' );
 
 		if ( '' !== (string) $data['location'] ) {
-			update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, sanitize_text_field( (string) $data['location'] ) );
 			$this->assign_terms( $new_id, array( (string) $data['location'] ), JobTaxonomies::LOCATION );
-			// Google for Jobs withholds the whole schema without a country code;
-			// derive it when the location names one (conservatively).
-			LocationCountry::apply( $new_id, array( (string) $data['location'] ) );
+			if ( '' !== TermNames::usable( $data['location'] ) ) {
+				// update_post_meta() unslashes; slashed so a backslash in the
+				// location survives and a re-import finds this job again.
+				update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, wp_slash( sanitize_text_field( (string) $data['location'] ) ) );
+				// Google for Jobs withholds the whole schema without a country
+				// code; derive it when the location names one (conservatively).
+				LocationCountry::apply( $new_id, array( (string) $data['location'] ) );
+			}
 		}
 		if ( '' !== (string) $data['department'] ) {
 			$this->assign_terms( $new_id, array( (string) $data['department'] ), JobTaxonomies::DEPARTMENT );
@@ -127,6 +142,11 @@ final class CsvJobWriter {
 		}
 
 		$location = trim( sanitize_text_field( (string) $location ) );
+		// A location that cannot be a term ("???") is not stored, so it
+		// counts as unmapped here too.
+		if ( '' === TermNames::usable( $location ) ) {
+			$location = '';
+		}
 		foreach ( $ids as $id ) {
 			$existing = trim( (string) get_post_meta( (int) $id, JobFields::META_DISPLAY_LABEL, true ) );
 			// An unmapped location column matches on title alone; otherwise the
@@ -140,8 +160,18 @@ final class CsvJobWriter {
 	}
 
 	/**
-	 * Ensure terms exist and assign them (mirrors AbstractSource::assign_terms,
-	 * which is protected and can't be called from here).
+	 * Department and location names the last create() skipped because they
+	 * cannot be a term ("???", an em dash), for the import log.
+	 *
+	 * @return array<int, array{taxonomy: string, name: string}>
+	 */
+	public function skipped_terms() {
+		return $this->skipped;
+	}
+
+	/**
+	 * Ensure terms exist and assign them, through the rule every importer
+	 * shares (AbstractSource::assign_term_names()), noting skipped names.
 	 *
 	 * @param int      $new_id   Job id.
 	 * @param string[] $names    Term names.
@@ -149,28 +179,11 @@ final class CsvJobWriter {
 	 * @return void
 	 */
 	private function assign_terms( $new_id, array $names, $taxonomy ) {
-		$ids = array();
-		foreach ( $names as $name ) {
-			$name = trim( (string) $name );
-			if ( '' === $name ) {
-				continue;
-			}
-			$existing = term_exists( $name, $taxonomy );
-			if ( is_array( $existing ) ) {
-				$ids[] = (int) $existing['term_id'];
-				continue;
-			}
-			if ( is_int( $existing ) && $existing > 0 ) {
-				$ids[] = $existing;
-				continue;
-			}
-			$created = wp_insert_term( $name, $taxonomy );
-			if ( ! is_wp_error( $created ) ) {
-				$ids[] = (int) $created['term_id'];
-			}
-		}
-		if ( array() !== $ids ) {
-			wp_set_object_terms( $new_id, $ids, $taxonomy, true );
+		foreach ( AbstractSource::assign_term_names( $new_id, $names, $taxonomy ) as $name ) {
+			$this->skipped[] = array(
+				'taxonomy' => $taxonomy,
+				'name'     => $name,
+			);
 		}
 	}
 }

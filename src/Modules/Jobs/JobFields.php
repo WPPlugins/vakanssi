@@ -404,10 +404,13 @@ class JobFields {
 	 * role, its salary, location and closing date stayed one anonymous GET
 	 * away, and the fix would have been a claim rather than a fact.
 	 *
-	 * The entitlement test is core's own, from
-	 * `WP_REST_Posts_Controller::can_access_password_content()`: whoever can
-	 * edit the post, or supplies the right password, reads everything. That
-	 * includes the block editor, which talks to this endpoint.
+	 * The entitlement test follows core's
+	 * `WP_REST_Posts_Controller::can_access_password_content()` in spirit:
+	 * whoever can edit the post, or supplies the right password, reads
+	 * everything. That includes the block editor, which talks to this
+	 * endpoint. It is the same test as
+	 * {@see \Vakanssi\Modules\Jobs\JobTaxonomies} applies to a job's teams,
+	 * which documents where it differs from core.
 	 *
 	 * Fields are matched by {@see self::META_PREFIX} rather than a list, so a
 	 * field added later is covered without anyone remembering to add it twice.
@@ -471,10 +474,13 @@ class JobFields {
 			self::META_WORKPLACE        => array( $this, 'sanitize_workplace' ),
 			self::META_DISPLAY_LABEL    => 'sanitize_text_field',
 			self::META_STREET           => 'sanitize_text_field',
+			// Before the city: the REST API writes meta in this order, and a
+			// city written over REST files the job under a location term that
+			// takes the job's country (LocationTermSync::follow_written_city()).
+			self::META_COUNTRY          => array( $this, 'sanitize_country' ),
 			self::META_LOCALITY         => 'sanitize_text_field',
 			self::META_REGION           => 'sanitize_text_field',
 			self::META_POSTAL           => 'sanitize_text_field',
-			self::META_COUNTRY          => array( $this, 'sanitize_country' ),
 			self::META_REMOTE_COUNTRIES => array( $this, 'sanitize_country_list' ),
 			self::META_SALARY_MODE      => array( $this, 'sanitize_salary_mode' ),
 			self::META_SALARY_MIN       => array( $this, 'sanitize_decimal' ),
@@ -487,6 +493,15 @@ class JobFields {
 			self::META_IDENTIFIER       => 'sanitize_text_field',
 		);
 
+		// The city and the shown location can hold an HTML-encoded name copied
+		// from a term ("Haifa &amp; Krayot", see locality()); the REST API
+		// returns them as the plain text they stand for, never as markup.
+		$plain_in_rest = array(
+			'prepare_callback' => static function ( $value ) {
+				return is_string( $value ) ? TermNames::plain_text( $value ) : $value;
+			},
+		);
+
 		foreach ( $fields as $key => $sanitizer ) {
 			register_post_meta(
 				JobPostType::POST_TYPE,
@@ -494,7 +509,7 @@ class JobFields {
 				array(
 					'type'              => 'string',
 					'single'            => true,
-					'show_in_rest'      => true,
+					'show_in_rest'      => in_array( $key, array( self::META_LOCALITY, self::META_DISPLAY_LABEL ), true ) ? $plain_in_rest : true,
 					'sanitize_callback' => $sanitizer,
 					'auth_callback'     => $auth,
 				)
@@ -941,13 +956,11 @@ class JobFields {
 	 * @return void
 	 */
 	private function render_location_section( array $v, callable $hide, $post_id ) {
-		$workplace       = $v['workplace'];
-		$current_terms   = wp_get_object_terms(
-			$post_id,
-			JobTaxonomies::LOCATION,
-			array( 'fields' => 'ids' )
-		);
-		$current_term_id = ! is_wp_error( $current_terms ) && ! empty( $current_terms ) ? (int) $current_terms[0] : 0;
+		$workplace = $v['workplace'];
+		$job_terms = wp_get_object_terms( $post_id, JobTaxonomies::LOCATION );
+		if ( is_wp_error( $job_terms ) ) {
+			$job_terms = array();
+		}
 
 		$terms = get_terms(
 			array(
@@ -960,11 +973,21 @@ class JobFields {
 			$terms = array();
 		}
 
-		// Pre-hide the add-new-location wrapper (D1/D2 convention: hidden
-		// inputs are never disabled and still submit) unless there are no
-		// terms to pick from yet and the job has no locality saved — i.e. a
-		// brand-new job starts with the text input visible.
-		$new_location_hidden = ( empty( $terms ) && '' === $v['address']['locality'] ) ? '' : ' vakanssi-hidden';
+		$stored_city = TermNames::plain_text( get_post_meta( $post_id, self::META_LOCALITY, true ) );
+		$picked      = self::preselected_location(
+			$stored_city,
+			TermNames::plain_text( get_post_meta( $post_id, self::META_DISPLAY_LABEL, true ) ),
+			$workplace,
+			$job_terms,
+			$terms
+		);
+
+		// The add-new-location wrapper (D1/D2 convention: hidden inputs are
+		// never disabled and still submit) shows only when "+ Add a new
+		// location…" is the pick, and only then holds the saved city: the save
+		// reads the typed name for that pick alone.
+		$new_location_hidden = LocationTermSync::NEW_TERM_VALUE === $picked ? '' : ' vakanssi-hidden';
+		$new_location_text   = LocationTermSync::NEW_TERM_VALUE === $picked ? $stored_city : '';
 
 		$has_full_address = '' !== $v['address']['street'] || '' !== $v['address']['region'] || '' !== $v['address']['postal'];
 		?>
@@ -974,22 +997,23 @@ class JobFields {
 				<p class="full">
 					<label for="vakanssi_location_term"><?php esc_html_e( 'Location', 'vakanssi' ); ?></label>
 					<select id="vakanssi_location_term" name="vakanssi_location_term">
-						<option value=""><?php esc_html_e( 'Select or add below', 'vakanssi' ); ?></option>
+						<option value=""<?php selected( $picked, '' ); ?>><?php esc_html_e( 'Select or add below', 'vakanssi' ); ?></option>
 						<?php foreach ( $terms as $term ) : ?>
 							<?php $term_country = get_term_meta( $term->term_id, LocationTermSync::TERM_META_COUNTRY, true ); ?>
 							<option
 								value="<?php echo esc_attr( $term->term_id ); ?>"
 								<?php echo $term_country ? ' data-country="' . esc_attr( $term_country ) . '"' : ''; ?>
-								<?php selected( $current_term_id, $term->term_id ); ?>
+								<?php selected( $picked, (string) $term->term_id ); ?>
 							><?php echo esc_html( $term->name ); ?></option>
 						<?php endforeach; ?>
-						<option value="<?php echo esc_attr( LocationTermSync::NEW_TERM_VALUE ); ?>"><?php esc_html_e( '+ Add a new location…', 'vakanssi' ); ?></option>
+						<option value="<?php echo esc_attr( LocationTermSync::NEW_TERM_VALUE ); ?>"<?php selected( $picked, LocationTermSync::NEW_TERM_VALUE ); ?>><?php esc_html_e( '+ Add a new location…', 'vakanssi' ); ?></option>
 					</select>
+					<input type="hidden" name="vakanssi_location_term_shown" value="<?php echo esc_attr( $picked ); ?>" />
 				</p>
 
 				<div class="full vakanssi-jf__new-location<?php echo esc_attr( $new_location_hidden ); ?>" data-hp-location="__new">
 					<p class="full"><label for="vakanssi_locality"><?php esc_html_e( 'New location name', 'vakanssi' ); ?></label>
-						<input type="text" id="vakanssi_locality" name="vakanssi_locality" value="<?php echo esc_attr( $v['address']['locality'] ); ?>" placeholder="<?php esc_attr_e( 'e.g. Tel Aviv', 'vakanssi' ); ?>" /></p>
+						<input type="text" id="vakanssi_locality" name="vakanssi_locality" maxlength="<?php echo esc_attr( (string) TermNames::MAX_LENGTH ); ?>" value="<?php echo esc_attr( $new_location_text ); ?>" placeholder="<?php esc_attr_e( 'e.g. Tel Aviv', 'vakanssi' ); ?>" /></p>
 				</div>
 
 				<p class="full">
@@ -1040,6 +1064,63 @@ class JobFields {
 			</div>
 		</fieldset>
 		<?php
+	}
+
+	/**
+	 * Which Location picker option a job's editor opens on.
+	 *
+	 * The picker must open on the job's own city, because an unchanged save
+	 * keeps whatever it shows. Up to 1.2.4 it opened on the job's first term
+	 * by name, so a no-op save of a job with several locations (imports, bulk
+	 * edit) moved its city to that term and dropped the rest.
+	 *
+	 *  - A saved city opens on the job's term that names it, else any term
+	 *    that names it, else on "+ Add a new location…" with the city typed
+	 *    in (a city with no term yet, such as one an older import wrote).
+	 *  - No saved city, or one that cannot be a term: a remote job opens empty (its save assigns "Remote"
+	 *    and keeps the city empty); otherwise the job's term named by the
+	 *    display label, else its first term, else, on a site with no
+	 *    locations at all, "+ Add a new location…" so the name field shows.
+	 *
+	 * @param string     $city      Saved city, plain text.
+	 * @param string     $label     Saved display label, plain text.
+	 * @param string     $workplace Saved workplace.
+	 * @param \WP_Term[] $job_terms The job's location terms.
+	 * @param \WP_Term[] $terms     Every location term.
+	 * @return string Term id, LocationTermSync::NEW_TERM_VALUE, or ''.
+	 */
+	public static function preselected_location( $city, $label, $workplace, array $job_terms, array $terms ) {
+		// A saved city that cannot be a term (only invisible characters, only
+		// symbols) counts as no city: opening on "+ Add a new location…" with
+		// it typed in made a no-op save refuse the name and clear every term.
+		$key = TermNames::key( $city );
+		if ( '' !== $key ) {
+			foreach ( array( $job_terms, $terms ) as $pool ) {
+				foreach ( $pool as $term ) {
+					if ( TermNames::key( $term->name ) === $key ) {
+						return (string) $term->term_id;
+					}
+				}
+			}
+
+			return LocationTermSync::NEW_TERM_VALUE;
+		}
+
+		if ( 'remote' === $workplace ) {
+			return '';
+		}
+
+		$label_key = TermNames::key( $label );
+		foreach ( $job_terms as $term ) {
+			if ( '' !== $label_key && TermNames::key( $term->name ) === $label_key ) {
+				return (string) $term->term_id;
+			}
+		}
+		if ( array() !== $job_terms ) {
+			return (string) reset( $job_terms )->term_id;
+		}
+
+		return array() === $terms ? LocationTermSync::NEW_TERM_VALUE : '';
 	}
 
 	/**
@@ -1209,8 +1290,18 @@ class JobFields {
 		// from the term's own country meta (LocationTermSync::sync() updates
 		// META_COUNTRY itself in that case, via the by-reference $country).
 		$location_term = $this->sanitize_location_term( $in['vakanssi_location_term'] );
-		$locality      = ( new LocationTermSync() )->sync( $post_id, $location_term, $in['vakanssi_locality'], $workplace, $country );
-		update_post_meta( $post_id, self::META_LOCALITY, wp_slash( sanitize_text_field( (string) $locality ) ) );
+		// What the picker opened on. Absent only from a form rendered before
+		// 1.2.5, which keeps the old reading of the typed name.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- nonce verified at the top of save().
+		$shown    = isset( $_POST['vakanssi_location_term_shown'] ) && is_scalar( $_POST['vakanssi_location_term_shown'] ) ? $this->sanitize_location_term( sanitize_text_field( wp_unslash( $_POST['vakanssi_location_term_shown'] ) ) ) : null;
+		$locality = ( new LocationTermSync() )->sync( $post_id, $location_term, $in['vakanssi_locality'], $workplace, $country, $shown );
+		// sync() has already put the job on the matching term; the quiet write
+		// keeps LocationTermSync's own meta hooks from moving it again.
+		LocationTermSync::quietly(
+			static function () use ( $post_id, $locality ) {
+				update_post_meta( $post_id, self::META_LOCALITY, wp_slash( sanitize_text_field( (string) $locality ) ) );
+			}
+		);
 
 		update_post_meta( $post_id, self::META_REMOTE_COUNTRIES, $this->sanitize_country_list( $in['vakanssi_remote_countries'] ) );
 		update_post_meta( $post_id, self::META_SALARY_MODE, $this->sanitize_salary_mode( $in['vakanssi_salary_mode'] ) );
@@ -1282,16 +1373,22 @@ class JobFields {
 	/**
 	 * Locality, falling back to the display label for legacy 0.1.0 jobs.
 	 *
+	 * Returned as plain text: up to 1.2.4 a picked location copied the term's
+	 * HTML-encoded name into the city ("Haifa &amp; Krayot"), and importers
+	 * copy term names into the label. Decoded here, once, with tags removed
+	 * (TermNames::plain_text()), so JobPosting JSON and every escaped HTML
+	 * output show "&" on sites that stored either, and never markup.
+	 *
 	 * @param int $post_id Post id.
 	 * @return string
 	 */
 	private function locality( $post_id ) {
 		$locality = (string) get_post_meta( $post_id, self::META_LOCALITY, true );
-		if ( '' !== $locality ) {
-			return $locality;
+		if ( '' === $locality ) {
+			$locality = (string) get_post_meta( $post_id, self::META_DISPLAY_LABEL, true );
 		}
 
-		return (string) get_post_meta( $post_id, self::META_DISPLAY_LABEL, true );
+		return TermNames::plain_text( $locality );
 	}
 
 	/**

@@ -293,15 +293,17 @@ class WpJobOpeningsSource implements SourceInterface {
 			$haystack = strtolower( (string) $taxonomy );
 
 			if ( false !== strpos( $haystack, 'category' ) || false !== strpos( $haystack, 'department' ) ) {
-				$this->assign_terms( $new_id, $names, JobTaxonomies::DEPARTMENT );
+				$this->assign_terms( $new_id, $names, JobTaxonomies::DEPARTMENT, $log );
 			} elseif ( false !== strpos( $haystack, 'location' ) ) {
-				$this->assign_terms( $new_id, $names, JobTaxonomies::LOCATION );
+				$this->assign_terms( $new_id, $names, JobTaxonomies::LOCATION, $log );
 				// The single-job page and the JobPosting schema read the location
 				// from the display-label meta (locality falls back to it) — a
 				// term-only import left every job with no visible location and a
-				// withheld Google-for-Jobs schema. First term wins.
-				if ( '' === (string) get_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, true ) && isset( $names[0] ) && '' !== $names[0] ) {
-					update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, $names[0] );
+				// withheld Google-for-Jobs schema. The first name that could be
+				// a term wins, slashed because update_post_meta() unslashes.
+				$label = AbstractSource::first_usable_name( $names );
+				if ( '' === (string) get_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, true ) && '' !== $label ) {
+					update_post_meta( $new_id, JobFields::META_DISPLAY_LABEL, wp_slash( $label ) );
 				}
 				$this->map_country( $new_id, $names, $log );
 			} elseif ( false !== strpos( $haystack, 'type' ) ) {
@@ -367,43 +369,19 @@ class WpJobOpeningsSource implements SourceInterface {
 	}
 
 	/**
-	 * Ensure terms exist in a Vakanssi taxonomy (slug-based reuse, mirroring
-	 * LocationTermSync) and assign them to the imported job.
+	 * Ensure terms exist in a Vakanssi taxonomy and assign them to the
+	 * imported job, logging each name that cannot be a term (the shared
+	 * AbstractSource::assign_term_names() rule).
 	 *
-	 * Term ids are resolved explicitly — never passed as names — so a numeric
-	 * term name is not mistaken for a term id by `wp_set_object_terms()`.
-	 *
-	 * @param int      $new_id   New Vakanssi job id.
-	 * @param string[] $names    Term names.
-	 * @param string   $taxonomy Target taxonomy.
+	 * @param int       $new_id   New Vakanssi job id.
+	 * @param string[]  $names    Term names.
+	 * @param string    $taxonomy Target taxonomy.
+	 * @param ImportLog $log      Import log.
 	 * @return void
 	 */
-	private function assign_terms( $new_id, array $names, $taxonomy ) {
-		$ids = array();
-
-		foreach ( $names as $name ) {
-			if ( '' === $name ) {
-				continue;
-			}
-
-			$existing = term_exists( $name, $taxonomy );
-			if ( is_array( $existing ) ) {
-				$ids[] = (int) $existing['term_id'];
-				continue;
-			}
-			if ( is_int( $existing ) && $existing > 0 ) {
-				$ids[] = $existing;
-				continue;
-			}
-
-			$created = wp_insert_term( $name, $taxonomy );
-			if ( ! is_wp_error( $created ) ) {
-				$ids[] = (int) $created['term_id'];
-			}
-		}
-
-		if ( array() !== $ids ) {
-			wp_set_object_terms( $new_id, $ids, $taxonomy, true );
+	private function assign_terms( $new_id, array $names, $taxonomy, ImportLog $log ) {
+		foreach ( AbstractSource::assign_term_names( $new_id, $names, $taxonomy ) as $skipped ) {
+			$log->add( AbstractSource::skipped_term_message( $taxonomy, $skipped ) );
 		}
 	}
 

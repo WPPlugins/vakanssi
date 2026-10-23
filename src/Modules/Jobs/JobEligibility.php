@@ -7,6 +7,8 @@
 
 namespace Vakanssi\Modules\Jobs;
 
+use Vakanssi\Support\VisibleText;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -110,7 +112,9 @@ class JobEligibility {
 			if ( '' === $f['address']['country'] ) {
 				$missing[] = __( 'Add the job location country code.', 'vakanssi' );
 			}
-			if ( '' === $f['address']['locality'] ) {
+			// A city of only invisible characters (zero-width or no-break
+			// spaces) is no city.
+			if ( ! VisibleText::has_visible( $f['address']['locality'] ) ) {
 				$missing[] = __( 'Add the job city / locality.', 'vakanssi' );
 			}
 		}

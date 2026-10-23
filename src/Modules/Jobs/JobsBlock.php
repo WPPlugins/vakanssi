@@ -280,8 +280,11 @@ final class JobsBlock {
 		foreach ( $terms as $term ) {
 			$label = $seen[ $term->name ] > 1 ? $this->term_path( $term, $taxonomy ) : $term->name;
 
+			// Term names are stored HTML-encoded, and the block editor renders
+			// and searches this label as plain text: "R&amp;D" showed, and
+			// typing "R&D" found nothing.
 			$choices[] = array(
-				'label' => $label,
+				'label' => TermNames::plain_text( $label ),
 				'value' => $term->slug,
 			);
 		}

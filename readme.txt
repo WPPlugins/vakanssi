@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.4
+Stable tag: 1.2.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -222,6 +222,18 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.5 =
+* Fixed: editing a location, even just its description, no longer changes the city of jobs in the locations under it, and editing "Remote" no longer gives remote jobs the city "Remote".
+* Fixed: saving a job without changes keeps all of its locations, for example after an import, instead of keeping only the first one alphabetically.
+* Fixed: you can clear a job's location, and a deleted location no longer comes back the next time a job is saved. Deleting a location also removes it as the city of the jobs that used it.
+* Changed: Quick Edit and Bulk Edit on All Jobs no longer offer locations, because they changed a job's location without its city. Set the location in the job editor.
+* Fixed: a location or department name with no letters or numbers is skipped (the import log says so) instead of filing the job under an unrelated place or team.
+* Fixed: an "&" in a location now shows as "&" in Google for Jobs data, the REST API, job filters and the Jobs block, and location names over 200 characters save.
+* Fixed: changing a job's city over the REST API also updates its location, and CSV import keeps backslashes in names, so importing the same file again finds the existing jobs.
+* Fixed: picking a team on the careers page also shows its sub-teams' roles and roles that list it as a second team, matching the shortcode's department setting.
+* Fixed: visitors can no longer list departments used only by draft, private, password-protected, expired or sample jobs through the REST API, or read department descriptions there.
+* Changed: the Departments and Locations screens explain each field in plain words, and saving jobs says "Job published" and "2 jobs updated" instead of "Post".
+
 = 1.2.4 =
 * New: Departments and Locations are in the Hiring menu.
 * Fixed: the importer checks each CV's contents. A PDF or Word file saved under the wrong one of those extensions is kept under its real type; anything else is skipped, and the import log says why.
@@ -235,18 +247,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: the support report lists the modules that are actually running, and a module that fails to load no longer causes a "translation loading triggered too early" notice.
 * Fixed: the Tools screen runs three fewer database queries.
 * Changed: REST API. A rating outside 0 to 4 is refused, a stale expected rating returns a conflict, an interview created without a length uses the default from your settings, and conflict responses all have the same shape.
-
-= 1.2.3 =
-* Fixed: moving a candidate in the drawer no longer makes the drawer jump. The confirmation is a short message in the corner, and the previous/next arrows stay in the drawer's title bar.
-* Fixed: on a site turned into a multisite network, the main site keeps finding, exporting and deleting the CVs it stored before the change, and uninstalling with "Delete all data" removes them.
-* Fixed: deleting a site in a network no longer logs database errors, and also removes its CVs from a previous storage folder.
-* Fixed: a data removal that could not delete every CV can be run again to finish the job.
-* Changed: on multisite, network activation is the recommended setup. With per-site activation, a site deleted where Vakanssi is not active keeps its Vakanssi data until removed by hand.
-* Fixed: two quick clicks on "Add to menu" in the setup wizard add the careers page once.
-* Fixed: an interview update sent through the REST API without a list of interviewers keeps them, instead of removing everyone and emailing them a cancellation.
-* Fixed: applicant names, notes and interview titles made only of invisible characters, such as a non-breaking space, are treated as blank. Data you already saved is not changed.
-* Fixed: the CSV job import says when a file is empty or too large (and names the limit), counts "1 job" correctly, and no longer promises a new job for every row.
-* Fixed: a link to a settings or Tools tab that is not there says why, and names the feature that would bring it back.
-* Fixed: when another page, post type or taxonomy uses your job address, the notice names it instead of calling it a plugin.
-* Fixed: email help says the company name is set in Settings > General, and the Apply button help names the shortcode option that can override it.
 
