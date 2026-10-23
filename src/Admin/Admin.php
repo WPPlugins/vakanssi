@@ -166,6 +166,7 @@ class Admin {
 		add_action( 'admin_post_vakanssi_email_test', array( $this, 'handle_email_test' ) );
 		add_action( 'wp_ajax_vakanssi_antispam_test', array( $this, 'handle_antispam_test' ) );
 		add_action( 'admin_post_vakanssi_reset_data', array( $this, 'handle_reset_data' ) );
+		add_action( 'admin_post', array( $this, 'redirect_oversized_upload' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_storage_notice' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_module_boot_failure_notice' ) );
@@ -4298,7 +4299,12 @@ class Admin {
 			// the CSV card while CSV Import runs, and the migration card only
 			// while Import runs AND a rival plugin's data is on the site, so
 			// Import can bring the tab back only when there is such data.
-			$import_owners = array() === \Vakanssi\Modules\Import\SourceRegistry::detect_all() ? array( 'csv_import' ) : array( 'csv_import', 'import' );
+			// Counted only when Import is the missing tab: detect_all() runs a
+			// COUNT query per source, and no other load reads the answer.
+			$import_owners = array( 'csv_import' );
+			if ( 'import' === $missing && array() !== \Vakanssi\Modules\Import\SourceRegistry::detect_all() ) {
+				$import_owners[] = 'import';
+			}
 			$this->render_missing_tab_notice( $missing, array( 'import' => $import_owners ), (string) $tabs['status']['label'] );
 			?>
 			<?php
@@ -4637,6 +4643,92 @@ class Admin {
 			)
 		);
 		exit;
+	}
+
+	/**
+	 * Send an upload larger than PHP's post_max_size back to its form.
+	 *
+	 * Over post_max_size PHP drops the whole body: $_POST and $_FILES arrive
+	 * empty, so admin-post.php sees no `action` and fires only `admin_post`,
+	 * no handler runs, and the user was left on a blank admin-post.php. The
+	 * two admin upload forms are the CSV job importer (Tools, Import) and Add
+	 * application; each gets its own "too large" message. Nothing is read
+	 * from the lost request and nothing is written: this only redirects, to
+	 * a URL built here rather than the referer itself. A post from any other
+	 * screen is left alone, as before.
+	 *
+	 * @return void
+	 */
+	public function redirect_oversized_upload() {
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+		$length = isset( $_SERVER['CONTENT_LENGTH'] ) ? absint( wp_unslash( $_SERVER['CONTENT_LENGTH'] ) ) : 0;
+		$limit  = (int) wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) );
+		if ( 'POST' !== $method || $limit <= 0 || $length <= $limit ) {
+			return;
+		}
+
+		$target = self::oversized_upload_target( wp_get_referer() );
+		if ( '' === $target ) {
+			return;
+		}
+
+		wp_safe_redirect( $target );
+		exit;
+	}
+
+	/**
+	 * Where an oversized upload goes back to, from the page it was sent from.
+	 *
+	 * Only an admin.php screen of this plugin that has an upload form counts;
+	 * the URL is rebuilt from scratch, so nothing else in the referer is
+	 * carried over. With no referer (a browser may withhold it), a user who
+	 * can open Tools is sent to the CSV importer, the likelier of the two
+	 * forms for a large file.
+	 *
+	 * @param string|false $referer Referer, as wp_get_referer() returns it.
+	 * @return string Redirect URL, or '' to leave the request alone.
+	 */
+	public static function oversized_upload_target( $referer ) {
+		$tools = add_query_arg(
+			array(
+				'page'      => self::MENU_SLUG . '-tools',
+				'tab'       => 'import',
+				'csv_error' => 'too_big',
+			),
+			admin_url( 'admin.php' )
+		);
+
+		if ( ! is_string( $referer ) || '' === $referer ) {
+			return current_user_can( Capabilities::MANAGE_SETTINGS ) ? $tools : '';
+		}
+
+		$parts = wp_parse_url( $referer );
+		$admin = wp_parse_url( admin_url( 'admin.php' ) );
+		if ( ! is_array( $parts ) || ! is_array( $admin ) || ( $parts['host'] ?? '' ) !== ( $admin['host'] ?? '' ) || ( $parts['path'] ?? '' ) !== ( $admin['path'] ?? '' ) ) {
+			return '';
+		}
+
+		$query = array();
+		wp_parse_str( (string) ( $parts['query'] ?? '' ), $query );
+		$page = isset( $query['page'] ) && is_string( $query['page'] ) ? $query['page'] : '';
+
+		if ( self::MENU_SLUG . '-tools' === $page ) {
+			return $tools;
+		}
+
+		// The Applications screen in Add application mode (Pipeline module).
+		if ( vakanssi_module_active( 'pipeline' ) && InboxPage::SLUG === $page && isset( $query['vakanssi_add'] ) ) {
+			return add_query_arg(
+				array(
+					'page'         => InboxPage::SLUG,
+					'vakanssi_add' => 1,
+					'add_error'    => 'vakanssi_file_size',
+				),
+				admin_url( 'admin.php' )
+			);
+		}
+
+		return '';
 	}
 
 	/**

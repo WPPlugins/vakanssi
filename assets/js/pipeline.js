@@ -2067,6 +2067,15 @@
 	}
 
 	/**
+	 * One character a reader can see: anything outside the blank class of
+	 * Support\VisibleText::BLANK_CLASS (the same class settings-pipeline.js
+	 * uses), so a title of only no-break or zero-width spaces is no title here
+	 * as it is on the server's screens. String.prototype.trim() misses the
+	 * zero-width and format characters.
+	 */
+	var VISIBLE_CHAR = /[^\s\p{Z}\p{Cc}\p{Cf}\u115F\u1160\u3164\uFFA0\u2800\u034F\u17B4\u17B5\u180B-\u180F\uFE00-\uFE0F\u{E0000}-\u{E0FFF}]/u;
+
+	/**
 	 * The job name staff see for an application: its job title, "(no title)"
 	 * when the job has none (WordPress lets a job be published untitled; the
 	 * API then sends an empty string), or '' when the application has no job
@@ -2078,7 +2087,7 @@
 	 */
 	function jobLabel( app ) {
 		var title = app && app.job_title ? String( app.job_title ) : '';
-		if ( '' !== title.trim() ) {
+		if ( VISIBLE_CHAR.test( title ) ) {
 			return title;
 		}
 		return app && app.job_id ? __( '(no title)', 'vakanssi' ) : '';

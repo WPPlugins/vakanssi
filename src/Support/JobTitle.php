@@ -27,8 +27,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class JobTitle {
 
 	/**
-	 * The title to show staff: the title itself, or "(no title)" when it is
-	 * empty or only whitespace.
+	 * Whether a title shows nothing to a reader.
+	 *
+	 * PHP's trim() strips only ASCII whitespace, so a title of one no-break space
+	 * passed as a name and printed a blank option. {@see VisibleText} is the
+	 * plugin's rule for that. Callers hold the title either as get_the_title()
+	 * returns it (entities, so "&nbsp;") or decoded, so the check runs on the
+	 * decoded text.
+	 *
+	 * @param string $title Job title as the caller holds it.
+	 * @return bool
+	 */
+	public static function is_blank( $title ) {
+		return ! VisibleText::has_visible( html_entity_decode( (string) $title, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	/**
+	 * The title to show staff: the title itself, or "(no title)" when it has
+	 * no visible character (empty, spaces of any kind, zero-width characters).
 	 *
 	 * The value is returned unchanged otherwise, so the caller's encoding
 	 * (get_the_title() entities, or decoded plain text) is preserved.
@@ -39,7 +55,7 @@ final class JobTitle {
 	public static function label( $title ) {
 		$title = (string) $title;
 
-		return '' === trim( $title ) ? __( '(no title)', 'vakanssi' ) : $title;
+		return self::is_blank( $title ) ? __( '(no title)', 'vakanssi' ) : $title;
 	}
 
 	/**
@@ -60,7 +76,7 @@ final class JobTitle {
 	 */
 	public static function for_job( $stored, $job_id ) {
 		$stored = (string) $stored;
-		if ( '' !== trim( $stored ) ) {
+		if ( ! self::is_blank( $stored ) ) {
 			return $stored;
 		}
 
@@ -125,12 +141,12 @@ final class JobTitle {
 		$drop = array();
 
 		foreach ( $rows as $i => $row ) {
-			if ( '' !== trim( (string) $row['job_title'] ) || (int) $row['job_id'] <= 0 ) {
+			if ( ! self::is_blank( (string) $row['job_title'] ) || (int) $row['job_id'] <= 0 ) {
 				continue;
 			}
 
 			$current = self::current( (int) $row['job_id'] );
-			if ( '' === trim( $current ) ) {
+			if ( self::is_blank( $current ) ) {
 				continue;
 			}
 

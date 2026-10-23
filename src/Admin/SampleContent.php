@@ -272,7 +272,10 @@ final class SampleContent {
 			if ( array() !== $applications->ids_for_candidate( $candidate_id ) ) {
 				continue;
 			}
-			if ( false !== $candidates->delete( $candidate_id ) ) {
+			// $wpdb->delete() answers 0, not false, when the row was already
+			// gone (a person deleted it, or an earlier removal did), and that
+			// was counted as a removal.
+			if ( (int) $candidates->delete( $candidate_id ) > 0 ) {
 				++$counts['candidates'];
 			}
 		}

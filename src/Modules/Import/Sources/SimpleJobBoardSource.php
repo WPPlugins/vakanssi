@@ -408,7 +408,9 @@ class SimpleJobBoardSource extends AbstractSource {
 		$candidates = array();
 		foreach ( $meta as $key => $value ) {
 			$key = (string) $key;
-			if ( '' === $key || '_' === $key[0] ) {
+			// The status is read on its own and becomes the stage; kept here it
+			// also landed in every application's notes as "Jobapp Status: new".
+			if ( '' === $key || '_' === $key[0] || self::STATUS_META === $key ) {
 				continue;
 			}
 			$candidates[ $key ] = array(

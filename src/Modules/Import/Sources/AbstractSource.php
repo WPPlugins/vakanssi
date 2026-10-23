@@ -714,15 +714,10 @@ abstract class AbstractSource implements SourceInterface {
 			return false;
 		}
 
-		$stored = $this->copy_into_storage( $file );
+		$reason = '';
+		$stored = $this->copy_into_storage( $file, $reason );
 		if ( null === $stored ) {
-			$log->add(
-				sprintf(
-					/* translators: %d: source application id. */
-					__( 'Skipped: could not copy the resume file for application %d.', 'vakanssi' ),
-					(int) $source_id
-				)
-			);
+			$log->add( self::copy_refused_message( $reason, (int) $source_id ) );
 			return false;
 		}
 
@@ -770,11 +765,40 @@ abstract class AbstractSource implements SourceInterface {
 	 * (`store_upload()` itself cannot be reused: it requires a genuine PHP
 	 * upload via `is_uploaded_file()`.)
 	 *
-	 * @param string $file Absolute path to the source file.
+	 * @param string      $file   Absolute path to the source file.
+	 * @param string|null $reason Set to why it was refused ('content' when the
+	 *                            bytes are no accepted CV type), else ''.
 	 * @return array<string, mixed>|null Stored metadata, or null on failure.
 	 */
-	protected function copy_into_storage( $file ) {
-		return self::copy_verified_into_storage( $this->storage, $file );
+	protected function copy_into_storage( $file, &$reason = null ) {
+		return self::copy_verified_into_storage( $this->storage, $file, $reason );
+	}
+
+	/**
+	 * The import-log line for a resume that could not be copied.
+	 *
+	 * Says why when the reason is known, so an import that drops CVs tells
+	 * the person running it which files and why, instead of only "could not
+	 * copy".
+	 *
+	 * @param string $reason    Reason from copy_verified_into_storage().
+	 * @param int    $source_id Source application id.
+	 * @return string
+	 */
+	public static function copy_refused_message( $reason, $source_id ) {
+		if ( 'content' === $reason ) {
+			return sprintf(
+				/* translators: %d: source application id. */
+				__( 'Skipped: the resume file for application %d was not imported because its content is not a PDF or Word document.', 'vakanssi' ),
+				(int) $source_id
+			);
+		}
+
+		return sprintf(
+			/* translators: %d: source application id. */
+			__( 'Skipped: could not copy the resume file for application %d.', 'vakanssi' ),
+			(int) $source_id
+		);
 	}
 
 	/**
@@ -788,9 +812,13 @@ abstract class AbstractSource implements SourceInterface {
 	 *
 	 * @param ProtectedStorage $storage Protected storage.
 	 * @param string           $file    Absolute path to the source file.
+	 * @param string|null      $reason  Set to why the file was refused
+	 *                                  ('content' when its bytes are no
+	 *                                  accepted CV type), else ''.
 	 * @return array<string, mixed>|null Stored metadata, or null on failure.
 	 */
-	public static function copy_verified_into_storage( ProtectedStorage $storage, $file ) {
+	public static function copy_verified_into_storage( ProtectedStorage $storage, $file, &$reason = null ) {
+		$reason = '';
 		$storage->ensure();
 
 		// A relative VAKANSSI_STORAGE_DIR would be created in the working directory.
@@ -799,7 +827,7 @@ abstract class AbstractSource implements SourceInterface {
 			return null;
 		}
 
-		$verified = self::verify_cv_file( $file );
+		$verified = self::verify_cv_file( $storage, $file, $reason );
 		if ( null === $verified ) {
 			return null;
 		}
@@ -840,10 +868,13 @@ abstract class AbstractSource implements SourceInterface {
 	 * by extension). Returns the sanitised filename, verified extension, and
 	 * real mime, or null to reject.
 	 *
-	 * @param string $file Absolute source path.
+	 * @param ProtectedStorage $storage Protected storage (owns the signature check).
+	 * @param string           $file    Absolute source path.
+	 * @param string|null      $reason  Set to 'content' when the bytes are no
+	 *                                  accepted CV type.
 	 * @return array{filename: string, ext: string, mime: string}|null
 	 */
-	private static function verify_cv_file( $file ) {
+	private static function verify_cv_file( ProtectedStorage $storage, $file, &$reason = null ) {
 		// safe_filename(), not sanitize_file_name(): a rival plugin's uploads are
 		// untrusted input too, and the stored display name must not carry a bidi
 		// override that spoofs its extension in the recruiter UI.
@@ -862,14 +893,42 @@ abstract class AbstractSource implements SourceInterface {
 			return null;
 		}
 
-		// Content check: a file whose real bytes are a DIFFERENT known type
-		// than its extension claims (an HTML doc renamed .pdf) is refused.
-		// This fails OPEN on an indeterminate result — where finfo is
-		// unavailable wp_check_filetype_and_ext can't confirm the type, and
-		// dropping a legitimate candidate CV would be worse than the
-		// low-severity spoof this guards against. The extension whitelist and
-		// size cap above are the deterministic controls; this is the extra
-		// magic-byte layer when the platform can provide it.
+		// Signature check, the same one the apply form runs: a .pdf, .doc or
+		// .docx must start with that format's bytes. The core check below
+		// rejects only on a non-empty proper_filename, which core sets only
+		// when it renames an image; for an HTML page named cv.pdf it answers
+		// ext and type false instead, so that file passed and was stored as
+		// application/pdf. Extensions without a signature
+		// (rtf, odt, txt, or any added through the filter below) defer to
+		// core's verdict, as on the apply path.
+		//
+		// A file whose bytes are a different type the apply form accepts (a
+		// .docx saved with a .doc name) is kept under the type it really is:
+		// an import runs once, and refusing it would lose a real CV. Bytes that
+		// match none of those types (an HTML page named .pdf, a PDF with junk
+		// before its header, which the apply form refuses too) are refused.
+		if ( ! $storage->content_matches_ext( $file, $ext ) ) {
+			$actual = '';
+			foreach ( array_keys( ProtectedStorage::CV_MIME_MAP ) as $candidate ) {
+				if ( $candidate !== $ext && in_array( $candidate, self::allowed_cv_extensions(), true ) && $storage->content_matches_ext( $file, $candidate ) ) {
+					$actual = $candidate;
+					break;
+				}
+			}
+			if ( '' === $actual ) {
+				$reason = 'content';
+				return null;
+			}
+			$filename = pathinfo( $filename, PATHINFO_FILENAME ) . '.' . $actual;
+			$ext      = $actual;
+		}
+
+		// Content check for the rest: a file whose real bytes are a DIFFERENT
+		// known type than its extension claims is refused. This fails OPEN on
+		// an indeterminate result: where finfo is unavailable
+		// wp_check_filetype_and_ext can't confirm the type, and dropping a
+		// legitimate candidate CV would be worse than the low-severity spoof
+		// this guards against.
 		$mime    = '';
 		$allowed = array();
 		foreach ( self::allowed_cv_extensions() as $allowed_ext ) {

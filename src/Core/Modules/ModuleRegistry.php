@@ -82,9 +82,10 @@ class ModuleRegistry {
 	private $resolving = array();
 
 	/**
-	 * Human-readable diagnostics gathered during resolution (deduplicated).
+	 * Diagnostics gathered during resolution (deduplicated), each a callable
+	 * that returns its translated message.
 	 *
-	 * @var array<string, string>
+	 * @var array<string, callable>
 	 */
 	private $diagnostics = array();
 
@@ -95,6 +96,14 @@ class ModuleRegistry {
 	 * @var array<string, string>
 	 */
 	private $boot_failures = array();
+
+	/**
+	 * Ids of the modules whose boot() completed during the most recent
+	 * {@see load()}, in boot order. Reset on every load() call.
+	 *
+	 * @var string[]
+	 */
+	private $booted = array();
 
 	/**
 	 * Constructor.
@@ -117,11 +126,13 @@ class ModuleRegistry {
 		if ( isset( $this->modules[ $id ] ) ) {
 			$this->add_diagnostic(
 				'duplicate:' . $id,
-				sprintf(
-					/* translators: %s: module id. */
-					__( 'Duplicate module id "%s" ignored; the first registration is kept.', 'vakanssi' ),
-					$id
-				)
+				static function () use ( $id ) {
+					return sprintf(
+						/* translators: %s: module id. */
+						__( 'Duplicate module id "%s" ignored; the first registration is kept.', 'vakanssi' ),
+						$id
+					);
+				}
 			);
 			return false;
 		}
@@ -152,14 +163,18 @@ class ModuleRegistry {
 		try {
 			$this->fire_register_hook();
 		} catch ( \Throwable $e ) {
+			$class   = get_class( $e );
+			$message = $e->getMessage();
 			$this->add_diagnostic(
-				'register-hook-failed:' . get_class( $e ),
-				sprintf(
-					/* translators: 1: exception class, 2: exception message. */
-					__( 'A third-party module registration callback failed (%1$s): %2$s', 'vakanssi' ),
-					get_class( $e ),
-					$e->getMessage()
-				)
+				'register-hook-failed:' . $class,
+				static function () use ( $class, $message ) {
+					return sprintf(
+						/* translators: 1: exception class, 2: exception message. */
+						__( 'A third-party module registration callback failed (%1$s): %2$s', 'vakanssi' ),
+						$class,
+						$message
+					);
+				}
 			);
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- deliberate fault-isolation logging; no dedicated logger exists for boot-time failures.
 			error_log( 'vakanssi: vakanssi/modules/register callback failed: ' . $e->getMessage() );
@@ -224,6 +239,7 @@ class ModuleRegistry {
 		$this->discover();
 
 		$this->boot_failures = array();
+		$this->booted        = array();
 
 		foreach ( $this->resolve_boot_order() as $module ) {
 			if ( ! $this->state( $module->id() )->is_active() ) {
@@ -232,17 +248,23 @@ class ModuleRegistry {
 
 			try {
 				$module->boot( $this->container );
+				$this->booted[] = $module->id();
 			} catch ( \Throwable $e ) {
 				$this->boot_failures[ $module->id() ] = $e->getMessage();
+				$failed_id                            = $module->id();
+				$class                                = get_class( $e );
+				$message                              = $e->getMessage();
 				$this->add_diagnostic(
-					'boot-failed:' . $module->id(),
-					sprintf(
-						/* translators: 1: module id, 2: exception class, 3: exception message. */
-						__( 'Module "%1$s" failed to boot (%2$s): %3$s', 'vakanssi' ),
-						$module->id(),
-						get_class( $e ),
-						$e->getMessage()
-					)
+					'boot-failed:' . $failed_id,
+					static function () use ( $failed_id, $class, $message ) {
+						return sprintf(
+							/* translators: 1: module id, 2: exception class, 3: exception message. */
+							__( 'Module "%1$s" failed to boot (%2$s): %3$s', 'vakanssi' ),
+							$failed_id,
+							$class,
+							$message
+						);
+					}
 				);
 				// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- deliberate fault-isolation logging; no dedicated logger exists for boot-time failures.
 				error_log( sprintf( 'vakanssi: module "%s" failed to boot: %s', $module->id(), $e->getMessage() ) );
@@ -266,6 +288,17 @@ class ModuleRegistry {
 	 */
 	public function boot_failures() {
 		return $this->boot_failures;
+	}
+
+	/**
+	 * Ids of the modules that booted during the most recent {@see load()}, in
+	 * boot order: what is running in this request, as opposed to the stored
+	 * toggles. Empty when load() has not run yet.
+	 *
+	 * @return string[]
+	 */
+	public function booted() {
+		return $this->booted;
 	}
 
 	/**
@@ -316,11 +349,13 @@ class ModuleRegistry {
 		if ( isset( $this->resolving[ $id ] ) ) {
 			$this->add_diagnostic(
 				'cycle:' . $id,
-				sprintf(
-					/* translators: %s: module id. */
-					__( 'Dependency cycle detected involving module "%s"; it has been disabled.', 'vakanssi' ),
-					$id
-				)
+				static function () use ( $id ) {
+					return sprintf(
+						/* translators: %s: module id. */
+						__( 'Dependency cycle detected involving module "%s"; it has been disabled.', 'vakanssi' ),
+						$id
+					);
+				}
 			);
 			return new ModuleState( $id, true, false, ModuleState::REASON_CYCLE );
 		}
@@ -335,12 +370,14 @@ class ModuleRegistry {
 				$dep_reason = ModuleState::REASON_MISSING;
 				$this->add_diagnostic(
 					'missing:' . $id . '>' . $dependency_id,
-					sprintf(
-						/* translators: 1: module id, 2: missing dependency id. */
-						__( 'Module "%1$s" depends on unknown module "%2$s".', 'vakanssi' ),
-						$id,
-						$dependency_id
-					)
+					static function () use ( $id, $dependency_id ) {
+						return sprintf(
+							/* translators: 1: module id, 2: missing dependency id. */
+							__( 'Module "%1$s" depends on unknown module "%2$s".', 'vakanssi' ),
+							$id,
+							$dependency_id
+						);
+					}
 				);
 				break;
 			}
@@ -467,7 +504,17 @@ class ModuleRegistry {
 			$this->state( $id );
 		}
 
-		return array_values( $this->diagnostics );
+		// Translated here, when someone reads them, not when they were
+		// recorded: registration and boot run on plugins_loaded, and a __()
+		// call there loads the text domain too early (WordPress 6.7+ logs
+		// "_load_textdomain_just_in_time was called incorrectly" on every
+		// request while a module is failing).
+		$messages = array();
+		foreach ( $this->diagnostics as $message ) {
+			$messages[] = (string) call_user_func( $message );
+		}
+
+		return $messages;
 	}
 
 	/**
@@ -569,11 +616,12 @@ class ModuleRegistry {
 	/**
 	 * Record a diagnostic, keyed to avoid duplicates.
 	 *
-	 * @param string $key     Stable key for de-duplication.
-	 * @param string $message Human-readable message.
+	 * @param string   $key     Stable key for de-duplication.
+	 * @param callable $message Returns the translated, human-readable message
+	 *                          (called only when diagnostics() is read).
 	 * @return void
 	 */
-	private function add_diagnostic( $key, $message ) {
+	private function add_diagnostic( $key, callable $message ) {
 		$this->diagnostics[ $key ] = $message;
 	}
 

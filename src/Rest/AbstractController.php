@@ -144,8 +144,33 @@ abstract class AbstractController {
 			}
 		}
 
-		$data = $error->get_error_data();
+		$code = $error->get_error_code();
+		$data = $error->get_error_data( $code );
 		$data = is_array( $data ) ? $data : array();
+
+		// Replace the code's data rather than add_data() on top of it: when a
+		// code already has data, core keeps the old copy in additional_data,
+		// and the REST response then carried an extra
+		// "additional_data":[{"status":409}] key whenever the service had
+		// set a status on its conflict error (rating, interviews) and not
+		// when it had not (move). remove() drops the old data and any
+		// additional_data for the code. Every code is taken out and put back
+		// in its original order, the conflict first, because add() appends:
+		// re-adding only the conflict code would make any other code on the
+		// error the primary one.
+		$messages = $error->get_error_messages( $code );
+		$others   = array();
+		foreach ( $error->get_error_codes() as $other ) {
+			if ( $other !== $code ) {
+				$others[] = array( $other, $error->get_error_messages( $other ), $error->get_all_error_data( $other ) );
+			}
+		}
+		foreach ( $error->get_error_codes() as $existing ) {
+			$error->remove( $existing );
+		}
+		foreach ( $messages as $message ) {
+			$error->add( $code, $message );
+		}
 
 		$error->add_data(
 			array_merge(
@@ -156,8 +181,18 @@ abstract class AbstractController {
 					'changed_by' => $changed_by,
 					'changed_at' => $changed_at,
 				)
-			)
+			),
+			$code
 		);
+
+		foreach ( $others as $other ) {
+			foreach ( $other[1] as $message ) {
+				$error->add( $other[0], $message );
+			}
+			foreach ( $other[2] as $other_data ) {
+				$error->add_data( $other_data, $other[0] );
+			}
+		}
 
 		return $error;
 	}

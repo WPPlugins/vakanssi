@@ -11,6 +11,7 @@ use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Repositories\InterviewRepository;
 use Vakanssi\Modules\Interviews\InterviewService;
+use Vakanssi\Modules\Interviews\InterviewSettings;
 use Vakanssi\Rest\AbstractController;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\LocalTime;
@@ -320,7 +321,7 @@ final class InterviewsController extends AbstractController {
 			'title'           => sanitize_text_field( (string) $request->get_param( 'title' ) ),
 			'mode'            => sanitize_key( (string) $request->get_param( 'mode' ) ),
 			'location'        => sanitize_text_field( (string) $request->get_param( 'location' ) ),
-			'duration'        => absint( $request->get_param( 'duration' ) ),
+			'duration'        => InterviewSettings::requested_duration( $request->get_param( 'duration' ) ),
 			'notes'           => sanitize_textarea_field( (string) $request->get_param( 'notes' ) ),
 			'interviewers'    => array_map( 'absint', (array) $request->get_param( 'interviewers' ) ),
 			'start'           => $this->requested_start( $request, 'start' ),

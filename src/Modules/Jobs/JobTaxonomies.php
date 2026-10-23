@@ -36,6 +36,100 @@ class JobTaxonomies {
 	 */
 	public function register() {
 		add_action( 'init', array( $this, 'register_taxonomies' ) );
+		// Priority 21: right after JobPostType adds Add New Job (20), so the
+		// term screens slot in after it, the way core lists Categories and
+		// Tags under Posts.
+		add_action( 'admin_menu', array( $this, 'register_submenus' ), 21 );
+		add_action( 'admin_head', array( $this, 'highlight_hiring_menu' ) );
+	}
+
+	/**
+	 * Submenu slug of a taxonomy's term screen, exactly as core's edit-tags.php
+	 * and term.php set `$submenu_file` (with `&amp;`), so core marks the entry
+	 * current on both screens.
+	 *
+	 * @param string $taxonomy Taxonomy name.
+	 * @return string
+	 */
+	private static function submenu_slug( $taxonomy ) {
+		return 'edit-tags.php?taxonomy=' . $taxonomy . '&amp;post_type=' . JobPostType::POST_TYPE;
+	}
+
+	/**
+	 * Add Departments and Locations to the Hiring menu.
+	 *
+	 * Core adds a taxonomy's menu entry only under a post type that has its own
+	 * top-level menu. Jobs nest under Hiring (`show_in_menu` => 'vakanssi'), so
+	 * both term screens were reachable only by URL. Each entry carries the
+	 * taxonomy's own `manage_terms` capability (MANAGE_JOBS), so a role that
+	 * cannot manage terms is never shown it.
+	 *
+	 * @return void
+	 */
+	public function register_submenus() {
+		global $submenu;
+
+		$type = get_post_type_object( JobPostType::POST_TYPE );
+		if ( ! $type || ! is_string( $type->show_in_menu ) || '' === $type->show_in_menu ) {
+			return;
+		}
+		$parent = $type->show_in_menu;
+
+		// After Add New Job when it is there, else after All Jobs, else appended.
+		$position = null;
+		$anchors  = array( 'post-new.php?post_type=' . JobPostType::POST_TYPE, 'edit.php?post_type=' . JobPostType::POST_TYPE );
+		foreach ( $anchors as $anchor ) {
+			foreach ( (array) ( $submenu[ $parent ] ?? array() ) as $index => $item ) {
+				if ( isset( $item[2] ) && $anchor === $item[2] ) {
+					$position = $index + 1;
+					break 2;
+				}
+			}
+		}
+
+		foreach ( array( self::DEPARTMENT, self::LOCATION ) as $taxonomy ) {
+			$tax = get_taxonomy( $taxonomy );
+			if ( ! $tax || ! $tax->show_ui ) {
+				continue;
+			}
+			add_submenu_page(
+				$parent,
+				$tax->labels->name,
+				$tax->labels->menu_name,
+				$tax->cap->manage_terms,
+				self::submenu_slug( $taxonomy ),
+				'',
+				$position
+			);
+			if ( null !== $position ) {
+				++$position;
+			}
+		}
+	}
+
+	/**
+	 * Open the Hiring menu on the Departments and Locations screens.
+	 *
+	 * Core sets `$parent_file` to `edit.php?post_type=vakanssi_job` there, which
+	 * is not a top-level menu, so no menu opened and nothing was highlighted.
+	 * Runs on admin_head: after edit-tags.php and term.php set `$parent_file`,
+	 * and before wp-admin/menu-header.php reads it to mark the open menu.
+	 *
+	 * @return void
+	 */
+	public function highlight_hiring_menu() {
+		global $parent_file;
+
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		if ( ! $screen || ! in_array( $screen->base, array( 'edit-tags', 'term' ), true )
+			|| ! in_array( $screen->taxonomy, array( self::DEPARTMENT, self::LOCATION ), true ) ) {
+			return;
+		}
+
+		$type = get_post_type_object( JobPostType::POST_TYPE );
+		if ( $type && is_string( $type->show_in_menu ) && '' !== $type->show_in_menu ) {
+			$parent_file = $type->show_in_menu; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- the open-menu slug core reads in menu-header.php; set only on this plugin's own two term screens.
+		}
 	}
 
 	/**
@@ -61,9 +155,23 @@ class JobTaxonomies {
 			JobPostType::POST_TYPE,
 			array(
 				'labels'             => array(
-					'name'          => _x( 'Departments', 'taxonomy general name', 'vakanssi' ),
-					'singular_name' => _x( 'Department', 'taxonomy singular name', 'vakanssi' ),
-					'menu_name'     => __( 'Departments', 'vakanssi' ),
+					'name'                  => _x( 'Departments', 'taxonomy general name', 'vakanssi' ),
+					'singular_name'         => _x( 'Department', 'taxonomy singular name', 'vakanssi' ),
+					'menu_name'             => __( 'Departments', 'vakanssi' ),
+					'all_items'             => __( 'All Departments', 'vakanssi' ),
+					'edit_item'             => __( 'Edit Department', 'vakanssi' ),
+					'view_item'             => __( 'View Department', 'vakanssi' ),
+					'update_item'           => __( 'Update Department', 'vakanssi' ),
+					'add_new_item'          => __( 'Add New Department', 'vakanssi' ),
+					'new_item_name'         => __( 'New Department Name', 'vakanssi' ),
+					'parent_item'           => __( 'Parent Department', 'vakanssi' ),
+					'parent_item_colon'     => __( 'Parent Department:', 'vakanssi' ),
+					'search_items'          => __( 'Search Departments', 'vakanssi' ),
+					'not_found'             => __( 'No departments found.', 'vakanssi' ),
+					'no_terms'              => __( 'No departments', 'vakanssi' ),
+					'back_to_items'         => __( 'Go to Departments', 'vakanssi' ),
+					'items_list'            => __( 'Departments list', 'vakanssi' ),
+					'items_list_navigation' => __( 'Departments list navigation', 'vakanssi' ),
 				),
 				'hierarchical'       => true,
 				'public'             => false,
@@ -84,12 +192,23 @@ class JobTaxonomies {
 			JobPostType::POST_TYPE,
 			array(
 				'labels'             => array(
-					'name'          => _x( 'Locations', 'taxonomy general name', 'vakanssi' ),
-					'singular_name' => _x( 'Location', 'taxonomy singular name', 'vakanssi' ),
-					'menu_name'     => __( 'Locations', 'vakanssi' ),
-					'add_new_item'  => __( 'Add New Location', 'vakanssi' ),
-					'search_items'  => __( 'Search Locations', 'vakanssi' ),
-					'all_items'     => __( 'All Locations', 'vakanssi' ),
+					'name'                  => _x( 'Locations', 'taxonomy general name', 'vakanssi' ),
+					'singular_name'         => _x( 'Location', 'taxonomy singular name', 'vakanssi' ),
+					'menu_name'             => __( 'Locations', 'vakanssi' ),
+					'add_new_item'          => __( 'Add New Location', 'vakanssi' ),
+					'search_items'          => __( 'Search Locations', 'vakanssi' ),
+					'all_items'             => __( 'All Locations', 'vakanssi' ),
+					'edit_item'             => __( 'Edit Location', 'vakanssi' ),
+					'view_item'             => __( 'View Location', 'vakanssi' ),
+					'update_item'           => __( 'Update Location', 'vakanssi' ),
+					'new_item_name'         => __( 'New Location Name', 'vakanssi' ),
+					'parent_item'           => __( 'Parent Location', 'vakanssi' ),
+					'parent_item_colon'     => __( 'Parent Location:', 'vakanssi' ),
+					'not_found'             => __( 'No locations found.', 'vakanssi' ),
+					'no_terms'              => __( 'No locations', 'vakanssi' ),
+					'back_to_items'         => __( 'Go to Locations', 'vakanssi' ),
+					'items_list'            => __( 'Locations list', 'vakanssi' ),
+					'items_list_navigation' => __( 'Locations list navigation', 'vakanssi' ),
 				),
 				'hierarchical'       => true,
 				'public'             => false,

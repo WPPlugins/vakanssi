@@ -49,6 +49,27 @@ final class InterviewSettings {
 	}
 
 	/**
+	 * The length a create request asked for, or the site default when it did
+	 * not ask.
+	 *
+	 * The REST create routes ran a missing `duration` through absint(), and
+	 * the 0 that gives was raised to MIN_DURATION, so an interview created
+	 * without a length lasted 5 minutes instead of the default set under
+	 * Settings. Absent (null) or an empty string means "not asked"; anything
+	 * else is the caller's number, refused or raised later as before.
+	 *
+	 * @param mixed $requested Raw `duration` request param.
+	 * @return int
+	 */
+	public static function requested_duration( $requested ) {
+		if ( null === $requested || ( is_string( $requested ) && '' === trim( $requested ) ) ) {
+			return (int) self::current()['duration'];
+		}
+
+		return absint( $requested );
+	}
+
+	/**
 	 * The refusal for a requested interview length above MAX_DURATION, or null.
 	 *
 	 * A length someone typed is refused rather than shortened without a word:

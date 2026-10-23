@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.3
+Stable tag: 1.2.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -222,6 +222,20 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.4 =
+* New: Departments and Locations are in the Hiring menu.
+* Fixed: the importer checks each CV's contents. A PDF or Word file saved under the wrong one of those extensions is kept under its real type; anything else is skipped, and the import log says why.
+* Fixed: Simple Job Board import no longer adds "Jobapp Status" to every application's notes.
+* Fixed: an interview title longer than 191 characters is shortened to fit. Before, scheduling failed with "Could not save the interview."
+* Fixed: a note made only of invisible characters says "The note is empty." instead of a generic error.
+* Fixed: a CSV import, or a CV on Add application, that is larger than the server's upload limit now usually goes back to its form with the "too large" message instead of a blank page.
+* Fixed: if removing all applicant data leaves a CV behind, its folder keeps its protection files.
+* Fixed: Site Health no longer reports outbound requests as blocked when the site can still reach itself, and names a block_local_requests filter when that is the cause.
+* Fixed: a job whose title is only invisible characters shows as "(no title)" in filters and on the board.
+* Fixed: the support report lists the modules that are actually running, and a module that fails to load no longer causes a "translation loading triggered too early" notice.
+* Fixed: the Tools screen runs three fewer database queries.
+* Changed: REST API. A rating outside 0 to 4 is refused, a stale expected rating returns a conflict, an interview created without a length uses the default from your settings, and conflict responses all have the same shape.
+
 = 1.2.3 =
 * Fixed: moving a candidate in the drawer no longer makes the drawer jump. The confirmation is a short message in the corner, and the previous/next arrows stay in the drawer's title bar.
 * Fixed: on a site turned into a multisite network, the main site keeps finding, exporting and deleting the CVs it stored before the change, and uninstalling with "Delete all data" removes them.
@@ -235,24 +249,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: a link to a settings or Tools tab that is not there says why, and names the feature that would bring it back.
 * Fixed: when another page, post type or taxonomy uses your job address, the notice names it instead of calling it a plugin.
 * Fixed: email help says the company name is set in Settings > General, and the Apply button help names the shortcode option that can override it.
-
-= 1.2.2 =
-* Fixed: a completed interview can no longer be cancelled, so nobody is told that a meeting which took place was called off.
-* Fixed: an interviewer you remove from an interview gets a calendar cancellation for their copy. Everyone else gets one update, as before.
-* Changed: interview invites to your team name the candidate and link to the application. The candidate's own invite is unchanged.
-* Fixed: interview emails for a job without a title no longer have a subject that ends in a colon.
-* Fixed: Resend sends the interview as it is now, not as it was when the drawer opened.
-* Changed: a site that keeps taking applications after the closing date (the vakanssi/intake/block_expired_jobs filter) now shows the form on the job page too, without the past closing date. Google stops listing the job, as for any expired job.
-* Fixed: a stage name made only of invisible characters, such as a non-breaking space, is refused.
-* Fixed: the setup wizard's careers-page check notices widget changes, new posts and menu items deleted outside the menu screen, and two quick "Add to menu" clicks add one item.
-
-= 1.2.1 =
-* Fixed: Hiring HQ counts only roles that are taking applications. Expired, password-protected, draft and sample jobs no longer count as open, and a site with no jobs no longer says every role is receiving applications.
-* Fixed: Hiring HQ's latest applications include hired, rejected and withdrawn ones, with their status.
-* Fixed: clearing a stage name in Settings > Pipeline no longer deletes the stage. The save is refused; tick Delete to remove a stage.
-* Fixed: note times use your site's time zone and the same format as the Activity tab, and dates in a personal-data export are marked UTC.
-* Fixed: the candidate drawer no longer offers Send email when the Email module is off, shows a stage move in Activity straight away, keeps a counter after you move the open candidate to another stage, and tells screen readers the name of the candidate you moved to.
-* Fixed: the Applications page no longer logs a permission error for recruiters on every load.
-* Added: the setup wizard's last screen says whether your home page links to the careers page, and on classic themes can add it to your header menu.
-* Changed: the brand colour is now in Settings > General, next to your company name and logo. It also works with the Email module off.
 

@@ -113,17 +113,14 @@ final class SupportReport {
 
 		$rows[ __( 'Enabled modules', 'vakanssi' ) ] = $this->safe(
 			function () {
-				$modules = vakanssi_option( 'modules', array() );
-				if ( ! is_array( $modules ) || array() === $modules ) {
-					return self::NOT_SET;
-				}
-				$on = array();
-				foreach ( $modules as $id => $enabled ) {
-					if ( $enabled ) {
-						$on[] = (string) $id;
-					}
-				}
-				return array() === $on ? __( 'none', 'vakanssi' ) : implode( ', ', $on );
+				// The modules that booted in this request, not the stored
+				// toggles: those list only modules someone switched (a fresh
+				// site has none, so this said "(not set)"), and can name an id
+				// that is off because a dependency is off, or that no longer
+				// exists. Module ids only, never settings.
+				$registry = vakanssi()->get( 'modules' );
+				$on       = $registry ? $registry->booted() : array();
+				return array() === $on ? __( 'none', 'vakanssi' ) : implode( ', ', array_map( 'strval', $on ) );
 			}
 		);
 

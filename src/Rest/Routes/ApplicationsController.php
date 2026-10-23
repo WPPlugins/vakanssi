@@ -221,15 +221,24 @@ final class ApplicationsController extends AbstractController {
 					'callback'            => array( $this, 'set_rating' ),
 					'permission_callback' => $this->require_object_cap( 'evaluate_application' ),
 					'args'                => array(
+						// Typed with bounds and no sanitize_callback, so core
+						// validates them (rest_parse_request_arg): out of range
+						// or not an integer is a 400 rest_invalid_param. absint
+						// used to turn -2 into 2 and "abc" into 0 (a cleared
+						// rating), and the service clamped 7 to 4.
 						'rating'          => array(
-							'required'          => true,
-							'sanitize_callback' => 'absint',
+							'required' => true,
+							'type'     => 'integer',
+							'minimum'  => 0,
+							'maximum'  => 4,
 						),
 						// Optimistic-concurrency precondition: the rating the
 						// client last read (0 is meaningful — "still unrated" —
 						// so absent, not zero, means "no precondition").
 						'expected_rating' => array(
-							'sanitize_callback' => 'absint',
+							'type'    => 'integer',
+							'minimum' => 0,
+							'maximum' => 4,
 						),
 					),
 				),

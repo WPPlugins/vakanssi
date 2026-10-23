@@ -35,6 +35,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class InterviewService {
 
 	/**
+	 * Characters the `interviews.title` column holds (varchar(191)).
+	 */
+	const TITLE_MAX = 191;
+
+	/**
 	 * @var InterviewRepository
 	 */
 	private $repo;
@@ -138,9 +143,7 @@ final class InterviewService {
 				// when the field was left blank, so the key exists and the default
 				// never fired — leaving the invite with no name of its own. Blank
 				// is "no visible character", so a no-break space is blank too.
-				'title'           => VisibleText::has_visible( (string) ( $input['title'] ?? '' ) )
-					? (string) $input['title']
-					: __( 'Interview', 'vakanssi' ),
+				'title'           => self::stored_title( $input['title'] ?? '', __( 'Interview', 'vakanssi' ) ),
 				'stage_id'        => (int) ( $input['stage_id'] ?? 0 ),
 				'mode'            => $this->clean_mode( $input['mode'] ?? 'video' ),
 				'location'        => (string) ( $input['location'] ?? '' ),
@@ -486,8 +489,8 @@ final class InterviewService {
 		// A sent title with no visible character is stored as a blank one is,
 		// so the emails and calendar entry fall back to the job's name. A
 		// title stored before 1.2.3 and sent back unchanged is left as it is.
-		if ( isset( $input['title'] ) && $title !== (string) $interview['title'] && ! VisibleText::has_visible( $title ) ) {
-			$title = '';
+		if ( isset( $input['title'] ) && $title !== (string) $interview['title'] ) {
+			$title = self::stored_title( $title, '' );
 		}
 		$mode     = $this->clean_mode( $input['mode'] ?? $interview['mode'] );
 		$location = (string) ( $input['location'] ?? $interview['location'] );
@@ -1207,6 +1210,25 @@ final class InterviewService {
 		}
 
 		return $attendees;
+	}
+
+	/**
+	 * The title to store for a new or changed interview title.
+	 *
+	 * Cut to the column here, then asked whether it has a visible character,
+	 * so the check sees exactly what is stored. Left to MySQL, an update cut
+	 * 191 zero-width spaces and a letter to the zero-width spaces, and an
+	 * insert over the column length was refused outright by wpdb.
+	 *
+	 * @param mixed  $title    Sent title (already sanitised).
+	 * @param string $fallback What to store when no visible character is left.
+	 * @return string
+	 */
+	public static function stored_title( $title, $fallback ) {
+		$title = (string) $title;
+		$title = function_exists( 'mb_substr' ) ? mb_substr( $title, 0, self::TITLE_MAX ) : substr( $title, 0, self::TITLE_MAX );
+
+		return VisibleText::has_visible( $title ) ? $title : (string) $fallback;
 	}
 
 	/**

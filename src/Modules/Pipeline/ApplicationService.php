@@ -401,20 +401,24 @@ class ApplicationService {
 		if ( null !== $expected_rating ) {
 			$expected = max( 0, min( 4, (int) $expected_rating ) );
 
+			$conflict = new \WP_Error(
+				'vakanssi_conflict',
+				__( 'Someone else rated this application. It is shown with the current rating.', 'vakanssi' ),
+				array( 'status' => 409 )
+			);
+
 			// Re-setting the identical score is a no-op, not a conflict — and it
 			// has to be handled here because MySQL reports 0 affected rows when
 			// the new value equals the old, which is indistinguishable from a
-			// lost claim.
+			// lost claim. Only while the row still holds that score, though:
+			// a stale expected value that happens to equal the new one used to
+			// answer 200 although the live rating was something else.
 			if ( $rating === $expected ) {
-				return $rating;
+				return (int) $application['rating'] === $expected ? $rating : $conflict;
 			}
 
 			if ( 1 !== $this->applications->claim_rating( $application_id, $rating, $expected ) ) {
-				return new \WP_Error(
-					'vakanssi_conflict',
-					__( 'Someone else rated this application. It is shown with the current rating.', 'vakanssi' ),
-					array( 'status' => 409 )
-				);
+				return $conflict;
 			}
 
 			$this->audit->log( 'application', $application_id, 'rating_set', array( 'rating' => $rating ) );

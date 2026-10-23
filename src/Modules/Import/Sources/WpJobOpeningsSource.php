@@ -659,15 +659,10 @@ class WpJobOpeningsSource implements SourceInterface {
 			return;
 		}
 
-		$stored = $this->copy_into_storage( $file );
+		$reason = '';
+		$stored = $this->copy_into_storage( $file, $reason );
 		if ( null === $stored ) {
-			$log->add(
-				sprintf(
-					/* translators: %d: source application id. */
-					__( 'Skipped: could not copy the resume file for application %d.', 'vakanssi' ),
-					(int) $post->ID
-				)
-			);
+			$log->add( AbstractSource::copy_refused_message( $reason, (int) $post->ID ) );
 			return;
 		}
 
@@ -716,13 +711,14 @@ class WpJobOpeningsSource implements SourceInterface {
 	 * (`store_upload()` itself cannot be reused: it requires a genuine PHP
 	 * upload via `is_uploaded_file()`.)
 	 *
-	 * @param string $file Absolute path to the source file.
+	 * @param string      $file   Absolute path to the source file.
+	 * @param string|null $reason Set to why it was refused, else ''.
 	 * @return array<string, mixed>|null Stored metadata, or null on failure.
 	 */
-	private function copy_into_storage( $file ) {
+	private function copy_into_storage( $file, &$reason = null ) {
 		// Shared implementation — same whitelist, size cap, magic-byte check,
 		// and orphan cleanup as every other source (see AbstractSource).
-		return AbstractSource::copy_verified_into_storage( $this->storage, $file );
+		return AbstractSource::copy_verified_into_storage( $this->storage, $file, $reason );
 	}
 
 	/**

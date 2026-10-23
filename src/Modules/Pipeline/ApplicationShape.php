@@ -104,7 +104,9 @@ final class ApplicationShape {
 	 */
 	private static function job_title( array $row ) {
 		$title = isset( $row['job_title'] ) ? (string) $row['job_title'] : '';
-		if ( '' === trim( $title ) && ! empty( $row['job_id'] ) ) {
+		// The same blank rule as JobTitle (a no-break or zero-width space is
+		// no title), so the board and the server screens agree.
+		if ( JobTitle::is_blank( $title ) && ! empty( $row['job_id'] ) ) {
 			$title = JobTitle::current( (int) $row['job_id'] );
 		}
 

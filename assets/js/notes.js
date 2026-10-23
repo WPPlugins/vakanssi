@@ -33,6 +33,26 @@
 	function val( s ) { return s[ 0 ]; }
 	function set( s ) { return s[ 1 ]; }
 
+	/**
+	 * The reason the server gave for refusing a write, or the fallback.
+	 *
+	 * Only a `vakanssi_*` REST error carries a message this plugin wrote for
+	 * the author ("The note is empty."). apiFetch rejects a non-JSON reply or
+	 * a network failure with a message of its own (`invalid_json`,
+	 * `fetch_error`), which names nothing the author can act on, so those keep
+	 * the fallback.
+	 *
+	 * @param {*}      err      Rejection from the api client.
+	 * @param {string} fallback Message when the server gave no reason.
+	 * @return {string} Message to show.
+	 */
+	function serverMessage( err, fallback ) {
+		if ( err && 'string' === typeof err.code && 0 === err.code.indexOf( 'vakanssi_' ) && 'string' === typeof err.message && '' !== err.message ) {
+			return err.message;
+		}
+		return fallback;
+	}
+
 	// One shared stand-in for "this payload carries no notes block", so
 	// the resync effect below has a stable identity to compare and does not
 	// re-render the panel on every pass through it.
@@ -164,7 +184,7 @@
 						notify( __( 'This note was changed somewhere else. Showing the latest version.', 'vakanssi' ), e.id );
 						return;
 					}
-					notify( __( 'Could not save the note.', 'vakanssi' ), e.id );
+					notify( serverMessage( err, __( 'Could not save the note.', 'vakanssi' ) ), e.id );
 				} );
 		}
 
@@ -209,7 +229,7 @@
 					// the drawer body, so the open tab is not disturbed.
 					if ( props.reload ) { props.reload(); }
 				} )
-				.catch( function () { set( busyState )( false ); notify( __( 'Could not post the note.', 'vakanssi' ), 'composer' ); } );
+				.catch( function ( err ) { set( busyState )( false ); notify( serverMessage( err, __( 'Could not post the note.', 'vakanssi' ) ), 'composer' ); } );
 		}
 
 		// Tell the drawer when this panel holds something a close or a step to

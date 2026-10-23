@@ -2473,8 +2473,9 @@ class ProtectedStorage {
 	 * unreadable folder is a survivor here, and is named as such, without
 	 * throwing out of an uninstall before its tables are dropped.
 	 *
-	 * When anything survives, the folder keeps its storage marker (not
-	 * counted as a survivor), so a later purge can still prove it is ours.
+	 * When anything survives, the folder keeps its guard files and its
+	 * storage marker (none counted as a survivor), so what is left stays
+	 * protected and a later purge can still prove the folder is ours.
 	 *
 	 * @param string $real Real path of the folder.
 	 * @return array<int, string> Paths that still exist after the attempt.
@@ -2487,16 +2488,17 @@ class ProtectedStorage {
 
 		$survivors = array();
 
-		// The storage marker goes last, and stays while anything else
-		// survived: it is what proves the folder is ours to a later purge,
-		// which refuses an unmarked folder.
-		if ( in_array( self::SENTINEL, $entries, true ) ) {
-			$entries   = array_values( array_diff( $entries, array( self::SENTINEL ) ) );
-			$entries[] = self::SENTINEL;
-		}
+		// The guard files go after everything else, the storage marker last
+		// of all, and every one of them stays while anything else survived:
+		// the deny rule and the index files keep a CV left behind from being
+		// served, and the marker is what proves the folder is ours to a later
+		// purge, which refuses an unmarked folder.
+		$guards  = array_values( array_diff( array_intersect( $entries, self::GUARD_FILES ), array( self::SENTINEL ) ) );
+		$marker  = in_array( self::SENTINEL, $entries, true ) ? array( self::SENTINEL ) : array();
+		$entries = array_merge( array_values( array_diff( $entries, self::GUARD_FILES ) ), $guards, $marker );
 
 		foreach ( $entries as $entry ) {
-			if ( '.' === $entry || '..' === $entry || ( self::SENTINEL === $entry && array() !== $survivors ) ) {
+			if ( '.' === $entry || '..' === $entry || ( array() !== $survivors && in_array( $entry, self::GUARD_FILES, true ) ) ) {
 				continue;
 			}
 			$path = trailingslashit( $real ) . $entry;

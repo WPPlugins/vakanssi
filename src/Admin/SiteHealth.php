@@ -658,9 +658,15 @@ final class SiteHealth {
 				esc_html__( 'WordPress can make the outbound and loopback requests Vakanssi uses for spam checks and self-verification.', 'vakanssi' )
 			);
 		}
-		$own_host   = (string) wp_parse_url( home_url(), PHP_URL_HOST );
-		$accessible = defined( 'WP_ACCESSIBLE_HOSTS' ) ? (string) WP_ACCESSIBLE_HOSTS : '';
-		if ( '' !== $own_host && false !== stripos( $accessible, $own_host ) ) {
+		// Ask core whether a request to this site would be blocked, rather than
+		// re-deriving its rules: WP_Http::block_request() lets a request to
+		// localhost or to the siteurl host through even when
+		// WP_ACCESSIBLE_HOSTS is unset, unless `block_local_requests` says
+		// otherwise, and matches the WP_ACCESSIBLE_HOSTS wildcards
+		// (wp-includes/class-wp-http.php). A substring search of that
+		// constant missed the first rule and reported a site that can reach
+		// itself as critically blocked.
+		if ( ! ( new \WP_Http() )->block_request( home_url( '/' ) ) ) {
 			return $this->result(
 				'vakanssi_egress',
 				__( 'Outbound HTTP is restricted but loopbacks are allowed', 'vakanssi' ),
@@ -668,6 +674,21 @@ final class SiteHealth {
 				esc_html__( 'WP_HTTP_BLOCK_EXTERNAL is enabled. Vakanssi self-checks work, but add your captcha host to WP_ACCESSIBLE_HOSTS if you use those features.', 'vakanssi' )
 			);
 		}
+		// Core answers a request to localhost or to the siteurl host from the
+		// `block_local_requests` filter alone, before WP_ACCESSIBLE_HOSTS is
+		// read, so for such a host adding it to that constant changes nothing.
+		$host     = (string) wp_parse_url( home_url( '/' ), PHP_URL_HOST );
+		$site     = (string) wp_parse_url( site_url(), PHP_URL_HOST );
+		$is_local = '' !== $host && ( 'localhost' === $host || $site === $host );
+		if ( $is_local ) {
+			return $this->result(
+				'vakanssi_egress',
+				__( 'Outbound HTTP is blocked for Vakanssi', 'vakanssi' ),
+				'critical',
+				esc_html__( 'WP_HTTP_BLOCK_EXTERNAL is enabled and a block_local_requests filter blocks requests to your own site, so Vakanssi cannot verify CV-file protection or run its compatibility test. Remove that filter, or let it allow requests to your own site.', 'vakanssi' )
+			);
+		}
+
 		return $this->result(
 			'vakanssi_egress',
 			__( 'Outbound HTTP is blocked for Vakanssi', 'vakanssi' ),
