@@ -48,6 +48,17 @@ class JobDetails {
 	private static $apply_rendered = array();
 
 	/**
+	 * Jobs whose details block the page has already placed itself this request
+	 * ([vakanssi_job_details], or the Elementor Job Details widget, which renders
+	 * through that shortcode), keyed by job id. The content append then leaves its
+	 * own copy out, so the page shows the block once. Static for the same reason
+	 * as {@see $apply_rendered}.
+	 *
+	 * @var array<int, bool>
+	 */
+	private static $details_placed = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param JobFields $fields Field reader.
@@ -133,6 +144,15 @@ class JobDetails {
 	 * @return string
 	 */
 	public function append_to_content( $content ) {
+		// get_the_excerpt() on a job with no hand-written excerpt builds one by
+		// running the_content (wp_trim_excerpt()), inside the main loop when a
+		// theme prints a summary above the body. Appending there leaked the facts
+		// into the excerpt text and took $this->rendered, so the real body pass
+		// came back with no details and no apply form.
+		if ( doing_filter( 'get_the_excerpt' ) ) {
+			return $content;
+		}
+
 		// Registered only on a single job page (register_content_filter()).
 		// These guards keep the append to the job's own content in the main
 		// loop, once: a widget or a related-posts block on the same page that
@@ -177,8 +197,11 @@ class JobDetails {
 
 		// The details block can be dropped from the auto-append — the owner may
 		// place it themselves with [vakanssi_job_details], or leave it off. The
-		// schema and the rest of the appended block are unaffected.
-		$details = $this->setting_on( 'hide_job_details' ) ? '' : $this->details_html( $post_id );
+		// schema and the rest of the appended block are unaffected. It is also
+		// left out when the page already showed it: a [vakanssi_job_details] in
+		// the body renders at the_content priority 11, before this append at 20,
+		// and a widget above the content renders earlier still.
+		$details = ( $this->setting_on( 'hide_job_details' ) || isset( self::$details_placed[ $post_id ] ) ) ? '' : $this->details_html( $post_id );
 
 		// The "Other open roles" cross-links can be turned off too (a pure UX
 		// choice — no structured-data implications).
@@ -344,7 +367,55 @@ class JobDetails {
 			$post_id = (int) get_queried_object_id();
 		}
 
-		return $post_id ? wp_kses( Svg::strip_unsafe_elements( $this->details_html( $post_id ) ), Svg::rich() ) : '';
+		$html = $post_id ? wp_kses( Svg::strip_unsafe_elements( $this->details_html( $post_id ) ), Svg::rich() ) : '';
+
+		// Tell the content append the page has placed this job's block, so it
+		// does not print a second one. Only a render the visitor can see counts:
+		// a hidden pass (an SEO plugin reading the content in the head, an
+		// excerpt) that claimed the slot would leave the page with no block.
+		if ( '' !== $html && self::render_is_visible() ) {
+			self::$details_placed[ $post_id ] = true;
+		}
+
+		return $html;
+	}
+
+	/**
+	 * Whether what is being rendered right now can reach the visitor.
+	 *
+	 * Hidden passes are the ones whose output is never printed in the page body:
+	 * anything during `wp`, `template_redirect` or `wp_head`; the `get_header`
+	 * action (Elementor Pro's theme support renders the theme's header.php there
+	 * into a buffer it throws away); excerpt building; and a the_content run
+	 * outside the main loop (SEO plugins and related-posts widgets read a post's
+	 * content that way). Everything else counts as visible, including the
+	 * theme's own header.php, which runs after the get_header action has
+	 * finished. The `get_footer` action is NOT hidden: Elementor Pro's theme
+	 * support prints its visible footer, and wp_footer with any popups, inside
+	 * it, and the footer comes after the content anyway.
+	 *
+	 * Known cost: Elementor Pro's theme support also prints its own (visible)
+	 * header template inside get_header, so a Job Details or Apply widget in
+	 * that header, on a theme without Elementor locations, shows a second copy.
+	 *
+	 * The once-per-page latches only listen to visible renders: a hidden pass
+	 * that took a slot made the details block or the apply form vanish, and a
+	 * missing block is worse than a repeated one (Google wants every JobPosting
+	 * value visible, and a candidate needs the form).
+	 *
+	 * @return bool
+	 */
+	private static function render_is_visible() {
+		foreach ( array( 'wp', 'template_redirect', 'wp_head', 'get_header' ) as $hidden ) {
+			if ( doing_action( $hidden ) ) {
+				return false;
+			}
+		}
+		if ( doing_filter( 'get_the_excerpt' ) ) {
+			return false;
+		}
+
+		return ! ( doing_filter( 'the_content' ) && ! ( in_the_loop() && is_main_query() ) );
 	}
 
 	/**
@@ -500,8 +571,9 @@ class JobDetails {
 	 * captures the anchor; and every field id inside the form is duplicated,
 	 * which breaks the label/field associations screen readers rely on.
 	 *
-	 * First render wins, so the form appears wherever the page puts it first.
-	 * The guard is static because each producer builds its own JobDetails.
+	 * The first visible render wins, so the form appears wherever the page puts
+	 * it first. Hidden passes are not counted (see render_is_visible()). The
+	 * guard is static because each producer builds its own JobDetails.
 	 *
 	 * @param int $post_id Job id.
 	 * @return string
@@ -530,10 +602,15 @@ class JobDetails {
 
 		// The Elementor editor canvas re-renders widgets in one request and must
 		// keep previewing the form, or the widget looks broken while composing.
-		if ( isset( self::$apply_rendered[ $post_id ] ) && ! Builders\WidgetContext::is_elementor_edit_mode() ) {
-			return '';
+		// A hidden pass (see render_is_visible()) neither reads nor takes the
+		// slot: when an SEO plugin's head render or an excerpt took it, the page
+		// the candidate reads came back with no form at all.
+		if ( self::render_is_visible() ) {
+			if ( isset( self::$apply_rendered[ $post_id ] ) && ! Builders\WidgetContext::is_elementor_edit_mode() ) {
+				return '';
+			}
+			self::$apply_rendered[ $post_id ] = true;
 		}
-		self::$apply_rendered[ $post_id ] = true;
 
 		wp_enqueue_style( 'vakanssi-careers' );
 

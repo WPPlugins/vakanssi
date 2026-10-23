@@ -200,6 +200,32 @@ class LegacyBlockThemeArchive {
 	}
 
 	/**
+	 * Whether job pages use the theme's single-post template.
+	 *
+	 * The archive setting does not matter here: a careers page fixes the
+	 * listing, but job pages are branded through register_block_template() on
+	 * a block theme whatever the listing mode. The setup wizard reads this too,
+	 * so its Finish screen does not promise a branded layout it cannot give.
+	 *
+	 * @return bool
+	 */
+	public static function job_pages_unbranded() {
+		return static::missing_block_template_api() && static::running_block_theme();
+	}
+
+	/**
+	 * Dismissal flag for the page-mode notice, per user. Separate from
+	 * {@see DISMISSED_META} so dismissing the job-pages notice never hides
+	 * the listing warning if the built-in archive is switched on later.
+	 */
+	const DISMISSED_PAGES_META = 'vakanssi_dismissed_legacy_block_job_pages';
+
+	/**
+	 * Query arg the page-mode notice's dismiss link carries.
+	 */
+	const DISMISS_PAGES_ARG = 'vakanssi-dismiss-legacy-block-job-pages';
+
+	/**
 	 * Show the notice on Vakanssi screens only.
 	 *
 	 * Contextual rather than global: this is a configuration problem the site
@@ -209,10 +235,18 @@ class LegacyBlockThemeArchive {
 	 * @return void
 	 */
 	public function notice() {
-		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) || ! static::affected() ) {
+		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) || ! static::job_pages_unbranded() ) {
 			return;
 		}
-		if ( get_user_meta( get_current_user_id(), self::DISMISSED_META, true ) ) {
+		// Page mode (the archive off) gets its own notice and its own dismissal.
+		$listing = static::affected();
+		// An owner who chose the theme's template gets the same layout on 6.7+,
+		// so updating WordPress would change nothing for them.
+		if ( ! $listing && 'vakanssi' !== vakanssi_setting( 'single_template', 'vakanssi' ) ) {
+			return;
+		}
+		$arg = $listing ? self::DISMISS_ARG : self::DISMISS_PAGES_ARG;
+		if ( get_user_meta( get_current_user_id(), $listing ? self::DISMISSED_META : self::DISMISSED_PAGES_META, true ) ) {
 			return;
 		}
 
@@ -222,9 +256,14 @@ class LegacyBlockThemeArchive {
 		}
 
 		$dismiss_url = wp_nonce_url(
-			add_query_arg( self::DISMISS_ARG, '1' ),
-			self::DISMISS_ARG
+			add_query_arg( $arg, '1' ),
+			$arg
 		);
+
+		if ( ! $listing ) {
+			$this->job_pages_notice( $dismiss_url );
+			return;
+		}
 
 		?>
 		<div class="notice notice-warning">
@@ -254,6 +293,39 @@ class LegacyBlockThemeArchive {
 	}
 
 	/**
+	 * The notice for a site in page mode: the listing is fine, job pages are not.
+	 *
+	 * @param string $dismiss_url Nonced dismiss link.
+	 * @return void
+	 */
+	private function job_pages_notice( $dismiss_url ) {
+		?>
+		<div class="notice notice-warning">
+			<p>
+				<strong><?php esc_html_e( 'Vakanssi: job pages use your theme\'s post layout.', 'vakanssi' ); ?></strong>
+				<?php
+				printf(
+					/* translators: %s: current WordPress version. */
+					esc_html__( 'With a block theme on WordPress %s, job pages show your theme\'s standard post layout instead of the Vakanssi job layout; the job details and the application form still work. Update WordPress to 6.7 or later to get the Vakanssi layout.', 'vakanssi' ),
+					esc_html( get_bloginfo( 'version' ) )
+				);
+				?>
+			</p>
+			<p>
+				<?php if ( current_user_can( 'update_core' ) ) : ?>
+					<a class="button button-primary" href="<?php echo esc_url( self_admin_url( 'update-core.php' ) ); ?>">
+						<?php esc_html_e( 'Go to WordPress Updates', 'vakanssi' ); ?>
+					</a>
+				<?php endif; ?>
+				<a class="button" href="<?php echo esc_url( $dismiss_url ); ?>">
+					<?php esc_html_e( 'Dismiss', 'vakanssi' ); ?>
+				</a>
+			</p>
+		</div>
+		<?php
+	}
+
+	/**
 	 * Record a dismissal against the current user.
 	 *
 	 * Per user rather than per site: on a multi-author site the person who
@@ -262,17 +334,25 @@ class LegacyBlockThemeArchive {
 	 * @return void
 	 */
 	public function maybe_dismiss() {
-		if ( ! isset( $_GET[ self::DISMISS_ARG ] ) ) {
-			return;
-		}
-		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			return;
-		}
-		check_admin_referer( self::DISMISS_ARG );
+		foreach ( array( self::DISMISS_ARG, self::DISMISS_PAGES_ARG ) as $arg ) {
+			if ( ! isset( $_GET[ $arg ] ) ) {
+				continue;
+			}
+			if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
+				return;
+			}
+			check_admin_referer( $arg );
 
-		update_user_meta( get_current_user_id(), self::DISMISSED_META, 1 );
+			// Each key written through its constant, so the uninstall
+			// inventory test can see both.
+			if ( self::DISMISS_ARG === $arg ) {
+				update_user_meta( get_current_user_id(), self::DISMISSED_META, 1 );
+			} else {
+				update_user_meta( get_current_user_id(), self::DISMISSED_PAGES_META, 1 );
+			}
 
-		wp_safe_redirect( remove_query_arg( array( self::DISMISS_ARG, '_wpnonce' ) ) );
-		exit;
+			wp_safe_redirect( remove_query_arg( array( $arg, '_wpnonce' ) ) );
+			exit;
+		}
 	}
 }

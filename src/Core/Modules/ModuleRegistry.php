@@ -240,6 +240,7 @@ class ModuleRegistry {
 
 		$this->boot_failures = array();
 		$this->booted        = array();
+		$this->clear_diagnostics( array( 'boot-failed:' ) );
 
 		foreach ( $this->resolve_boot_order() as $module ) {
 			if ( ! $this->state( $module->id() )->is_active() ) {
@@ -628,11 +629,34 @@ class ModuleRegistry {
 	/**
 	 * Clear memoised resolution state after registrations/toggles change.
 	 *
+	 * Only the diagnostics resolution recomputes (cycles, missing
+	 * dependencies) are cleared. A duplicate id or a failed registration
+	 * callback is recorded once, during registration, and a failed boot is
+	 * cleared by the next load(); a later registration or toggle must not
+	 * erase them.
+	 *
 	 * @return void
 	 */
 	private function reset_resolution() {
-		$this->states      = array();
-		$this->resolving   = array();
-		$this->diagnostics = array();
+		$this->states    = array();
+		$this->resolving = array();
+		$this->clear_diagnostics( array( 'cycle:', 'missing:' ) );
+	}
+
+	/**
+	 * Drop the diagnostics whose key starts with one of the given prefixes.
+	 *
+	 * @param string[] $prefixes Key prefixes.
+	 * @return void
+	 */
+	private function clear_diagnostics( array $prefixes ) {
+		foreach ( array_keys( $this->diagnostics ) as $key ) {
+			foreach ( $prefixes as $prefix ) {
+				if ( 0 === strpos( $key, $prefix ) ) {
+					unset( $this->diagnostics[ $key ] );
+					break;
+				}
+			}
+		}
 	}
 }

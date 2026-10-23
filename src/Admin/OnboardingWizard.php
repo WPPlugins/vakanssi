@@ -15,6 +15,7 @@ use Vakanssi\Modules\Email\EmailTemplates;
 use Vakanssi\Modules\Email\Mailer;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Modules\Jobs\LegacyBlockThemeArchive;
 use Vakanssi\Modules\Jobs\PermalinkBase;
 use Vakanssi\Modules\Jobs\PermalinkConflicts;
 use Vakanssi\Modules\Jobs\SampleJobs;
@@ -58,6 +59,13 @@ final class OnboardingWizard {
 	 * @var bool|null
 	 */
 	private $has_published_jobs = null;
+
+	/**
+	 * The class that says whether job pages can be branded (see __construct()).
+	 *
+	 * @var string
+	 */
+	private $legacy_archive = LegacyBlockThemeArchive::class;
 
 	/**
 	 * Admin page slug.
@@ -163,6 +171,21 @@ final class OnboardingWizard {
 		'hiring',
 		'recruitment',
 	);
+
+	/**
+	 * Constructor.
+	 *
+	 * The test suite runs on a WordPress that has register_block_template(),
+	 * so it passes a LegacyBlockThemeArchive subclass that forces the
+	 * WP < 6.7 block-theme answer, the same seam the notice's tests use.
+	 *
+	 * @param string $legacy_archive LegacyBlockThemeArchive or a subclass.
+	 */
+	public function __construct( $legacy_archive = LegacyBlockThemeArchive::class ) {
+		if ( is_string( $legacy_archive ) && is_a( $legacy_archive, LegacyBlockThemeArchive::class, true ) ) {
+			$this->legacy_archive = $legacy_archive;
+		}
+	}
 
 	/**
 	 * Hook registration.
@@ -3071,11 +3094,22 @@ final class OnboardingWizard {
 		}
 
 		$job_addresses = $this->resulting_addresses( 'skip' );
-		$sub           = esc_html__( 'Branded layout, no theme setup needed.', 'vakanssi' );
+		// A block theme on WordPress < 6.7 cannot get the branded job template
+		// (LegacyBlockThemeArchive explains why), so do not promise it there.
+		// Only while the job page layout setting asks for it: with "My theme's
+		// template" updating WordPress would change nothing.
+		$unbranded = 'vakanssi' === vakanssi_setting( 'single_template', 'vakanssi' )
+			&& (bool) call_user_func( array( $this->legacy_archive, 'job_pages_unbranded' ) );
+		$sub       = $unbranded
+			? esc_html__( 'Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' )
+			: esc_html__( 'Branded layout, no theme setup needed.', 'vakanssi' );
 		if ( $moved_base ) {
 			$sub = sprintf(
-				/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
-				esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Branded layout, no theme setup needed.', 'vakanssi' ),
+				$unbranded
+					/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
+					? esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' )
+					/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
+					: esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Branded layout, no theme setup needed.', 'vakanssi' ),
 				esc_html( PermalinkBase::base() ),
 				esc_html( PermalinkBase::DEFAULT_BASE )
 			);

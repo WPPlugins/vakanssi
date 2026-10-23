@@ -59,6 +59,8 @@ final class CandidateContactService {
 				continue;
 			}
 			$value = Sanitizer::without_null_bytes( sanitize_text_field( (string) $fields[ $key ] ) );
+			// Cut to the column first, so a long value sent again is not a change.
+			$value = CandidateRepository::fit_columns( array( $key => $value ) )[ $key ];
 			if ( $value !== (string) $candidate[ $key ] ) {
 				$row_update[ $key ] = $value;
 				$changed[]          = $key;

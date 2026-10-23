@@ -683,7 +683,11 @@
 			return Object.assign( {}, payload, timeline, { application: Object.assign( {}, payload.application, patch ) } );
 		}
 
-		useEffect( function () {
+		// A layout effect, so React applies it before the browser paints: the
+		// host's render that delivers a confirmed stage also unlocks the bar and
+		// brings the position counter back, and a passive effect could let one
+		// frame show that next to the old stage, still pressed (bug #13).
+		useLayoutEffect( function () {
 			var known = props.knownStage;
 			if ( ! known || known.id !== props.id ) {
 				return;
@@ -1886,7 +1890,7 @@
 		 * @return {string} Group label.
 		 */
 		function navGroupLabel( pos ) {
-			if ( ! pos ) {
+			if ( ! pos || pos.pending ) {
 				return __( 'Candidate navigation', 'vakanssi' );
 			}
 			if ( undefined !== pos.left ) {
@@ -1907,12 +1911,17 @@
 
 		/**
 		 * The visible counter: "2 of 3" while the candidate is in the column the
-		 * arrows walk, or "2 left in New" once they have moved out of it.
+		 * arrows walk, or "2 left in New" once they have moved out of it. Empty
+		 * while their move is waiting for the server (`pending`): the span still
+		 * renders at its minimum width, so the arrows do not close up.
 		 *
 		 * @param {Object} pos Position descriptor.
 		 * @return {string} Counter text.
 		 */
 		function navPositionText( pos ) {
+			if ( pos.pending ) {
+				return '';
+			}
 			if ( undefined !== pos.left ) {
 				if ( ! pos.left ) {
 					/* translators: %s: stage name. */
@@ -2723,17 +2732,17 @@
 		var drawerKnownStage = drawerStageState[ 0 ];
 		var setDrawerKnownStage = drawerStageState[ 1 ];
 		var drawerStageSeqRef = useRef( 0 );
-		// Applications with a move in flight (app id -> true), not just the
+		// Applications with a move in flight (app id -> how many), not just the
 		// open one: a drawer reopened on an app whose move has not answered yet
 		// must start locked too, and a second app's move must not unlock it.
-		// One flag per app: two overlapping moves of the SAME app (a board drag
-		// while its drawer move is in flight) would clear it on the first
-		// answer; the drawer is a modal over the board, so that overlap is not
-		// reachable from the UI.
+		// A count, not a flag: the same app can have two moves in flight (move
+		// it in the drawer, close the drawer and drag the card back, or drag it
+		// twice), and the first answer must not unlock the drawer or bring its
+		// position counter back while the second move is still waiting.
 		var movingState = useState( {} );
 		var moving = movingState[ 0 ];
 		var setMoving = movingState[ 1 ];
-		// The same set, readable synchronously: two clicks in one task (a
+		// The same per-candidate counts, readable synchronously: two clicks in one task (a
 		// keyboard repeat, a double click) both run before React re-renders the
 		// bar disabled, so the guard in requestMove() reads this instead.
 		var movingRef = useRef( {} );
@@ -2761,20 +2770,15 @@
 		}
 
 		function markMoving( appId, on ) {
-			if ( on ) {
-				movingRef.current[ appId ] = true;
+			var count = ( movingRef.current[ appId ] || 0 ) + ( on ? 1 : -1 );
+			if ( count > 0 ) {
+				movingRef.current[ appId ] = count;
 			} else {
 				delete movingRef.current[ appId ];
 			}
-			setMoving( function ( cur ) {
-				var next = Object.assign( {}, cur );
-				if ( on ) {
-					next[ appId ] = true;
-				} else {
-					delete next[ appId ];
-				}
-				return next;
-			} );
+			// The ref is the source of truth; the state is a copy of it, so the
+			// last call in a batch leaves the newest counts.
+			setMoving( Object.assign( {}, movingRef.current ) );
 		}
 
 		// Patches ONE card's status/stage_id from a fresh server payload —
@@ -3248,6 +3252,10 @@
 		// another column gets `left`: how many are still in the column the
 		// arrows walk ("2 left in New"). A card that is merely hidden by the
 		// search filter is not "moved", and keeps no counter, as before.
+		// While the open candidate's own move is waiting for the server, the
+		// board already shows the card in its new column but the drawer's stage
+		// bar still shows the old stage, so the counter claims nothing
+		// (`pending`) until the answer. The arrows are unaffected.
 		var navAnchorId = ( drawer && drawer.navStageId ) ? stageBucketId( drawer.navStageId ) : 0;
 		var navMovedOut = !! navAnchorId && navLiveIdx < 0 && ( apps || [] ).some( function ( a ) {
 			return a.id === drawer.id && stageBucketId( a.stage_id ) !== navAnchorId;
@@ -3257,6 +3265,9 @@
 			navPosition = { index: navLiveIdx + 1, total: navList.length, stage: stageName( navAnchorId ) };
 		} else if ( navMovedOut ) {
 			navPosition = { left: navList.length, stage: stageName( navAnchorId ) };
+		}
+		if ( navPosition && moving[ drawer.id ] ) {
+			navPosition = { pending: true };
 		}
 
 		// Every stage always renders; closed (won/lost) stages collapse to a narrow

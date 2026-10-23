@@ -75,6 +75,19 @@ class ApplicationForm {
 	private $notice_rendered = false;
 
 	/**
+	 * This request's redirect notice, built once (null until then).
+	 *
+	 * Building it consumes the single-use retry payload. The form can render
+	 * more than once in a request (an SEO plugin reading the job's content in
+	 * the head, then the page itself), and before this a hidden first pass used
+	 * the payload up, so the form the candidate saw said only "could not be
+	 * submitted" instead of the reason.
+	 *
+	 * @var string|null
+	 */
+	private $notice_html = null;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param SpamGuard $spam Spam guard.
@@ -91,6 +104,9 @@ class ApplicationForm {
 	public function register() {
 		add_filter( 'vakanssi/jobs/apply_markup', array( $this, 'render' ), 10, 2 );
 		add_filter( 'vakanssi/jobs/has_apply_path', array( $this, 'provides_apply_path' ), 10, 2 );
+		// First on `wp`, so a hidden render hooked earlier on `wp` (which uses
+		// up the retry payload) cannot have its notice cleared afterwards.
+		add_action( 'wp', array( $this, 'reset_request_state' ), PHP_INT_MIN );
 		add_action( 'template_redirect', array( $this, 'enqueue_standalone_notice' ) );
 		add_action( 'wp_footer', array( $this, 'render_standalone_notice' ) );
 	}
@@ -472,6 +488,22 @@ class ApplicationForm {
 	}
 
 	/**
+	 * Start each request with no notice built and no answers handed back.
+	 *
+	 * One request is one page in production, so this changes nothing there. It
+	 * keeps the once-per-request notice from carrying over when a process
+	 * serves more than one main query (the test suite does).
+	 *
+	 * @return void
+	 */
+	public function reset_request_state() {
+		$this->notice_html     = null;
+		$this->notice_rendered = false;
+		$this->retry           = array();
+		$this->is_retry        = false;
+	}
+
+	/**
 	 * Load the careers sheet when a refusal lands somewhere other than the form.
 	 *
 	 * @return void
@@ -517,6 +549,20 @@ class ApplicationForm {
 	 * @return string
 	 */
 	private function notice() {
+		if ( null === $this->notice_html ) {
+			$this->notice_html = $this->build_notice();
+		}
+
+		return $this->notice_html;
+	}
+
+	/**
+	 * Build the post-submission notice from the redirect state. Called once per
+	 * request, through notice().
+	 *
+	 * @return string
+	 */
+	private function build_notice() {
 		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- shows the requester's own redirect notice; the error branch consumes the single-use retry token's payload (consume_retry()) and deletes only the requester's own notice transient, keyed by their IP in notice_key(); the token is the credential.
 		if ( isset( $_GET['vakanssi_applied'] ) ) {
 			$this->notice_rendered = true;

@@ -40,6 +40,16 @@ final class InterviewService {
 	const TITLE_MAX = 191;
 
 	/**
+	 * Width of `interviews.location` and `interviews.candidate_name`, in
+	 * characters (Schema). Values are cut to these in PHP before the write:
+	 * wpdb refuses an over-long insert. The update is a prepared query that
+	 * MySQL would cut anyway (wpdb turns strict mode off); it is cut here too
+	 * so every path stores the same thing.
+	 */
+	const LOCATION_MAX       = 255;
+	const CANDIDATE_NAME_MAX = 191;
+
+	/**
 	 * @var InterviewRepository
 	 */
 	private $repo;
@@ -146,10 +156,10 @@ final class InterviewService {
 				'title'           => self::stored_title( $input['title'] ?? '', __( 'Interview', 'vakanssi' ) ),
 				'stage_id'        => (int) ( $input['stage_id'] ?? 0 ),
 				'mode'            => $this->clean_mode( $input['mode'] ?? 'video' ),
-				'location'        => (string) ( $input['location'] ?? '' ),
+				'location'        => self::fit( $input['location'] ?? '', self::LOCATION_MAX ),
 				'duration'        => $duration,
 				'token'           => $token,
-				'candidate_name'  => (string) ( $input['candidate_name'] ?? '' ),
+				'candidate_name'  => self::fit( $input['candidate_name'] ?? '', self::CANDIDATE_NAME_MAX ),
 				'candidate_email' => (string) ( $input['candidate_email'] ?? '' ),
 				'ics_uid'         => $ics_uid,
 				'sequence'        => 0,
@@ -493,7 +503,7 @@ final class InterviewService {
 			$title = self::stored_title( $title, '' );
 		}
 		$mode     = $this->clean_mode( $input['mode'] ?? $interview['mode'] );
-		$location = (string) ( $input['location'] ?? $interview['location'] );
+		$location = self::fit( $input['location'] ?? $interview['location'], self::LOCATION_MAX );
 		// A length that was not sent, or that equals the stored one (the edit form
 		// sends the current length on every save), keeps the stored one exactly,
 		// even one above today's maximum saved before it existed: editing the
@@ -1225,10 +1235,22 @@ final class InterviewService {
 	 * @return string
 	 */
 	public static function stored_title( $title, $fallback ) {
-		$title = (string) $title;
-		$title = function_exists( 'mb_substr' ) ? mb_substr( $title, 0, self::TITLE_MAX ) : substr( $title, 0, self::TITLE_MAX );
+		$title = self::fit( $title, self::TITLE_MAX );
 
 		return VisibleText::has_visible( $title ) ? $title : (string) $fallback;
+	}
+
+	/**
+	 * A value cut to a column width in characters.
+	 *
+	 * @param mixed $value Value to store.
+	 * @param int   $max   Column width in characters.
+	 * @return string
+	 */
+	public static function fit( $value, $max ) {
+		$value = (string) $value;
+
+		return function_exists( 'mb_substr' ) ? mb_substr( $value, 0, (int) $max ) : substr( $value, 0, (int) $max );
 	}
 
 	/**

@@ -112,6 +112,81 @@ class SubmissionHandler {
 	public function register() {
 		add_action( 'admin_post_nopriv_vakanssi_apply', array( $this, 'handle' ) );
 		add_action( 'admin_post_vakanssi_apply', array( $this, 'handle' ) );
+		add_action( 'admin_init', array( $this, 'redirect_oversized' ) );
+	}
+
+	/**
+	 * Send an application over PHP's post_max_size back to its job page.
+	 *
+	 * Over that limit PHP drops the whole body: $_POST and $_FILES arrive
+	 * empty, so admin-post.php finds no `action`, runs no handler, and the
+	 * applicant was left on a blank page. This runs on `admin_init`, which
+	 * admin-post.php fires before it looks for an action, and only on that
+	 * script. There is no nonce or job id to read, so the only lead is
+	 * the referer, and it is trusted only as far as it names a published job
+	 * on this site that takes applications. The redirect is rebuilt from that
+	 * job and the message is a fixed string: nothing from the request is
+	 * echoed. Anything else is left alone.
+	 *
+	 * @return void
+	 */
+	public function redirect_oversized() {
+		if ( 'admin-post.php' !== ( isset( $GLOBALS['pagenow'] ) ? $GLOBALS['pagenow'] : '' ) ) {
+			return;
+		}
+		$method = isset( $_SERVER['REQUEST_METHOD'] ) ? strtoupper( sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) ) : '';
+		$length = isset( $_SERVER['CONTENT_LENGTH'] ) ? absint( wp_unslash( $_SERVER['CONTENT_LENGTH'] ) ) : 0;
+		$limit  = (int) wp_convert_hr_to_bytes( (string) ini_get( 'post_max_size' ) );
+		if ( 'POST' !== $method || $limit <= 0 || $length <= $limit ) {
+			return;
+		}
+
+		$job_id = self::job_from_referer( wp_get_referer() );
+		if ( $job_id <= 0 ) {
+			return;
+		}
+
+		set_transient(
+			$this->form->notice_key(),
+			sprintf(
+				/* translators: %s: the size limit, e.g. "5 MB". */
+				__( 'That file is larger than the %s limit.', 'vakanssi' ),
+				size_format( ( new \Vakanssi\Security\ProtectedStorage() )->max_upload_size() )
+			),
+			MINUTE_IN_SECONDS
+		);
+
+		wp_safe_redirect( add_query_arg( 'vakanssi_apply_error', '1', $this->return_url( $job_id ) ) . '#vakanssi-apply' );
+		exit;
+	}
+
+	/**
+	 * The open, published job a referer on this site points at, or 0.
+	 *
+	 * @param string|false $referer Referer, as wp_get_referer() returns it.
+	 * @return int
+	 */
+	private static function job_from_referer( $referer ) {
+		if ( ! is_string( $referer ) || '' === $referer || wp_parse_url( $referer, PHP_URL_HOST ) !== wp_parse_url( home_url(), PHP_URL_HOST ) ) {
+			return 0;
+		}
+
+		$job_id = url_to_postid( $referer );
+		if ( ! $job_id || JobPostType::POST_TYPE !== get_post_type( $job_id ) ) {
+			// Plain permalinks: /?vakanssi_job=<slug>. url_to_postid() drops the
+			// query string, so it finds nothing, or the static front page.
+			$query = array();
+			wp_parse_str( (string) wp_parse_url( $referer, PHP_URL_QUERY ), $query );
+			$slug   = isset( $query[ JobPostType::POST_TYPE ] ) && is_string( $query[ JobPostType::POST_TYPE ] ) ? sanitize_title( $query[ JobPostType::POST_TYPE ] ) : '';
+			$post   = '' !== $slug ? get_page_by_path( $slug, OBJECT, JobPostType::POST_TYPE ) : null;
+			$job_id = $post instanceof \WP_Post ? (int) $post->ID : 0;
+		}
+
+		if ( ! $job_id || JobPostType::POST_TYPE !== get_post_type( $job_id ) || 'publish' !== get_post_status( $job_id ) || null !== CaptureService::job_closed( $job_id ) ) {
+			return 0;
+		}
+
+		return (int) $job_id;
 	}
 
 	/**

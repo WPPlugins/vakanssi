@@ -179,6 +179,7 @@ final class Inventory {
 			'vakanssi_candidates_view',
 			'vakanssi_candidates_group',
 			'vakanssi_dismissed_legacy_block_archive',
+			'vakanssi_dismissed_legacy_block_job_pages',
 			'vakanssi_import_notice_dismissed',
 			'vakanssi_import_notice_snoozed_until',
 			'vakanssi_dismissed_setting_notices',

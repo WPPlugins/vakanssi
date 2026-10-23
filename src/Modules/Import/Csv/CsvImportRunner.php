@@ -101,8 +101,10 @@ final class CsvImportRunner {
 
 			// The competitor sources warn when a location resolves no country
 			// (Google for Jobs withholds the whole schema without one); the CSV
-			// path was silent. Same heads-up, once per batch.
-			if ( '' !== (string) $out['data']['location'] && '' === (string) get_post_meta( $id, JobFields::META_COUNTRY, true ) ) {
+			// path was silent. Same heads-up, once per batch. Only for a
+			// location that was stored: one that cannot be a term ("???") is
+			// skipped (and logged below), so the job has no location at all.
+			if ( '' !== (string) get_post_meta( $id, JobFields::META_DISPLAY_LABEL, true ) && '' === (string) get_post_meta( $id, JobFields::META_COUNTRY, true ) ) {
 				++$country_gaps;
 				if ( 1 === $country_gaps ) {
 					$log->add(

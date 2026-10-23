@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.5
+Stable tag: 1.2.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -222,6 +222,17 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.2.6 =
+* Fixed: a job page whose description contains the Job Details shortcode shows the details block once instead of twice.
+* Fixed: on themes that show an excerpt before the job description, the job page no longer loses its details block and apply form, and the excerpt no longer includes the job details.
+* Fixed: an apply form placed in the job description with its shortcode no longer disappears when an SEO plugin reads the page first.
+* Fixed: after a refused application, the candidate sees the reason instead of a generic error when another plugin reads the page before it is shown.
+* Fixed: while a stage move is still saving, the drawer no longer shows the candidate's position in the new stage next to the old stage.
+* Fixed: on WordPress older than 6.7 with a block theme, the setup wizard no longer promises the branded job page layout, and a notice says job pages use your theme's post layout until you update.
+* Fixed: an application whose CV is larger than the server's upload limit goes back to the job page with the "too large" message instead of a blank page.
+* Fixed: very long interview locations, candidate names and candidate locations are shortened to fit. Before, saving could fail.
+* Fixed: the CSV job import no longer warns about a missing country for a row whose location was skipped.
+
 = 1.2.5 =
 * Fixed: editing a location, even just its description, no longer changes the city of jobs in the locations under it, and editing "Remote" no longer gives remote jobs the city "Remote".
 * Fixed: saving a job without changes keeps all of its locations, for example after an import, instead of keeping only the first one alphabetically.
@@ -233,18 +244,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: picking a team on the careers page also shows its sub-teams' roles and roles that list it as a second team, matching the shortcode's department setting.
 * Fixed: visitors can no longer list departments used only by draft, private, password-protected, expired or sample jobs through the REST API, or read department descriptions there.
 * Changed: the Departments and Locations screens explain each field in plain words, and saving jobs says "Job published" and "2 jobs updated" instead of "Post".
-
-= 1.2.4 =
-* New: Departments and Locations are in the Hiring menu.
-* Fixed: the importer checks each CV's contents. A PDF or Word file saved under the wrong one of those extensions is kept under its real type; anything else is skipped, and the import log says why.
-* Fixed: Simple Job Board import no longer adds "Jobapp Status" to every application's notes.
-* Fixed: an interview title longer than 191 characters is shortened to fit. Before, scheduling failed with "Could not save the interview."
-* Fixed: a note made only of invisible characters says "The note is empty." instead of a generic error.
-* Fixed: a CSV import, or a CV on Add application, that is larger than the server's upload limit now usually goes back to its form with the "too large" message instead of a blank page.
-* Fixed: if removing all applicant data leaves a CV behind, its folder keeps its protection files.
-* Fixed: Site Health no longer reports outbound requests as blocked when the site can still reach itself, and names a block_local_requests filter when that is the cause.
-* Fixed: a job whose title is only invisible characters shows as "(no title)" in filters and on the board.
-* Fixed: the support report lists the modules that are actually running, and a module that fails to load no longer causes a "translation loading triggered too early" notice.
-* Fixed: the Tools screen runs three fewer database queries.
-* Changed: REST API. A rating outside 0 to 4 is refused, a stale expected rating returns a conflict, an interview created without a length uses the default from your settings, and conflict responses all have the same shape.
 

@@ -51,6 +51,58 @@ class CandidateRepository extends Repository {
 	const REPLACED_EMAILS_KEY = 'replaced_emails';
 
 	/**
+	 * Free-text columns cut to their width in PHP before every write, in
+	 * characters (Schema: varchar(191)). wpdb refuses an insert whose value is
+	 * longer than its column, so a long name from an import or an edit failed
+	 * with a generic error instead of being stored.
+	 */
+	const COLUMN_LENGTHS = array(
+		'first_name' => 191,
+		'last_name'  => 191,
+		'location'   => 191,
+	);
+
+	/**
+	 * Cut the free-text columns of a candidate write to their width.
+	 *
+	 * Public so a caller that applies a visible-text rule can cut first and
+	 * check what will actually be stored.
+	 *
+	 * @param array<string, mixed> $data Column => value pairs.
+	 * @return array<string, mixed>
+	 */
+	public static function fit_columns( array $data ) {
+		foreach ( self::COLUMN_LENGTHS as $column => $max ) {
+			if ( isset( $data[ $column ] ) && is_string( $data[ $column ] ) ) {
+				$data[ $column ] = function_exists( 'mb_substr' ) ? mb_substr( $data[ $column ], 0, $max ) : substr( $data[ $column ], 0, $max );
+			}
+		}
+
+		return $data;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @param array<string, mixed> $data Column => value pairs.
+	 * @return int
+	 */
+	public function insert( array $data ) {
+		return parent::insert( self::fit_columns( $data ) );
+	}
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * @param int                  $id   Primary key.
+	 * @param array<string, mixed> $data Column => value pairs.
+	 * @return int|false
+	 */
+	public function update( $id, array $data ) {
+		return parent::update( $id, self::fit_columns( $data ) );
+	}
+
+	/**
 	 * {@inheritDoc}
 	 */
 	protected function table() {
