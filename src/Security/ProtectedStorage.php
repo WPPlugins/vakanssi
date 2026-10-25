@@ -180,6 +180,26 @@ class ProtectedStorage {
 	const PREVIOUS_COUNT_LIMIT = 1000;
 
 	/**
+	 * Outcomes of {@see classify_dir()} and of a delete
+	 * ({@see delete_storage()}'s `reason`, {@see purge_deleted_site_dir()}).
+	 *
+	 * - `absent`: the folder is proven not to exist.
+	 * - `never_ours`: a link, an unsafe target, the current site's own folder
+	 *   (when asked about another site's), or a readable folder without the
+	 *   storage marker. Never deleted.
+	 * - `ours`: proven to be the plugin's folder for that site.
+	 * - `unknown`: none of the above could be proven.
+	 * - `deleted` / `partial`: after a delete of an `ours` folder, nothing
+	 *   left / something survived.
+	 */
+	const OUTCOME_ABSENT     = 'absent';
+	const OUTCOME_NEVER_OURS = 'never_ours';
+	const OUTCOME_OURS       = 'ours';
+	const OUTCOME_UNKNOWN    = 'unknown';
+	const OUTCOME_DELETED    = 'deleted';
+	const OUTCOME_PARTIAL    = 'partial';
+
+	/**
 	 * Absolute path to the protected directory.
 	 *
 	 * @return string
@@ -1721,6 +1741,11 @@ class ProtectedStorage {
 	 * @return string|false Absolute path, or false when invalid/absent.
 	 */
 	private function resolve_in( $base, $stored ) {
+		// realpath() throws on a NUL byte on PHP 8 (and warns on 7.4): such a
+		// name, only ever from a tampered row, resolves to nothing.
+		if ( false !== strpos( (string) $stored, "\0" ) ) {
+			return false;
+		}
 		$real     = realpath( trailingslashit( $base ) . $stored );
 		$realbase = realpath( $base );
 
@@ -2097,6 +2122,72 @@ class ProtectedStorage {
 			return $dirs;
 		}
 
+		$current = realpath( (string) $this->base_dir() );
+		foreach ( $this->previous_candidates() as $kind => $path ) {
+			$real = $this->usable_previous_dir( $path );
+			if ( false !== $real && $real !== $current && ! in_array( $real, $dirs, true ) ) {
+				$dirs[ $kind ] = $real;
+			}
+		}
+
+		return $dirs;
+	}
+
+	/**
+	 * The paths {@see previous_dirs_by_kind()} checks, before any check:
+	 * each root (not itself a link) with this site's segment, or bare for
+	 * the `network_*` kinds. Empty while the location is not valid.
+	 *
+	 * @return array<string, string> Paths keyed by kind.
+	 */
+	private function previous_candidates() {
+		$paths = array();
+		foreach ( $this->previous_roots() as $kind => $root ) {
+			list( $root, $tail ) = $root;
+			if ( is_link( untrailingslashit( $root ) ) ) {
+				continue;
+			}
+			$paths[ $kind ] = untrailingslashit( $root ) . ( '' !== $tail ? '/' . $tail : '' );
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * Earlier folders this site remembers that are links, or sit in a root
+	 * that is one: {@see previous_candidates()} leaves them out, and nothing
+	 * is deleted through an earlier root, or its site folder, that is itself
+	 * a link, so CVs behind one cannot be accounted for. (A current root that
+	 * is a link, or an earlier root whose parent is one, is deleted through.)
+	 *
+	 * @return array<int, string> Paths.
+	 */
+	private function previous_link_paths() {
+		$paths = array();
+		foreach ( $this->previous_roots() as $root ) {
+			list( $root, $tail ) = $root;
+
+			$path = untrailingslashit( $root ) . ( '' !== $tail ? '/' . $tail : '' );
+			if ( is_link( untrailingslashit( $root ) ) || is_link( $path ) ) {
+				$paths[] = $path;
+			}
+		}
+
+		return $paths;
+	}
+
+	/**
+	 * The roots {@see previous_candidates()} builds paths from, keyed by
+	 * kind: `array( root, tail )`, the tail being this site's segment or ''
+	 * for the `network_*` kinds. Empty while the location is not valid.
+	 *
+	 * @return array<string, array{0: string, 1: string}>
+	 */
+	private function previous_roots() {
+		if ( ! $this->has_valid_location() ) {
+			return array();
+		}
+
 		$segment = $this->site_segment();
 		$state   = $this->roots_state();
 		$roots   = array(
@@ -2112,19 +2203,12 @@ class ProtectedStorage {
 			$roots['network_custom']  = array( $state['previous'], '' );
 		}
 
-		$current = realpath( (string) $this->base_dir() );
-		foreach ( $roots as $kind => $root ) {
-			list( $root, $tail ) = $root;
-			if ( '' === $root || is_link( untrailingslashit( $root ) ) ) {
-				continue;
+		return array_filter(
+			$roots,
+			static function ( $root ) {
+				return '' !== $root[0];
 			}
-			$real = $this->usable_previous_dir( untrailingslashit( $root ) . ( '' !== $tail ? '/' . $tail : '' ) );
-			if ( false !== $real && $real !== $current && ! in_array( $real, $dirs, true ) ) {
-				$dirs[ $kind ] = $real;
-			}
-		}
-
-		return $dirs;
+		);
 	}
 
 	/**
@@ -2291,6 +2375,645 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * What a storage folder provably is, for the site it is expected to
+	 * belong to. Read-only.
+	 *
+	 * Two callers. When $expected_owner is the current site, the folder is
+	 * that site's own (as {@see delete_storage()} asks), and `ours` is exactly
+	 * the guard delete_storage() has always applied: a real path, not a link,
+	 * not an unsafe target, marker present. When it is another site's id (a
+	 * deleted site's folder), `ours` is stricter: the marker is listed AND is
+	 * a file, every entry can be looked at, and the folder is not the current
+	 * site's own folder (that one is `never_ours`).
+	 *
+	 * `absent` is proven, never assumed: walking up from $path to the
+	 * nearest ancestor that can be listed, that listing does not hold the
+	 * next path part, the ancestor can be searched, and the next part then
+	 * does not resolve (`file_exists()`, `is_link()`). The filesystem's own
+	 * name matching decides, not a spelling comparison of ours: a
+	 * case-insensitive or normalising filesystem resolves another spelling
+	 * of an existing folder, and an ancestor that can be listed but not
+	 * searched cannot answer at all, so that is `unknown`; so is a listing
+	 * holding an entry PHP cannot resolve (a link out of open_basedir may be
+	 * the folder under another spelling). A missing
+	 * `file_exists()` alone is never the proof: it is also false behind an
+	 * unsearchable folder. The walk stays inside a known base
+	 * ({@see known_bases()}), compared as path text, and a walk that would
+	 * leave the base is `unknown`.
+	 *
+	 * A folder that can be listed but whose marker is not a file (a folder
+	 * without the search bit, mode 0600) is `unknown`, never `never_ours`.
+	 *
+	 * @param string $path            Folder path.
+	 * @param int    $expected_owner  Id of the site the folder belongs to.
+	 * @param bool   $strict_unmarked Treat a readable folder without the marker
+	 *                                as `never_ours` only when nothing but guard
+	 *                                files is in it; anything else makes it
+	 *                                `unknown`, naming that entry. For a
+	 *                                deleted site's uploads folder, which
+	 *                                core's own deletion empties of the marker
+	 *                                and guards but not of a file it could not
+	 *                                remove.
+	 * @return array{outcome: string, path: string} `path` is the folder or
+	 *         entry that left it `unknown`, '' for any other outcome.
+	 */
+	public function classify_dir( $path, $expected_owner, $strict_unmarked = false ) {
+		$result = $this->classify( $path, $expected_owner, $strict_unmarked );
+		unset( $result['real'] );
+
+		return $result;
+	}
+
+	/**
+	 * {@see classify_dir()}, plus the real path an `ours` result was proven
+	 * on (`real`), so a delete acts on exactly that path.
+	 *
+	 * @param string $path            Folder path.
+	 * @param int    $expected_owner  Id of the site the folder belongs to.
+	 * @param bool   $strict_unmarked See classify_dir().
+	 * @return array{outcome: string, path: string, real?: string}
+	 */
+	private function classify( $path, $expected_owner, $strict_unmarked ) {
+		$path = untrailingslashit( (string) $path );
+		if ( '' === $path || false !== strpos( $path, '://' ) || ! self::is_absolute_path( $path, $this->on_windows() ) || self::is_filesystem_root( $path ) ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+		}
+
+		$own = get_current_blog_id() === (int) $expected_owner;
+		if ( $own ) {
+			// The guard delete_storage() applies, unchanged.
+			$real = realpath( $path );
+			if ( false !== $real && ! is_link( $path ) && ! $this->is_unsafe_delete_target( $real ) && $this->owns_dir( $real ) ) {
+				return $this->outcome( self::OUTCOME_OURS ) + array( 'real' => $real );
+			}
+		}
+
+		if ( is_link( $path ) ) {
+			return $this->outcome( self::OUTCOME_NEVER_OURS );
+		}
+
+		$entries = ( is_dir( $path ) && is_readable( $path ) ) ? scandir( $path ) : false;
+		if ( false === $entries ) {
+			return $this->absent_or_unknown( $path );
+		}
+
+		$real = realpath( $path );
+		if ( false === $real ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+		}
+		if ( $this->is_unsafe_delete_target( $real ) ) {
+			return $this->outcome( self::OUTCOME_NEVER_OURS );
+		}
+		if ( ! $own && realpath( (string) $this->base_dir() ) === $real ) {
+			return $this->outcome( self::OUTCOME_NEVER_OURS );
+		}
+
+		$entries = array_values( array_diff( $entries, array( '.', '..' ) ) );
+		if ( ! in_array( self::SENTINEL, $entries, true ) ) {
+			if ( $strict_unmarked ) {
+				foreach ( $entries as $entry ) {
+					if ( ! in_array( $entry, self::GUARD_FILES, true ) ) {
+						return $this->outcome( self::OUTCOME_UNKNOWN, $path . '/' . $entry );
+					}
+				}
+			}
+
+			return $this->outcome( self::OUTCOME_NEVER_OURS );
+		}
+
+		// Listed but not a file to PHP: the folder cannot be searched.
+		if ( $own || ! is_file( $real . '/' . self::SENTINEL ) ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+		}
+		// No setup is known to reach this check on its own: looking at an
+		// entry needs only the search bit on this folder, which the marker
+		// check above already proved, and a link is caught by is_link(). It
+		// stays for an entry removed or replaced between the listing and
+		// here.
+		foreach ( $entries as $entry ) {
+			$entry_path = $real . '/' . $entry;
+			if ( ! is_link( $entry_path ) && ! file_exists( $entry_path ) ) {
+				return $this->outcome( self::OUTCOME_UNKNOWN, $path . '/' . $entry );
+			}
+		}
+
+		return $this->outcome( self::OUTCOME_OURS ) + array( 'real' => $real );
+	}
+
+	/**
+	 * `absent` only when, at the nearest ancestor of $path inside a known
+	 * base that can be listed: the exact next path part is not listed, the
+	 * ancestor can be searched, the next part does not resolve
+	 * (`file_exists()`, `is_link()`), and every entry it lists does resolve.
+	 * `unknown` otherwise.
+	 *
+	 * @param string $path Folder path that could not be listed.
+	 * @return array{outcome: string, path: string}
+	 */
+	private function absent_or_unknown( $path ) {
+		$base = '';
+		foreach ( $this->known_bases() as $candidate ) {
+			if ( 0 === strpos( $path . '/', $candidate . '/' ) && $candidate !== $path && ( '' === $base || strlen( $candidate ) < strlen( $base ) ) ) {
+				$base = $candidate;
+			}
+		}
+		if ( '' === $base ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+		}
+
+		$current = $path;
+		while ( true ) {
+			$parent = dirname( $current );
+			if ( $parent === $current || ( $parent !== $base && 0 !== strpos( $parent . '/', $base . '/' ) ) ) {
+				return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+			}
+			$entries = ( is_dir( $parent ) && is_readable( $parent ) ) ? scandir( $parent ) : false;
+			if ( false !== $entries ) {
+				// Absent only when the filesystem itself says so: the exact
+				// name is not listed, the ancestor can be searched (resolving
+				// `<ancestor>/.` needs its search bit), and the path then does
+				// not resolve. On a case-insensitive or normalising filesystem
+				// its own name matching decides whether another spelling is
+				// the same folder, so no folding of ours is relied on; a
+				// listable but unsearchable ancestor cannot answer, so it is
+				// unknown. listed_near() is only an extra reason for unknown.
+				$name = basename( $current );
+				if ( in_array( $name, $entries, true )
+					|| ! file_exists( $parent . '/.' )
+					|| file_exists( $current )
+					|| is_link( $current )
+					|| self::listed_near( $name, $entries )
+					|| ! self::entries_resolve( $parent, $entries )
+				) {
+					return $this->outcome( self::OUTCOME_UNKNOWN, $path );
+				}
+
+				return $this->outcome( self::OUTCOME_ABSENT );
+			}
+			$current = $parent;
+		}
+	}
+
+	/**
+	 * Whether PHP can resolve every entry of a listing: an entry it cannot
+	 * look at (a link out of open_basedir, say) may be the folder looked for
+	 * under another spelling, and the filesystem cannot be asked about it.
+	 *
+	 * @param string             $parent  Folder that was listed.
+	 * @param array<int, string> $entries Its listing.
+	 * @return bool
+	 */
+	private static function entries_resolve( $parent, array $entries ) {
+		foreach ( $entries as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			$entry_path = $parent . '/' . $entry;
+			if ( ! file_exists( $entry_path ) && ! is_link( $entry_path ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a folder listing may hold $name under another spelling: the
+	 * same after lower-casing (ASCII, and multibyte when mbstring is there)
+	 * and Unicode NFC normalisation (when intl is there). Without mbstring
+	 * or without intl, any non-ASCII entry next to a non-ASCII $name counts
+	 * as a match. It does not find every spelling a filesystem treats as the
+	 * same name (full case folding such as `ß` and `ss` is not done), so it
+	 * is never the only check: {@see absent_or_unknown()} relies on the
+	 * filesystem's own answer.
+	 *
+	 * @param string             $name    Path part looked for.
+	 * @param array<int, string> $entries Folder listing.
+	 * @return bool
+	 */
+	private static function listed_near( $name, array $entries ) {
+		$normalizer = class_exists( 'Normalizer' );
+		$fallback   = ! $normalizer || ! function_exists( 'mb_strtolower' );
+		$fold       = static function ( $value ) use ( $normalizer ) {
+			$value = (string) $value;
+			if ( $normalizer ) {
+				$normal = \Normalizer::normalize( $value, \Normalizer::FORM_C );
+				if ( is_string( $normal ) ) {
+					$value = $normal;
+				}
+			}
+			// ASCII only: PHP 7.4's strtolower() follows the locale and can
+			// rewrite the bytes of a UTF-8 character.
+			$value = strtr( $value, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz' );
+
+			return function_exists( 'mb_strtolower' ) ? mb_strtolower( $value, 'UTF-8' ) : $value;
+		};
+
+		$target    = $fold( $name );
+		$non_ascii = 1 === preg_match( '/[\x80-\xff]/', (string) $name );
+		foreach ( $entries as $entry ) {
+			if ( '.' === $entry || '..' === $entry ) {
+				continue;
+			}
+			if ( $fold( $entry ) === $target || ( $fallback && $non_ascii && 1 === preg_match( '/[\x80-\xff]/', (string) $entry ) ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * The folders an `absent` proof may walk up to ({@see classify_dir()}):
+	 * the network's uploads folder (this site's uploads folder without a
+	 * trailing `sites/<id>`), the storage root ({@see storage_root()}) and the
+	 * remembered previous root. Each an absolute path that is more than the
+	 * filesystem root, without a trailing slash.
+	 *
+	 * @return array<int, string>
+	 */
+	private function known_bases() {
+		$uploads = wp_upload_dir( null, false );
+		$network = untrailingslashit( (string) $uploads['basedir'] );
+		$suffix  = '/sites/' . get_current_blog_id();
+		if ( is_multisite() && strlen( $network ) > strlen( $suffix ) && substr( $network, -strlen( $suffix ) ) === $suffix ) {
+			$network = substr( $network, 0, -strlen( $suffix ) );
+		}
+
+		$state = $this->roots_state();
+		$bases = array();
+		foreach ( array( $network, $this->storage_root(), $state['previous'] ) as $base ) {
+			$base = untrailingslashit( (string) $base );
+			if ( '' !== $base && false === strpos( $base, '://' ) && self::is_absolute_path( $base, $this->on_windows() ) && ! self::is_filesystem_root( $base ) ) {
+				$bases[] = $base;
+			}
+		}
+
+		return array_values( array_unique( $bases ) );
+	}
+
+	/**
+	 * One {@see classify_dir()} result.
+	 *
+	 * @param string $outcome One of the OUTCOME_* constants.
+	 * @param string $path    The path that left it `unknown` or `partial`.
+	 * @return array{outcome: string, path: string}
+	 */
+	private function outcome( $outcome, $path = '' ) {
+		return array(
+			'outcome' => $outcome,
+			'path'    => in_array( $outcome, array( self::OUTCOME_UNKNOWN, self::OUTCOME_PARTIAL ), true ) ? (string) $path : '',
+		);
+	}
+
+	/**
+	 * The folders where a deleted site's CVs may still be, as seen from the
+	 * current site. Pure: everything it needs about the current site comes
+	 * in $context ({@see deleted_site_context()}).
+	 *
+	 * 1. `root`: `<storage root>/site-<id>` (the VAKANSSI_STORAGE_DIR root, or
+	 *    the current site's default folder, which is the shared one when
+	 *    sites share uploads). Unknown when a `vakanssi/storage/base_dir`
+	 *    filter changes the location, or the location is not valid: where
+	 *    the filter put the deleted site's folder cannot be derived; any
+	 *    callback on that filter counts, since it may move only the deleted
+	 *    site's folder. When it
+	 *    is inside the current site's uploads folder and that folder is not
+	 *    a per-site `sites/<current id>` one, uploads may be shared, and core's
+	 *    own deletion of the site then empties this folder too (marker and
+	 *    guards included), so it gets the stricter unmarked rule as well.
+	 * 2. `uploads`: `<uploads>/sites/<id>/vakanssi/site-<id>`, from the current
+	 *    site's uploads folder: its trailing `sites/<current id>` replaced, or,
+	 *    only on the main site of the main network (whose uploads folder has
+	 *    no `sites/<id>`), `sites/<id>` appended. Unknown under
+	 *    `ms_files_rewriting` (old networks store uploads under
+	 *    `blogs.dir/<id>/files`), when the current site has its own
+	 *    `upload_path` (core builds its uploads folder from it, so the deleted
+	 *    site's cannot be derived from it), when MULTISITE is not defined
+	 *    (core then leaves `sites/` out, and gives the main site `<id>` too:
+	 *    functions.php:2499-2515), or when the uploads folder has neither
+	 *    shape. Left out of $context, each of these counts as the unknown
+	 *    case. Classified
+	 *    with the stricter unmarked rule ({@see classify_dir()}).
+	 * 3. `previous`: `<previous root>/site-<id>` for the remembered previous
+	 *    root; only the files the deleted site's files table names are ever
+	 *    deleted there ({@see purge_deleted_site_dir()}).
+	 *
+	 * `require_named` is true when candidate 1 is a VAKANSSI_STORAGE_DIR root:
+	 * then every file the files table names must be found in some candidate
+	 * ({@see deleted_site_verdict()}).
+	 *
+	 * Limits. A `vakanssi/storage/base_dir` filter that loads only on the
+	 * deleted site (its theme or a plugin active there alone) is not loaded
+	 * in the request that deletes it or runs this, so neither candidate 1 nor
+	 * the network-active deletion can see where it put the folder, as on
+	 * 1.2.6. A network whose main site stores core's legacy `upload_path`
+	 * value `wp-content/uploads` copies it to every new site, so candidate 2
+	 * is unknown everywhere there and those files tables are kept until
+	 * someone stops tracking them. An earlier storage root outside the
+	 * network uploads folder and the current storage root, which the owner
+	 * deleted entirely, cannot be proven absent, so its candidate is unknown
+	 * and the deleted site stays listed until someone stops tracking it (one
+	 * inside either is proven absent by the walk in classify_dir() when its
+	 * nearest listable ancestor is searchable). An earlier root that is a
+	 * link, or its site folder when that is one, is unknown too, and so is
+	 * any candidate folder that is itself a link: nothing is deleted through
+	 * an earlier root, or a candidate folder, that is itself a link.
+	 *
+	 * @param int                  $site_id Id of the deleted site.
+	 * @param array<string, mixed> $context See {@see deleted_site_context()}.
+	 * @return array{candidates: array<int, array{kind: string, path: string, unknown: bool, strict_unmarked: bool, by_name: bool}>, require_named: bool}
+	 */
+	public static function deleted_site_candidates( $site_id, array $context ) {
+		$context = array_merge(
+			array(
+				'current_id'         => 0,
+				'main_of_main'       => false,
+				'uploads_basedir'    => '',
+				'storage_root'       => '',
+				'custom_root'        => false,
+				'filtered'           => false,
+				'ms_files_rewriting' => true,
+				'custom_upload_path' => true,
+				'multisite_constant' => false,
+				'previous_roots'     => array(),
+			),
+			$context
+		);
+		$site_id = (int) $site_id;
+		$segment = self::SITE_PREFIX . $site_id;
+		$found   = array();
+
+		$basedir  = untrailingslashit( (string) $context['uploads_basedir'] );
+		$suffix   = '/sites/' . (int) $context['current_id'];
+		$per_site = strlen( $basedir ) > strlen( $suffix ) && substr( $basedir, -strlen( $suffix ) ) === $suffix;
+
+		$root = untrailingslashit( (string) $context['storage_root'] );
+		if ( $site_id <= 0 || $context['filtered'] || '' === $root ) {
+			$found[] = self::candidate( 'root', '' );
+		} else {
+			$path    = $root . '/' . $segment;
+			$shared  = '' !== $basedir && ! $per_site && 0 === strpos( $path, $basedir . '/' );
+			$found[] = self::candidate( 'root', $path, $shared );
+		}
+
+		$uploads = '';
+		if ( $site_id > 0 && ! $context['ms_files_rewriting'] && ! $context['custom_upload_path'] && $context['multisite_constant'] && '' !== $basedir ) {
+			if ( $per_site ) {
+				$uploads = substr( $basedir, 0, -strlen( $suffix ) ) . '/sites/' . $site_id;
+			} elseif ( $context['main_of_main'] ) {
+				$uploads = $basedir . '/sites/' . $site_id;
+			}
+		}
+		$found[] = self::candidate( 'uploads', '' !== $uploads ? $uploads . '/' . self::SUBDIR . '/' . $segment : '', true );
+
+		if ( $site_id > 0 ) {
+			foreach ( (array) $context['previous_roots'] as $previous ) {
+				if ( self::usable_root_value( $previous ) ) {
+					$found[] = self::candidate( 'previous', untrailingslashit( $previous ) . '/' . $segment, false, true );
+				}
+			}
+		}
+
+		// The same folder twice (a previous root equal to the current one)
+		// is looked at once, the first way listed.
+		$seen       = array();
+		$candidates = array();
+		foreach ( $found as $candidate ) {
+			if ( '' !== $candidate['path'] && isset( $seen[ $candidate['path'] ] ) ) {
+				continue;
+			}
+			$seen[ $candidate['path'] ] = true;
+			$candidates[]               = $candidate;
+		}
+
+		return array(
+			'candidates'    => $candidates,
+			'require_named' => (bool) $context['custom_root'],
+		);
+	}
+
+	/**
+	 * One {@see deleted_site_candidates()} entry.
+	 *
+	 * @param string $kind            `root`, `uploads` or `previous`.
+	 * @param string $path            Folder path, '' when it cannot be derived.
+	 * @param bool   $strict_unmarked See {@see classify_dir()}.
+	 * @param bool   $by_name         Delete only named files there.
+	 * @return array{kind: string, path: string, unknown: bool, strict_unmarked: bool, by_name: bool}
+	 */
+	private static function candidate( $kind, $path, $strict_unmarked = false, $by_name = false ) {
+		return array(
+			'kind'            => $kind,
+			'path'            => $path,
+			'unknown'         => '' === $path,
+			'strict_unmarked' => $strict_unmarked,
+			'by_name'         => $by_name,
+		);
+	}
+
+	/**
+	 * What the current site knows that {@see deleted_site_candidates()} needs.
+	 * Read-only.
+	 *
+	 * @return array{current_id: int, main_of_main: bool, uploads_basedir: string, storage_root: string, custom_root: bool, filtered: bool, ms_files_rewriting: bool, custom_upload_path: bool, multisite_constant: bool, previous_roots: array<int, string>}
+	 */
+	public function deleted_site_context() {
+		$uploads = wp_upload_dir( null, false );
+		$root    = untrailingslashit( (string) $this->storage_root() );
+		$state   = $this->roots_state();
+		// Core's own uploads setting for this site, read the way
+		// _wp_upload_dir() reads it (wp-includes/functions.php:2469). Any
+		// value counts as this site's own, even the one core treats as its
+		// default: comparing with that path is refused by the wp.org gate,
+		// and new installs store '' (wp-admin/includes/schema.php:471).
+		$upload_path = trim( (string) get_option( 'upload_path' ) );
+
+		return array(
+			'current_id'         => get_current_blog_id(),
+			'main_of_main'       => is_multisite() && is_main_site() && is_main_network(),
+			'uploads_basedir'    => (string) $uploads['basedir'],
+			'storage_root'       => $this->has_valid_location() ? $root : '',
+			'custom_root'        => $this->uses_custom_dir(),
+			'filtered'           => false !== has_filter( 'vakanssi/storage/base_dir' ),
+			'ms_files_rewriting' => is_multisite() && (bool) get_site_option( 'ms_files_rewriting' ),
+			'custom_upload_path' => '' !== $upload_path,
+			'multisite_constant' => defined( 'MULTISITE' ),
+			'previous_roots'     => '' !== $state['previous'] ? array( $state['previous'] ) : array(),
+		);
+	}
+
+	/**
+	 * Classify one {@see deleted_site_candidates()} folder of a deleted site
+	 * and, when it is `ours`, delete it: recursively ({@see delete_tree()}),
+	 * or for a `previous` candidate only the named files
+	 * ({@see delete_known()}, which removes the guards and the folder once
+	 * nothing else is left). Never the current site's own folder.
+	 *
+	 * @param array<string, mixed> $candidate One entry of deleted_site_candidates().
+	 * @param int                  $site_id   Id of the deleted site.
+	 * @param array<int, string>   $known     Stored file names its files table records.
+	 * @return array{outcome: string, path: string, found: array<int, string>}
+	 *         `outcome` is `deleted` or `partial` after a delete, else the
+	 *         classification; `found` lists the named files that were in the
+	 *         folder before the delete.
+	 */
+	public function purge_deleted_site_dir( array $candidate, $site_id, array $known ) {
+		$path = isset( $candidate['path'] ) ? (string) $candidate['path'] : '';
+		if ( ! empty( $candidate['unknown'] ) || '' === $path || (int) $site_id <= 0 || get_current_blog_id() === (int) $site_id ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path ) + array( 'found' => array() );
+		}
+
+		// A candidate folder that is a link, or an earlier root that is one,
+		// is never deleted through; what is behind it cannot be accounted
+		// for, so the files table stays.
+		if ( is_link( $path ) || ( isset( $candidate['kind'] ) && 'previous' === $candidate['kind'] && is_link( dirname( $path ) ) ) ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path ) + array( 'found' => array() );
+		}
+
+		$class = $this->classify( $path, (int) $site_id, ! empty( $candidate['strict_unmarked'] ) );
+		if ( self::OUTCOME_OURS !== $class['outcome'] ) {
+			unset( $class['real'] );
+
+			return $class + array( 'found' => array() );
+		}
+		$real = (string) $class['real'];
+
+		$names = array_values( array_unique( array_filter( array_map( 'basename', array_map( 'strval', $known ) ) ) ) );
+		$found = array();
+		foreach ( $names as $name ) {
+			if ( false !== $this->resolve_in( $real, $name ) ) {
+				$found[] = $name;
+			}
+		}
+
+		// The path proven ours, checked once more right before anything goes:
+		// it must not have become a link or an unsafe target since.
+		if ( is_link( $path ) || is_link( $real ) || ! is_dir( $real ) || $this->is_unsafe_delete_target( $real ) ) {
+			return $this->outcome( self::OUTCOME_UNKNOWN, $path ) + array( 'found' => array() );
+		}
+		$survivors = empty( $candidate['by_name'] ) ? $this->delete_tree( $real ) : $this->delete_known( $real, $names );
+
+		return $this->outcome( array() === $survivors ? self::OUTCOME_DELETED : self::OUTCOME_PARTIAL, array() === $survivors ? '' : $survivors[0] ) + array( 'found' => $found );
+	}
+
+	/**
+	 * Whether a deleted site's files table may be dropped, from the result of
+	 * every candidate folder ({@see purge_deleted_site_dir()}). Pure.
+	 *
+	 * Only when every folder is `absent`, `never_ours` or `deleted`; and, when
+	 * $require_named (candidate 1 is a VAKANSSI_STORAGE_DIR root; core's own
+	 * deletion empties the deleted site's uploads folder, not that root),
+	 * only when every named file was found in some folder. Otherwise the
+	 * table stays and `reason` says why: the first `partial` or `unknown`
+	 * folder, or `unknown` with `missing` files that were found nowhere.
+	 * Design R3-B2 also says "or proven absent from all of them"; that would
+	 * drop the table when every folder is absent, the very case it guards
+	 * (a root the clicking site never saw), so "found nowhere" keeps it.
+	 *
+	 * @param array<int, array<string, mixed>> $results       Per-candidate results.
+	 * @param array<int, string>               $known         Stored file names the files table records.
+	 * @param bool                             $require_named See above.
+	 * @return array{drop_files_table: bool, reason: string, path: string, missing: int}
+	 */
+	public static function deleted_site_verdict( array $results, array $known, $require_named ) {
+		$clean = array( self::OUTCOME_ABSENT, self::OUTCOME_NEVER_OURS, self::OUTCOME_DELETED );
+		$seen  = array();
+		foreach ( $results as $result ) {
+			$outcome = isset( $result['outcome'] ) ? (string) $result['outcome'] : '';
+			if ( ! in_array( $outcome, $clean, true ) ) {
+				return array(
+					'drop_files_table' => false,
+					'reason'           => self::OUTCOME_PARTIAL === $outcome ? self::OUTCOME_PARTIAL : self::OUTCOME_UNKNOWN,
+					'path'             => isset( $result['path'] ) ? (string) $result['path'] : '',
+					'missing'          => 0,
+				);
+			}
+			foreach ( isset( $result['found'] ) ? (array) $result['found'] : array() as $name ) {
+				$seen[ (string) $name ] = true;
+			}
+		}
+
+		$missing = 0;
+		if ( $require_named ) {
+			foreach ( array_unique( array_filter( array_map( 'basename', array_map( 'strval', $known ) ) ) ) as $name ) {
+				if ( ! isset( $seen[ $name ] ) ) {
+					++$missing;
+				}
+			}
+		}
+
+		return array(
+			'drop_files_table' => 0 === $missing,
+			'reason'           => 0 === $missing ? '' : self::OUTCOME_UNKNOWN,
+			'path'             => '',
+			'missing'          => $missing,
+		);
+	}
+
+	/**
+	 * How many files this site's files table names that cannot be found in
+	 * its current folder or a usable previous folder ({@see resolve_path()}),
+	 * counted only while VAKANSSI_STORAGE_DIR is set: core's own deletion of a
+	 * site never empties that root, so a named file found nowhere may sit in
+	 * an earlier root this site no longer remembers (design R3-B2). 0 without
+	 * the constant. Like resolve_path() it first records a changed constant
+	 * in `vakanssi_storage_roots` ({@see track_custom_root()}), the same write
+	 * delete_storage() makes right after, so it searches the current folder
+	 * and the recorded earlier folders the purge works in; where the purge
+	 * refuses a folder, its `reason` keeps the table. A name with a NUL byte,
+	 * or any name the lookup throws on, counts as missing.
+	 *
+	 * @param array<int, string>|null $known Stored file names; null reads them
+	 *                                       from this site's files table.
+	 * @return int
+	 */
+	public function named_files_missing( $known = null ) {
+		if ( ! $this->uses_custom_dir() ) {
+			return 0;
+		}
+		if ( null === $known ) {
+			$known = ( new \Vakanssi\Database\Repositories\FileRepository() )->all_paths();
+		}
+
+		// The folders resolve_path() searches, after the same recording step,
+		// resolved once rather than per name.
+		$this->track_custom_root();
+		$bases = array();
+		if ( $this->has_valid_location() ) {
+			foreach ( array_merge( array( $this->base_dir() ), $this->previous_dirs() ) as $dir ) {
+				$real = realpath( (string) $dir );
+				if ( false !== $real ) {
+					$bases[ $real ] = $real;
+				}
+			}
+		}
+
+		$missing = 0;
+		foreach ( array_unique( array_filter( array_map( 'basename', array_map( 'strval', (array) $known ) ) ) ) as $name ) {
+			$found = false;
+			if ( false === strpos( $name, "\0" ) ) {
+				try {
+					foreach ( $bases as $base ) {
+						$real = realpath( $base . '/' . $name );
+						if ( false !== $real && 0 === strpos( $real, $base . '/' ) && is_file( $real ) ) {
+							$found = true;
+							break;
+						}
+					}
+				} catch ( \Throwable $e ) {
+					$found = false;
+				}
+			}
+			if ( ! $found ) {
+				++$missing;
+			}
+		}
+
+		return $missing;
+	}
+
+	/**
 	 * Safely delete the protected storage directory and everything in it, and
 	 * this site's CVs in the previous storage folders ({@see previous_dirs()}).
 	 *
@@ -2334,13 +3057,26 @@ class ProtectedStorage {
 	 *                                       a caller that has already emptied
 	 *                                       the table passes the list it read
 	 *                                       first.
-	 * @return array{ok: bool, remaining: int, path: string} `ok` is true only
+	 * @return array{ok: bool, remaining: int, path: string, reason: string}
+	 *              `ok` is true only
 	 *              when the current folder passed the guard checks and every
 	 *              file and directory in it and in each previous folder was
 	 *              confirmed removed. `remaining` is how many paths survived
 	 *              (0 when `ok` is true, and 0 with `ok` false when the
 	 *              current folder's guard refused); `path` is one surviving
 	 *              path for logging/display, `''` when none survived.
+	 *              `reason` is `partial` whenever anything survived, in any
+	 *              folder; else `unknown` when the current folder or a
+	 *              previous one could not be classified, or an earlier root
+	 *              (or its site folder) is itself a link that does not lead
+	 *              to the current folder (`ok` can then be true: such a
+	 *              folder is skipped, as it always was; on the main site a
+	 *              current root that is a link is also an earlier bare root
+	 *              of that kind, so it reports `unknown`, which nothing acts
+	 *              on there); otherwise what happened to the current
+	 *              folder: `deleted`, or, when the guard refused it, the
+	 *              {@see classify_dir()} outcome (`absent`, `never_ours` or
+	 *              `unknown`; `unknown` also for an invalid location).
 	 */
 	public function delete_storage( $known = null ) {
 		$this->track_custom_root();
@@ -2352,8 +3088,46 @@ class ProtectedStorage {
 		// apart from.
 		$previous = $this->previous_dirs_by_kind();
 
+		// A previous folder that does not pass usable_previous_dir() is
+		// skipped below; one that cannot even be classified (a 0600 folder)
+		// may still hold CVs, which `reason` must say.
+		$unknown = '';
+		// An earlier root, or its site folder, that is itself a link is never
+		// deleted through (as on 1.2.6), so what it holds cannot be accounted
+		// for either. One that leads to the current folder is that folder,
+		// deleted and counted above.
+		foreach ( $valid ? $this->previous_link_paths() : array() as $path ) {
+			$path_real = realpath( $path );
+			if ( untrailingslashit( (string) $dir ) !== $path && ( false === $path_real || false === $real || $path_real !== $real ) ) {
+				$unknown = $path;
+				break;
+			}
+		}
+		foreach ( ( $valid && '' === $unknown ) ? $this->previous_candidates() : array() as $path ) {
+			$path_real = realpath( $path );
+			if ( untrailingslashit( (string) $dir ) === $path || ( false !== $path_real && ( $path_real === $real || in_array( $path_real, $previous, true ) ) ) ) {
+				continue;
+			}
+			$class = $this->classify_dir( $path, get_current_blog_id() );
+			if ( self::OUTCOME_UNKNOWN === $class['outcome'] ) {
+				$unknown = $class['path'];
+				break;
+			}
+		}
+
 		$current_ok = false !== $real && ! is_link( $dir ) && ! $this->is_unsafe_delete_target( $real ) && $this->owns_dir( $real );
 		$survivors  = $current_ok ? $this->delete_tree( $real ) : array();
+
+		// Why the current folder was or was not deleted, decided before the
+		// previous folders add their survivors.
+		if ( $current_ok ) {
+			$outcome = array() === $survivors ? self::OUTCOME_DELETED : self::OUTCOME_PARTIAL;
+		} elseif ( ! $valid ) {
+			$outcome = self::OUTCOME_UNKNOWN;
+		} else {
+			$outcome = $this->classify_dir( (string) $dir, get_current_blog_id() );
+			$outcome = self::OUTCOME_OURS === $outcome['outcome'] ? self::OUTCOME_UNKNOWN : $outcome['outcome'];
+		}
 
 		// Checked again before each: a previous folder inside the current one
 		// is gone already, and nothing may have turned it into something unsafe.
@@ -2385,6 +3159,7 @@ class ProtectedStorage {
 			'ok'        => $current_ok && array() === $survivors,
 			'remaining' => count( $survivors ),
 			'path'      => array() === $survivors ? '' : $survivors[0],
+			'reason'    => array() !== $survivors ? self::OUTCOME_PARTIAL : ( '' !== $unknown ? self::OUTCOME_UNKNOWN : $outcome ),
 		);
 	}
 

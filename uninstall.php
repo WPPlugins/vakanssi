@@ -160,9 +160,12 @@ if ( ! is_multisite() ) {
 	return;
 }
 
-// Multisite: clean EVERY site on EVERY network, paginated so a large network
-// does not build one huge array. Each site's own purge_on_uninstall setting is
-// honoured inside vakanssi_uninstall_clean_site().
+// Multisite: first the leftovers of sites deleted while Vakanssi was not
+// loaded (no live site is touched), then EVERY site on EVERY network,
+// paginated so a large network does not build one huge array. Each site's own
+// purge_on_uninstall setting is honoured inside vakanssi_uninstall_clean_site().
+vakanssi_uninstall_purge_deleted_sites();
+
 foreach ( get_networks( array( 'fields' => 'ids' ) ) as $vakanssi_network_id ) {
 	$vakanssi_offset = 0;
 

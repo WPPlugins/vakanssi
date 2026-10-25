@@ -208,6 +208,14 @@ final class SiteHealth {
 			'label' => __( 'Vakanssi database tables and indexes', 'vakanssi' ),
 			'test'  => array( $this, 'database_test' ),
 		);
+		// Multisite, for a super admin who can delete sites: data left behind
+		// by sites deleted while Vakanssi was not loaded.
+		if ( \Vakanssi\Core\Multisite::can_manage_orphans() ) {
+			$tests['direct']['vakanssi_deleted_sites'] = array(
+				'label' => __( 'No data from deleted sites is stored', 'vakanssi' ),
+				'test'  => array( $this, 'deleted_sites_test' ),
+			);
+		}
 		// `test` here is a plain string, not a callable: WP_Site_Health only
 		// runs `direct` tests server-side. `async` tests are localized as-is
 		// to wp-admin/js/site-health.js, which posts to admin-ajax (or, when
@@ -641,6 +649,86 @@ final class SiteHealth {
 					count( $rows )
 				) . ( array() !== $previous ? ' ' . implode( ' ', $previous ) : '' )
 			)
+		);
+	}
+
+	/**
+	 * Data left behind by deleted sites ({@see \Vakanssi\Core\Multisite::orphaned_sites()}).
+	 * Registered only for a super admin who can delete sites, on multisite.
+	 *
+	 * @return array
+	 */
+	public function deleted_sites_test() {
+		$found = ( new \Vakanssi\Core\Multisite() )->orphaned_sites( false );
+		$link  = '<a href="' . esc_url( DeletedSites::data_url() ) . '">' . esc_html__( 'Review and remove it under Hiring → Tools → Data.', 'vakanssi' ) . '</a>';
+
+		if ( $found['error'] ) {
+			return $this->result(
+				'vakanssi_deleted_sites',
+				__( 'Vakanssi could not check for data from deleted sites', 'vakanssi' ),
+				'recommended',
+				esc_html__( 'The database returned an error while Vakanssi listed the tables of deleted sites. Reload this page to try again.', 'vakanssi' )
+			);
+		}
+
+		if ( array() === $found['sites'] ) {
+			return $this->result(
+				'vakanssi_deleted_sites',
+				__( 'No data from deleted sites is stored', 'vakanssi' ),
+				'good',
+				esc_html__( 'No site deleted from this network left Vakanssi candidate data behind.', 'vakanssi' )
+			);
+		}
+
+		return $this->result(
+			'vakanssi_deleted_sites',
+			DeletedSites::headline( count( $found['sites'] ) ),
+			'recommended',
+			esc_html( self::deleted_sites_copy( $found['sites'] ) ) . ' ' . $link
+		);
+	}
+
+	/**
+	 * What the Site Health result says is left: candidate records when any
+	 * listed site still has its candidates table; otherwise the list of CV
+	 * files when a files table is left; otherwise other hiring records.
+	 *
+	 * @param array<int, array<string, mixed>> $sites Listed sites.
+	 * @return string
+	 */
+	private static function deleted_sites_copy( array $sites ) {
+		$count   = count( $sites );
+		$records = false;
+		$files   = false;
+		foreach ( $sites as $site ) {
+			$tables  = isset( $site['tables'] ) ? (array) $site['tables'] : array();
+			$records = $records || in_array( 'candidates', $tables, true );
+			$files   = $files || in_array( 'files', $tables, true );
+		}
+
+		if ( $records ) {
+			return _n(
+				'This site was deleted while Vakanssi could not clean up after it, so its candidate records, and possibly CV files, are still on the server.',
+				'These sites were deleted while Vakanssi could not clean up after them, so candidate records, and possibly CV files, are still on the server.',
+				$count,
+				'vakanssi'
+			);
+		}
+
+		if ( $files ) {
+			return _n(
+				'Hiring records of this deleted site, such as its list of CV files, are still in the database, and the files may still be on the server.',
+				'Hiring records of these deleted sites, such as their lists of CV files, are still in the database, and the files may still be on the server.',
+				$count,
+				'vakanssi'
+			);
+		}
+
+		return _n(
+			'Hiring records of this deleted site are still in the database.',
+			'Hiring records of these deleted sites are still in the database.',
+			$count,
+			'vakanssi'
 		);
 	}
 

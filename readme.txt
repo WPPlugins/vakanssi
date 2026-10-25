@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.6
+Stable tag: 1.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -114,10 +114,13 @@ settings (data is never shared between sites), and each site chooses independent
 deleting the plugin also deletes its hiring data. There is no network-level configuration screen; settings are per site.
 
 Network activation is the recommended setup: deleting a site then removes that site's Vakanssi
-data with it. With per-site activation, a site deleted where Vakanssi is not active keeps its
-Vakanssi tables, and its CVs when they are in a custom storage folder, until you remove them by
-hand. A single site turned into a network keeps finding the CVs it stored before, and Site Health
-names the folder to move them from.
+data with it, and if some of its CVs cannot be deleted, Vakanssi keeps the list of those files.
+With per-site activation, a site deleted where Vakanssi is not active keeps its Vakanssi tables,
+and its CVs when they are in a custom storage folder. Since 1.3.0 a super admin sees this data in
+Site Health and under **Hiring → Tools → Data**, and removes it there after a confirmation. When
+Vakanssi cannot prove a site's CV files are gone (for example a folder it cannot read), it keeps
+that site's file list and says why. A single site turned into a network keeps finding the CVs it
+stored before, and Site Health names the folder to move them from.
 
 = Does it work on Nginx? =
 
@@ -222,6 +225,12 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.0 =
+* New: on multisite, a super admin sees the hiring data that deleted sites left behind (in Site Health, on the network Dashboard and Sites screens, and under **Hiring → Tools → Status**) and removes it under **Hiring → Tools → Data** after confirming. CV files that cannot be removed stay listed until you choose to stop tracking them.
+* Fixed: deleting a network site whose CVs could not all be deleted no longer loses the record of those files; Vakanssi keeps that site's list of CV files so they can be found and removed later.
+* Fixed: a new network site that gets the ID of a deleted site no longer shows the deleted site's candidates and applications as its own.
+* Fixed: on PHP 8, deleting a network site no longer stops with an error when a stored file name is damaged.
+
 = 1.2.6 =
 * Fixed: a job page whose description contains the Job Details shortcode shows the details block once instead of twice.
 * Fixed: on themes that show an excerpt before the job description, the job page no longer loses its details block and apply form, and the excerpt no longer includes the job details.

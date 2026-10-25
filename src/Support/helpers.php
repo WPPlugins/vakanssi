@@ -113,10 +113,16 @@ function vakanssi_table( $name ) {
  * Names are capped at 64 characters by MySQL 5.7.5+; the longest key here
  * leaves ample room.
  *
- * @param string $key Lock key, e.g. `merge` or `delivery_12`.
+ * A lock that must exclude every site of a network (one cleanup for the whole
+ * network, not one per site) passes the network's `$wpdb->base_prefix` as
+ * $prefix: the default, `$wpdb->prefix`, differs per site.
+ *
+ * @param string      $key    Lock key, e.g. `merge` or `delivery_12`.
+ * @param string|null $prefix Table prefix the lock is scoped to; null uses
+ *                            `$wpdb->prefix` (the current site's).
  * @return string Fully-scoped lock name.
  */
-function vakanssi_lock_name( $key ) {
+function vakanssi_lock_name( $key, $prefix = null ) {
 	global $wpdb;
 
 	// wpdb::$dbname is protected and set only by wpdb's own constructor; a
@@ -125,7 +131,9 @@ function vakanssi_lock_name( $key ) {
 	// constant (guarded anyway, so a config without it still gets a name).
 	$dbname = ! empty( $wpdb->dbname ) ? (string) $wpdb->dbname : ( defined( 'DB_NAME' ) ? (string) DB_NAME : '' );
 
-	return 'vk_' . substr( md5( $dbname . '|' . $wpdb->prefix ), 0, 12 ) . '_' . $key;
+	$prefix = null === $prefix ? (string) $wpdb->prefix : (string) $prefix;
+
+	return 'vk_' . substr( md5( $dbname . '|' . $prefix ), 0, 12 ) . '_' . $key;
 }
 
 /**

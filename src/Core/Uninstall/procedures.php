@@ -268,6 +268,29 @@ function vakanssi_uninstall_clean_site() {
 }
 
 /**
+ * Remove what sites deleted while Vakanssi was not loaded left behind: their
+ * CV folders and their plugin tables ({@see \Vakanssi\Core\Multisite::purge_all_orphaned_sites()}).
+ *
+ * Runs in the network uninstall before the per-site walk, while the current
+ * site still remembers its earlier storage folders. Every deleted site found,
+ * with no bound and no lock, and nothing recorded: no audit row, no result.
+ * Only ids with no site row and no options table are touched, so every live
+ * site's data and its own purge_on_uninstall choice are left exactly as
+ * before. A files table kept because CVs may still be on disk stays (nothing
+ * is left to show it once the plugin is gone). A failure must never stop the
+ * uninstall.
+ *
+ * @return void
+ */
+function vakanssi_uninstall_purge_deleted_sites() {
+	try {
+		( new \Vakanssi\Core\Multisite() )->purge_all_orphaned_sites();
+	} catch ( \Throwable $vakanssi_purge_error ) {
+		unset( $vakanssi_purge_error );
+	}
+}
+
+/**
  * Remove the network-level leftovers that no per-site sweep can reach.
  *
  * On multisite `set_site_transient()` writes to `wp_sitemeta`, so the previous

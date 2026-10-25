@@ -3466,7 +3466,9 @@ class Admin {
 		// CVs left in a previous storage folder (the location changed). Still
 		// found there, but the site owner should move them.
 		$previous_notes = $storage_valid ? $storage->previous_location_notes() : array();
-		$all_ok         = $tables_ok && $indexes_ok && $storage_ok && $links_ok && array() === $previous_notes;
+		// Data left by deleted sites (super admins on multisite only).
+		$deleted_sites = ( new DeletedSites() )->status_for_current_user();
+		$all_ok        = $tables_ok && $indexes_ok && $storage_ok && $links_ok && array() === $previous_notes && ( null === $deleted_sites || ( ! $deleted_sites['error'] && 0 === $deleted_sites['count'] ) );
 
 		$installed_schema = vakanssi_option( \Vakanssi\Database\Migrator::OPTION, '' );
 
@@ -3574,6 +3576,7 @@ class Admin {
 		foreach ( $previous_notes as $previous_note ) {
 			$this->status_note( $previous_note );
 		}
+		DeletedSites::render_status_row( $deleted_sites );
 		if ( ! $links_ok && '' !== $links_desc ) {
 			$this->status_note( $links_desc );
 		}
@@ -4360,6 +4363,13 @@ class Admin {
 	 * @return void
 	 */
 	public function render_tools_data() {
+		// Leftovers of deleted sites (super admins on multisite only): a
+		// waiting confirm screen replaces the tab for that one view.
+		$deleted_sites = new DeletedSites();
+		if ( $deleted_sites->render_confirm() ) {
+			return;
+		}
+		$deleted_sites->render_result();
 		$this->render_reset_notice();
 
 		$counts = ( new DataSummary() )->counts();
@@ -4407,6 +4417,8 @@ class Admin {
 		echo '</p>';
 		echo '</form>';
 		SettingsUi::card_close();
+
+		$deleted_sites->render_card();
 
 		SettingsUi::grid_close();
 	}

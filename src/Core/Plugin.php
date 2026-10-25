@@ -159,6 +159,7 @@ final class Plugin {
 			( new OnboardingWizard() )->register();
 			( new \Vakanssi\Admin\SampleContent() )->register();
 			( new \Vakanssi\Admin\SiteHealth() )->register();
+			( new \Vakanssi\Admin\DeletedSites() )->register();
 		}
 
 		/**
