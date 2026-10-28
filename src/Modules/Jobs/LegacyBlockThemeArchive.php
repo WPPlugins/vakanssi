@@ -141,6 +141,19 @@ class LegacyBlockThemeArchive {
 	}
 
 	/**
+	 * Whether the owner chose "My theme's template" for job pages.
+	 *
+	 * Those job pages use the theme's template on 6.7+ as well, so updating
+	 * WordPress changes only the listing for them, and no job-page copy here
+	 * applies.
+	 *
+	 * @return bool
+	 */
+	protected static function theme_layout_chosen() {
+		return 'vakanssi' !== vakanssi_setting( 'single_template', 'vakanssi' );
+	}
+
+	/**
 	 * Register the Site Health test.
 	 *
 	 * @param array $tests Registered tests.
@@ -181,8 +194,11 @@ class LegacyBlockThemeArchive {
 			'status'      => 'recommended',
 			'badge'       => $badge,
 			'description' => '<p>' . sprintf(
-				/* translators: %s: current WordPress version. */
-				esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so your open-positions URL falls back to your theme\'s generic post list: no search box, no department or remote filters, and no sort. Closed roles are still hidden and the page size is still capped. Job pages keep their details and application form, but lose the Vakanssi wrapper classes, so Custom CSS written against those stops applying there.', 'vakanssi' ),
+				static::theme_layout_chosen()
+					/* translators: %s: current WordPress version. */
+					? esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so your open-positions URL falls back to your theme\'s generic post list: no search box, no department or remote filters, and no sort. Closed roles are still hidden and the page size is still capped.', 'vakanssi' )
+					/* translators: %s: current WordPress version. */
+					: esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so your open-positions URL falls back to your theme\'s generic post list: no search box, no department or remote filters, and no sort. Closed roles are still hidden and the page size is still capped. Job pages keep their details and application form, but lose the Vakanssi wrapper classes, so Custom CSS written against those stops applying there.', 'vakanssi' ),
 				esc_html( get_bloginfo( 'version' ) )
 			) . '</p><p>' . esc_html__( 'Either update WordPress to 6.7 or later, or use a careers page instead: a page holding the Job Listings block renders the full listing on every WordPress version and every theme.', 'vakanssi' ) . '</p>',
 			'actions'     => '<p><a href="' . esc_url( self::settings_url() ) . '">' . esc_html__( 'Open Jobs and Careers settings', 'vakanssi' ) . '</a></p>',
@@ -242,7 +258,7 @@ class LegacyBlockThemeArchive {
 		$listing = static::affected();
 		// An owner who chose the theme's template gets the same layout on 6.7+,
 		// so updating WordPress would change nothing for them.
-		if ( ! $listing && 'vakanssi' !== vakanssi_setting( 'single_template', 'vakanssi' ) ) {
+		if ( ! $listing && static::theme_layout_chosen() ) {
 			return;
 		}
 		$arg = $listing ? self::DISMISS_ARG : self::DISMISS_PAGES_ARG;
@@ -271,14 +287,23 @@ class LegacyBlockThemeArchive {
 				<strong><?php esc_html_e( 'Vakanssi: your open-positions page is missing its listing.', 'vakanssi' ); ?></strong>
 				<?php
 				printf(
-					/* translators: %s: current WordPress version. */
-					esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so that URL shows your theme\'s generic post list instead: no search, no filters, no sort. Closed roles are still hidden. Job pages keep their details and application form, but lose the Vakanssi wrapper classes.', 'vakanssi' ),
+					static::theme_layout_chosen()
+						/* translators: %s: current WordPress version. */
+						? esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so that URL shows your theme\'s generic post list instead: no search, no filters, no sort. Closed roles are still hidden.', 'vakanssi' )
+						/* translators: %s: current WordPress version. */
+						: esc_html__( 'You are running a block theme on WordPress %s. Vakanssi can only supply its own templates to a block theme on WordPress 6.7 or later, so that URL shows your theme\'s generic post list instead: no search, no filters, no sort. Closed roles are still hidden. Job pages keep their details and application form, but lose the Vakanssi wrapper classes.', 'vakanssi' ),
 					esc_html( get_bloginfo( 'version' ) )
 				);
 				?>
 			</p>
 			<p>
-				<?php esc_html_e( 'Updating WordPress to 6.7 or later fixes both. A careers page fixes the listing on any version: a page holding the Job Listings block renders it in full on any WordPress version and any theme.', 'vakanssi' ); ?>
+				<?php
+				if ( static::theme_layout_chosen() ) {
+					esc_html_e( 'Updating WordPress to 6.7 or later fixes this. A careers page fixes it on any version: a page holding the Job Listings block renders the listing in full on any WordPress version and any theme.', 'vakanssi' );
+				} else {
+					esc_html_e( 'Updating WordPress to 6.7 or later fixes both. A careers page fixes the listing on any version: a page holding the Job Listings block renders it in full on any WordPress version and any theme.', 'vakanssi' );
+				}
+				?>
 			</p>
 			<p>
 				<a class="button button-primary" href="<?php echo esc_url( self::settings_url() ); ?>">

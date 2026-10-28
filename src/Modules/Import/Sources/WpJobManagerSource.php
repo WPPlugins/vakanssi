@@ -333,7 +333,8 @@ class WpJobManagerSource extends AbstractSource {
 			return;
 		}
 
-		update_post_meta( $new_id, self::COMPANY_META, $company );
+		// update_post_meta() unslashes; slashed so a backslash in the name survives.
+		update_post_meta( $new_id, self::COMPANY_META, wp_slash( $company ) );
 		$log->add(
 			sprintf(
 				/* translators: 1: source job id, 2: company name. */

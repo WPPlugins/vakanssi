@@ -92,6 +92,20 @@ final class OnboardingWizard {
 	const RESERVED_SLUGS = array( 'wp-admin', 'wp-content', 'wp-includes', 'wp-json', 'wp-login', 'wp-cron' );
 
 	/**
+	 * Careers-step errors about the page picked under "Use an existing page".
+	 * Their message renders inside that option, so the step reopens on it.
+	 *
+	 * @var string[]
+	 */
+	const EXISTING_PAGE_ERRORS = array( 'careers_page_invalid', 'careers_page_not_editable' );
+
+	/**
+	 * Per-user transient prefix holding the page a refused "Use an existing
+	 * page" submit picked, so the step reopens with that page selected.
+	 */
+	const PICKED_TRANSIENT = 'vakanssi_wizard_picked_';
+
+	/**
 	 * Total number of steps. The import step (4) only appears when another
 	 * hiring plugin's data is detected; canonical step numbers never shift,
 	 * so deep links (e.g. the dashboard checklist's step=3) stay stable.
@@ -317,6 +331,11 @@ final class OnboardingWizard {
 						$code = 'careers_failed';
 					}
 					$args = array( 'error' => $code );
+					if ( in_array( $code, self::EXISTING_PAGE_ERRORS, true ) && ! empty( $input['careers_page'] ) ) {
+						set_transient( self::PICKED_TRANSIENT . get_current_user_id(), absint( $input['careers_page'] ), 10 * MINUTE_IN_SECONDS );
+					} else {
+						delete_transient( self::PICKED_TRANSIENT . get_current_user_id() );
+					}
 					if ( isset( $input['careers_title'] ) && '' !== $input['careers_title'] ) {
 						// Carry the typed title through the redirect so a
 						// validation bounce never eats the user's input.
@@ -324,6 +343,8 @@ final class OnboardingWizard {
 					}
 					$this->redirect_to_step( 3, $args );
 				}
+				// A refusal's picked page is spent once the step succeeds.
+				delete_transient( self::PICKED_TRANSIENT . get_current_user_id() );
 				// The import step only exists when there is something to import.
 				if ( ! $this->import_step_available() ) {
 					$this->redirect_to_step( 5 );
@@ -644,12 +665,64 @@ final class OnboardingWizard {
 				// classic content.
 				$embed = has_blocks( $page->post_content ) ? '<!-- wp:vakanssi/jobs /-->' : '[vakanssi_jobs]';
 
-				wp_update_post(
-					array(
-						'ID'           => $page_id,
-						'post_content' => $page->post_content . "\n\n" . $embed,
-					)
-				);
+				// The wizard needs only the plugin's settings capability, which
+				// the HR / Compliance role holds without being able to edit
+				// pages: never rewrite a page the current user could not edit
+				// themselves.
+				if ( ! current_user_can( 'edit_post', $page_id ) ) {
+					return new \WP_Error( 'careers_page_not_editable', self::careers_error_message( 'careers_page_not_editable' ) );
+				}
+
+				$content = $page->post_content . "\n\n" . $embed;
+
+				// For a user without unfiltered_html (a site admin on multisite,
+				// or any admin under DISALLOW_UNFILTERED_HTML) wp_update_post()
+				// runs kses over the whole page, title included, which deletes
+				// embeds, scripts and event attributes the owner put there. The
+				// only thing this save adds is the fixed embed above; everything
+				// else is the page exactly as stored. So, for this one row only,
+				// the page's own fields are put back as stored (plus the embed)
+				// on wp_insert_post_data, the last filter before the row is
+				// written, whose $data is slashed. Kses stays on for everything
+				// else, including any post or comment another plugin's save
+				// hook writes during this save.
+				$keep = null;
+				if ( ! current_user_can( 'unfiltered_html' ) ) {
+					$stored = wp_slash(
+						array(
+							'post_content'          => $content,
+							'post_title'            => $page->post_title,
+							'post_excerpt'          => $page->post_excerpt,
+							'post_content_filtered' => $page->post_content_filtered,
+						)
+					);
+					$keep   = static function ( $data, $postarr ) use ( $page_id, $stored, &$keep ) {
+						if ( ! isset( $postarr['ID'] ) || (int) $postarr['ID'] !== $page_id ) {
+							return $data;
+						}
+						remove_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX );
+						return array_merge( $data, $stored );
+					};
+					add_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX, 2 );
+				}
+				try {
+					// wp_update_post() unslashes, and this content came straight
+					// from the database: slash it, or every backslash on the
+					// owner's page goes, including the \u0022-style escapes the
+					// block editor stores in block attributes.
+					wp_update_post(
+						wp_slash(
+							array(
+								'ID'           => $page_id,
+								'post_content' => $content,
+							)
+						)
+					);
+				} finally {
+					if ( null !== $keep ) {
+						remove_filter( 'wp_insert_post_data', $keep, PHP_INT_MAX );
+					}
+				}
 			}
 
 			vakanssi_update_option( self::CAREERS_OPTION, $page_id );
@@ -662,6 +735,14 @@ final class OnboardingWizard {
 			$trashed = (int) vakanssi_option( self::CAREERS_OPTION, 0 );
 			if ( $trashed <= 0 || 'trash' !== get_post_status( $trashed ) ) {
 				return 0;
+			}
+			// Pages > Trash asks delete_post to restore a page; this also
+			// publishes and edits it, so publish_pages and edit_post too.
+			if ( ! current_user_can( 'publish_pages' ) ) {
+				return new \WP_Error( 'careers_cannot_publish', self::careers_error_message( 'careers_cannot_publish' ) );
+			}
+			if ( ! current_user_can( 'edit_post', $trashed ) || ! current_user_can( 'delete_post', $trashed ) ) {
+				return new \WP_Error( 'careers_cannot_restore', self::careers_error_message( 'careers_cannot_restore' ) );
 			}
 
 			wp_untrash_post( $trashed );
@@ -678,6 +759,11 @@ final class OnboardingWizard {
 		if ( $existing > 0 && 'publish' === get_post_status( $existing ) ) {
 			$this->enable_page_mode( $existing );
 			return $existing;
+		}
+
+		// Creating a page publishes it; the settings capability alone is not enough.
+		if ( ! current_user_can( 'edit_pages' ) || ! current_user_can( 'publish_pages' ) ) {
+			return new \WP_Error( 'careers_cannot_publish', self::careers_error_message( 'careers_cannot_publish' ) );
 		}
 
 		$title = isset( $input['careers_title'] ) ? sanitize_text_field( (string) $input['careers_title'] ) : '';
@@ -712,14 +798,17 @@ final class OnboardingWizard {
 			return new \WP_Error( 'careers_slug_reserved', self::careers_error_message( 'careers_slug_reserved' ) );
 		}
 
+		// wp_insert_post() unslashes; the title was already unslashed once.
 		$page_id = wp_insert_post(
-			array(
-				'post_type'    => 'page',
-				'post_status'  => 'publish',
-				'post_title'   => $title,
-				// A real block where the block editor manages pages (the user
-				// sees and can move it); the shortcode under classic editing.
-				'post_content' => use_block_editor_for_post_type( 'page' ) ? '<!-- wp:vakanssi/jobs /-->' : '[vakanssi_jobs]',
+			wp_slash(
+				array(
+					'post_type'    => 'page',
+					'post_status'  => 'publish',
+					'post_title'   => $title,
+					// A real block where the block editor manages pages (the user
+					// sees and can move it); the shortcode under classic editing.
+					'post_content' => use_block_editor_for_post_type( 'page' ) ? '<!-- wp:vakanssi/jobs /-->' : '[vakanssi_jobs]',
+				)
 			),
 			true
 		);
@@ -972,6 +1061,12 @@ final class OnboardingWizard {
 				return __( 'Your site refused to save the page. Try again, or connect an existing page instead.', 'vakanssi' );
 			case 'careers_slug_reserved':
 				return __( 'That name would put your careers page at an address WordPress itself uses, so nobody could open it. Pick a different name.', 'vakanssi' );
+			case 'careers_page_not_editable':
+				return __( 'Your account can’t edit that page, so the jobs list can’t be added to it. Pick a page you can edit, or ask an administrator.', 'vakanssi' );
+			case 'careers_cannot_publish':
+				return __( 'Your account can’t publish pages. Ask an administrator to create the careers page, or connect a page that already shows your jobs.', 'vakanssi' );
+			case 'careers_cannot_restore':
+				return __( 'Your account can’t restore that page. Ask an administrator to restore it, or create a new careers page instead.', 'vakanssi' );
 		}
 
 		return '';
@@ -2095,6 +2190,16 @@ final class OnboardingWizard {
 		$candidates = $has_page ? array() : self::find_candidate_pages( $pages );
 		$mode       = ( $has_page || array() !== $candidates ) ? 'existing' : ( $trashed ? 'restore' : 'create' );
 		$preselect  = $has_page ? $existing : ( array() !== $candidates ? (int) $candidates[0]->ID : 0 );
+		// A refusal about the picked page reopens that card with that page
+		// selected: its message lives inside the card, which the step's script
+		// hides while another option is checked.
+		if ( array() !== $pages && in_array( $this->error_code(), self::EXISTING_PAGE_ERRORS, true ) ) {
+			$mode   = 'existing';
+			$picked = absint( get_transient( self::PICKED_TRANSIENT . get_current_user_id() ) );
+			if ( $picked && in_array( $picked, array_map( 'intval', wp_list_pluck( $pages, 'ID' ) ), true ) ) {
+				$preselect = $picked;
+			}
+		}
 		// A validation bounce carries the typed title back so the user's input
 		// survives the redirect.
 		// Unslashed once, here. rawurldecode() runs LAST: it only ever decodes
@@ -2126,10 +2231,12 @@ final class OnboardingWizard {
 			}
 			foreach ( $order as $choice ) :
 				if ( 'existing' === $choice ) :
+					// The title names the preselected page: the recommended one,
+					// unless a refusal reopened the step on the page the user picked.
 					/* translators: %s: page title. */
 					$connect_tpl = __( 'Connect “%s”', 'vakanssi' );
 					$title       = $recommended
-						? sprintf( $connect_tpl, get_the_title( $candidates[0] ) )
+						? sprintf( $connect_tpl, get_the_title( $preselect ) )
 						: __( 'Use an existing page', 'vakanssi' );
 					$desc        = $recommended
 						? __( 'Already looks like your careers page. Keeps its address, menu links and search ranking; we’ll add the jobs list if it isn’t there yet.', 'vakanssi' )
@@ -2141,7 +2248,7 @@ final class OnboardingWizard {
 							<label for="hp_mode_existing" id="hp_mode_existing_title" class="hp-choice-title">
 								<span data-hp-connect-title data-template="<?php echo esc_attr( $connect_tpl ); ?>" data-recommended="<?php echo esc_attr( $recommended ? (string) $candidates[0]->ID : '' ); ?>"><?php echo esc_html( $title ); ?></span>
 								<?php if ( $recommended ) : ?>
-									<span class="hp-badge hp-badge--amber" data-hp-recommended-badge><?php esc_html_e( 'Recommended', 'vakanssi' ); ?></span>
+									<span class="hp-badge hp-badge--amber" data-hp-recommended-badge<?php echo (int) $candidates[0]->ID !== $preselect ? ' hidden' : ''; ?>><?php esc_html_e( 'Recommended', 'vakanssi' ); ?></span>
 								<?php endif; ?>
 							</label>
 							<span class="hp-choice-desc" id="hp_mode_existing_desc"><?php echo esc_html( $desc ); ?></span>
@@ -2165,6 +2272,7 @@ final class OnboardingWizard {
 										<?php endforeach; ?>
 									</select>
 									<?php $this->field_error( 'careers_page_invalid', self::careers_error_message( 'careers_page_invalid' ) ); ?>
+									<?php $this->field_error( 'careers_page_not_editable', self::careers_error_message( 'careers_page_not_editable' ) ); ?>
 								</div>
 							<?php endif; ?>
 						</div>
@@ -2207,6 +2315,17 @@ final class OnboardingWizard {
 					<?php
 				endif;
 			endforeach;
+			?>
+			<?php $this->field_error( 'careers_cannot_publish', self::careers_error_message( 'careers_cannot_publish' ) ); ?>
+			<?php $this->field_error( 'careers_cannot_restore', self::careers_error_message( 'careers_cannot_restore' ) ); ?>
+			<?php
+			// With no page to list there is no picker to hold a page error, so
+			// it shows here instead of nowhere.
+			if ( array() === $pages ) {
+				foreach ( self::EXISTING_PAGE_ERRORS as $page_error ) {
+					$this->field_error( $page_error, self::careers_error_message( $page_error ) );
+				}
+			}
 			?>
 			<?php $this->render_addresses_block( $mode, 'existing' === $mode ? $preselect : ( 'restore' === $mode ? $existing : 0 ), $typed ); ?>
 			<?php $this->actions_row( __( 'Continue', 'vakanssi' ), 2, __( 'Skip for now', 'vakanssi' ), $this->import_step_available() ? 4 : 5 ); ?>
@@ -3096,23 +3215,30 @@ final class OnboardingWizard {
 		$job_addresses = $this->resulting_addresses( 'skip' );
 		// A block theme on WordPress < 6.7 cannot get the branded job template
 		// (LegacyBlockThemeArchive explains why), so do not promise it there.
-		// Only while the job page layout setting asks for it: with "My theme's
-		// template" updating WordPress would change nothing.
-		$unbranded = 'vakanssi' === vakanssi_setting( 'single_template', 'vakanssi' )
+		// An owner who chose "My theme's template" gets that template on every
+		// version, so neither the branded promise nor the update advice applies.
+		$theme_layout = 'vakanssi' !== vakanssi_setting( 'single_template', 'vakanssi' );
+		$unbranded    = ! $theme_layout
 			&& (bool) call_user_func( array( $this->legacy_archive, 'job_pages_unbranded' ) );
-		$sub       = $unbranded
-			? esc_html__( 'Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' )
-			: esc_html__( 'Branded layout, no theme setup needed.', 'vakanssi' );
+		if ( $theme_layout ) {
+			$sub = esc_html__( 'Shown with your theme\'s template, as set in Page layout.', 'vakanssi' );
+		} elseif ( $unbranded ) {
+			$sub = esc_html__( 'Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' );
+		} else {
+			$sub = esc_html__( 'Branded layout, no theme setup needed.', 'vakanssi' );
+		}
 		if ( $moved_base ) {
-			$sub = sprintf(
-				$unbranded
-					/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
-					? esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' )
-					/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
-					: esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Branded layout, no theme setup needed.', 'vakanssi' ),
-				esc_html( PermalinkBase::base() ),
-				esc_html( PermalinkBase::DEFAULT_BASE )
-			);
+			if ( $theme_layout ) {
+				/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
+				$format = esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Shown with your theme\'s template, as set in Page layout.', 'vakanssi' );
+			} elseif ( $unbranded ) {
+				/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
+				$format = esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Shown in your theme\'s post layout. Update WordPress to 6.7 or later to get the branded layout.', 'vakanssi' );
+			} else {
+				/* translators: 1: job URL base in use, 2: the default base another plugin claimed. */
+				$format = esc_html__( 'Uses /%1$s/ because another plugin uses /%2$s/. Branded layout, no theme setup needed.', 'vakanssi' );
+			}
+			$sub = sprintf( $format, esc_html( PermalinkBase::base() ), esc_html( PermalinkBase::DEFAULT_BASE ) );
 		}
 		$rows[] = array(
 			'label'  => __( 'Job pages', 'vakanssi' ),

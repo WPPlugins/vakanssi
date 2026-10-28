@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,13 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.1 =
+* Fixed: duplicating a job keeps backslashes in its title, description and job details, and importing from WP Job Manager keeps a backslash in the company name.
+* Fixed: the setup wizard keeps every backslash on a careers page it connects or creates. Connecting an existing page no longer removes embeds, scripts or attributes it holds when your account cannot post unfiltered HTML, for example a site admin on multisite.
+* Fixed: the setup wizard checks page permissions. Adding the jobs list to a page needs permission to edit that page, and creating or restoring the careers page needs permission to publish pages. When it refuses, the step says why.
+* Fixed: with **Page layout** set to "My theme's template", the setup wizard, the WordPress 6.7 notice and Site Health no longer promise the Vakanssi job layout.
+* Fixed: a theme or plugin that renders a job page early, while WordPress is still choosing the template, no longer takes the job details, the apply form, a refused application's reason or an expired job's closed notice away from the page that follows.
+
 = 1.3.0 =
 * New: on multisite, a super admin sees the hiring data that deleted sites left behind (in Site Health, on the network Dashboard and Sites screens, and under **Hiring → Tools → Status**) and removes it under **Hiring → Tools → Data** after confirming. CV files that cannot be removed stay listed until you choose to stop tracking them.
 * Fixed: deleting a network site whose CVs could not all be deleted no longer loses the record of those files; Vakanssi keeps that site's list of CV files so they can be found and removed later.
@@ -241,16 +248,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: an application whose CV is larger than the server's upload limit goes back to the job page with the "too large" message instead of a blank page.
 * Fixed: very long interview locations, candidate names and candidate locations are shortened to fit. Before, saving could fail.
 * Fixed: the CSV job import no longer warns about a missing country for a row whose location was skipped.
-
-= 1.2.5 =
-* Fixed: editing a location, even just its description, no longer changes the city of jobs in the locations under it, and editing "Remote" no longer gives remote jobs the city "Remote".
-* Fixed: saving a job without changes keeps all of its locations, for example after an import, instead of keeping only the first one alphabetically.
-* Fixed: you can clear a job's location, and a deleted location no longer comes back the next time a job is saved. Deleting a location also removes it as the city of the jobs that used it.
-* Changed: Quick Edit and Bulk Edit on All Jobs no longer offer locations, because they changed a job's location without its city. Set the location in the job editor.
-* Fixed: a location or department name with no letters or numbers is skipped (the import log says so) instead of filing the job under an unrelated place or team.
-* Fixed: an "&" in a location now shows as "&" in Google for Jobs data, the REST API, job filters and the Jobs block, and location names over 200 characters save.
-* Fixed: changing a job's city over the REST API also updates its location, and CSV import keeps backslashes in names, so importing the same file again finds the existing jobs.
-* Fixed: picking a team on the careers page also shows its sub-teams' roles and roles that list it as a second team, matching the shortcode's department setting.
-* Fixed: visitors can no longer list departments used only by draft, private, password-protected, expired or sample jobs through the REST API, or read department descriptions there.
-* Changed: the Departments and Locations screens explain each field in plain words, and saving jobs says "Job published" and "2 jobs updated" instead of "Post".
 

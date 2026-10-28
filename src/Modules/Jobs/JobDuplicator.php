@@ -103,14 +103,18 @@ final class JobDuplicator {
 			return new \WP_Error( 'vakanssi_not_found', __( 'Job not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 
+		// wp_insert_post() and add_post_meta() unslash what they are given, so
+		// the copied values are slashed or a backslash in them is lost.
 		$new_id = wp_insert_post(
-			array(
-				'post_type'    => JobPostType::POST_TYPE,
-				'post_status'  => 'draft',
-				/* translators: %s: original job title. */
-				'post_title'   => sprintf( __( '%s (copy)', 'vakanssi' ), $source->post_title ),
-				'post_content' => $source->post_content,
-				'post_excerpt' => $source->post_excerpt,
+			wp_slash(
+				array(
+					'post_type'    => JobPostType::POST_TYPE,
+					'post_status'  => 'draft',
+					/* translators: %s: original job title. */
+					'post_title'   => sprintf( __( '%s (copy)', 'vakanssi' ), $source->post_title ),
+					'post_content' => $source->post_content,
+					'post_excerpt' => $source->post_excerpt,
+				)
 			),
 			true
 		);
@@ -132,7 +136,7 @@ final class JobDuplicator {
 				continue;
 			}
 			foreach ( get_post_meta( $source_id, $key, false ) as $value ) {
-				add_post_meta( $new_id, $key, $value );
+				add_post_meta( $new_id, $key, wp_slash( $value ) );
 			}
 		}
 

@@ -39,6 +39,16 @@ class JobDetails {
 	private $rendered = false;
 
 	/**
+	 * True while this instance builds an append. Building one can run
+	 * the_content again (related_html()'s wp_reset_postdata() fires
+	 * `the_post`, where some plugins run the_content); the nested pass gets
+	 * its content back as it came instead of appending inside the append.
+	 *
+	 * @var bool
+	 */
+	private $appending = false;
+
+	/**
 	 * Jobs whose apply markup has already been emitted this request, keyed by
 	 * job id. Static because each producer (content append, shortcode, Elementor
 	 * widget) builds its own JobDetails, so an instance flag would not see them.
@@ -153,11 +163,28 @@ class JobDetails {
 			return $content;
 		}
 
+		// A theme or plugin may print the whole page during template_redirect
+		// and exit, or render the content there and throw it away before the
+		// normal page; nothing tells the two apart while they run. So a pass
+		// during template_redirect neither reads nor sets the once-per-page
+		// flags ($this->rendered, and the details block placed by the page):
+		// no earlier pass can stop it appending, and it cannot stop a later
+		// one. A template_redirect render can repeat a part, never remove one.
+		// The shortcodes treat it the same way (render_is_visible()).
+		$template_redirect = doing_action( 'template_redirect' );
+
 		// Registered only on a single job page (register_content_filter()).
-		// These guards keep the append to the job's own content in the main
-		// loop, once: a widget or a related-posts block on the same page that
-		// runs the_content gets its content back as it came.
-		if ( $this->rendered
+		// These guards keep the append to the main loop: a widget or a
+		// related-posts block that runs the_content outside it gets its content
+		// back as it came. Outside template_redirect the once-per-page flag
+		// stops any pass after the first (a nested loop that runs before the
+		// job's own content can still take that first pass, as in 1.3.0);
+		// during template_redirect, where that flag is not used, a secondary
+		// loop nested in the main one still passes in_the_loop() and
+		// is_main_query(), so the post must be the queried job itself.
+		if ( $this->appending
+			|| ( $this->rendered && ! $template_redirect )
+			|| ( $template_redirect && (int) get_the_ID() !== (int) get_queried_object_id() )
 			|| ! in_the_loop()
 			|| ! is_main_query() ) {
 			return $content;
@@ -177,48 +204,57 @@ class JobDetails {
 			return $content;
 		}
 
-		$this->rendered = true;
-		$post_id        = get_the_ID();
-
-		// A sample job's page opens only for staff (its status is not public;
-		// see SampleJobs), as a preview. Say so first, so nobody mistakes it
-		// for a live role.
-		$sample = SampleJobs::is_sample( $post_id ) && SampleJobs::viewer_is_staff() ? wp_kses_post( SampleJobs::staff_notice( 'job' ) ) : '';
-
-		// On an expired job, the admin can opt to replace the whole listing with
-		// just the closed notice; the noindex + dropped schema already keep it
-		// out of search either way. Not on one that
-		// `vakanssi/intake/block_expired_jobs` keeps open: that page still
-		// takes applications, so it keeps its description and form.
-		$f = $this->fields->get( $post_id );
-		if ( JobEligibility::closed_by_expiry( $post_id, $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
-			return $sample . wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
+		if ( ! $template_redirect ) {
+			$this->rendered = true;
 		}
 
-		// The details block can be dropped from the auto-append — the owner may
-		// place it themselves with [vakanssi_job_details], or leave it off. The
-		// schema and the rest of the appended block are unaffected. It is also
-		// left out when the page already showed it: a [vakanssi_job_details] in
-		// the body renders at the_content priority 11, before this append at 20,
-		// and a widget above the content renders earlier still.
-		$details = ( $this->setting_on( 'hide_job_details' ) || isset( self::$details_placed[ $post_id ] ) ) ? '' : $this->details_html( $post_id );
+		$this->appending = true;
+		try {
+			$post_id = get_the_ID();
 
-		// The "Other open roles" cross-links can be turned off too (a pure UX
-		// choice — no structured-data implications).
-		$related = $this->setting_on( 'hide_related' ) ? '' : $this->related_html( $post_id );
+			// A sample job's page opens only for staff (its status is not public;
+			// see SampleJobs), as a preview. Say so first, so nobody mistakes it
+			// for a live role.
+			$sample = SampleJobs::is_sample( $post_id ) && SampleJobs::viewer_is_staff() ? wp_kses_post( SampleJobs::staff_notice( 'job' ) ) : '';
 
-		// WordPress prints what the_content returns, so what the plugin appends
-		// is escaped here, where it leaves the plugin: the details, apply and
-		// related blocks each end in a public filter. Only the appended part,
-		// never $content: that is the post body, already filtered when it was
-		// saved, and running it through this allowlist would strip the embeds
-		// and iframes an author with unfiltered_html put there.
-		// tests/Integration/JobPageKsesTest.php proves the allowlist lossless
-		// on the fullest appended block.
-		return $sample . $content . wp_kses(
-			Svg::strip_unsafe_elements( $details . $this->apply_html( $post_id ) . $related . $this->back_link_html() ),
-			Svg::apply_form()
-		);
+			// On an expired job, the admin can opt to replace the whole listing with
+			// just the closed notice; the noindex + dropped schema already keep it
+			// out of search either way. Not on one that
+			// `vakanssi/intake/block_expired_jobs` keeps open: that page still
+			// takes applications, so it keeps its description and form.
+			$f = $this->fields->get( $post_id );
+			if ( JobEligibility::closed_by_expiry( $post_id, $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
+				return $sample . wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
+			}
+
+			// The details block can be dropped from the auto-append — the owner may
+			// place it themselves with [vakanssi_job_details], or leave it off. The
+			// schema and the rest of the appended block are unaffected. It is also
+			// left out when the page already showed it: a [vakanssi_job_details] in
+			// the body renders at the_content priority 11, before this append at 20,
+			// and a widget above the content renders earlier still. Not during
+			// template_redirect (see above).
+			$details = ( $this->setting_on( 'hide_job_details' ) || ( isset( self::$details_placed[ $post_id ] ) && ! $template_redirect ) ) ? '' : $this->details_html( $post_id );
+
+			// The "Other open roles" cross-links can be turned off too (a pure UX
+			// choice — no structured-data implications).
+			$related = $this->setting_on( 'hide_related' ) ? '' : $this->related_html( $post_id );
+
+			// WordPress prints what the_content returns, so what the plugin appends
+			// is escaped here, where it leaves the plugin: the details, apply and
+			// related blocks each end in a public filter. Only the appended part,
+			// never $content: that is the post body, already filtered when it was
+			// saved, and running it through this allowlist would strip the embeds
+			// and iframes an author with unfiltered_html put there.
+			// tests/Integration/JobPageKsesTest.php proves the allowlist lossless
+			// on the fullest appended block.
+			return $sample . $content . wp_kses(
+				Svg::strip_unsafe_elements( $details . $this->apply_html( $post_id ) . $related . $this->back_link_html() ),
+				Svg::apply_form()
+			);
+		} finally {
+			$this->appending = false;
+		}
 	}
 
 	/**
@@ -383,7 +419,7 @@ class JobDetails {
 	/**
 	 * Whether what is being rendered right now can reach the visitor.
 	 *
-	 * Hidden passes are the ones whose output is never printed in the page body:
+	 * Hidden passes are the ones whose output may never reach the page body:
 	 * anything during `wp`, `template_redirect` or `wp_head`; the `get_header`
 	 * action (Elementor Pro's theme support renders the theme's header.php there
 	 * into a buffer it throws away); excerpt building; and a the_content run
@@ -402,6 +438,12 @@ class JobDetails {
 	 * that took a slot made the details block or the apply form vanish, and a
 	 * missing block is worse than a repeated one (Google wants every JobPosting
 	 * value visible, and a candidate needs the form).
+	 *
+	 * `template_redirect` is on the list although a theme or plugin may print
+	 * the whole page there and exit: no render can tell whether its output
+	 * will be printed or thrown away, so a render there never takes a slot and
+	 * is never refused one. Such a page shows a part twice when the body or a
+	 * widget also places it, which is the cheaper failure.
 	 *
 	 * @return bool
 	 */
