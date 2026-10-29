@@ -393,7 +393,7 @@ class CaptureService {
 	 *
 	 * @param array<string, mixed> $data Sanitised submission data.
 	 * @return \WP_Error|null Error naming the field, or null when every field
-	 *                        fits. Its data is `array( 'field' => <key> )`.
+	 *                        fits. Its data holds `'field' => <key>`.
 	 */
 	public static function over_length( array $data ) {
 		foreach ( self::length_limits() as $field => $limit ) {
@@ -404,7 +404,11 @@ class CaptureService {
 			}
 		}
 
-		return null;
+		// The source is set by the writer, not typed by an applicant: the
+		// staff "Add application" screen takes it as free text, so its
+		// varchar(64) is checked with the staff wording. Same error code and
+		// `field` data as above.
+		return CandidateRepository::too_long( array_intersect_key( $data, array( 'source' => true ) ) );
 	}
 
 	/**

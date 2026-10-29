@@ -8,6 +8,7 @@
 namespace Vakanssi\Database\Repositories;
 
 use Vakanssi\Database\Repository;
+use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailIdentity;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -61,6 +62,82 @@ class CandidateRepository extends Repository {
 		'last_name'  => 191,
 		'location'   => 191,
 	);
+
+	/**
+	 * Columns that refuse a longer value instead of cutting it, in characters
+	 * (Schema: varchar(64)). A phone number cut short is a wrong number, so
+	 * these are never cut: a staff edit is refused with a message naming the
+	 * field and its limit ({@see too_long()}), and an importer drops the value
+	 * and logs it. `applications.source` has the same width and is checked
+	 * the same way.
+	 */
+	const REFUSED_LENGTHS = array(
+		'phone'  => 64,
+		'source' => 64,
+	);
+
+	/**
+	 * The first field in `$fields` that is longer than its column allows.
+	 *
+	 * Measures the value as it would be stored (sanitize_text_field(), null
+	 * bytes removed) and counts characters, as `varchar(n)` does under
+	 * utf8mb4, so 64 Hebrew letters (128 bytes) fit. `mb_strlen()` is guarded
+	 * because it is not compiled in everywhere; `strlen()` is the cautious
+	 * fallback, refusing early on multibyte input rather than failing the
+	 * write. Only the keys in {@see REFUSED_LENGTHS} are looked at.
+	 *
+	 * @param array<string, mixed> $fields Field => submitted value.
+	 * @return \WP_Error|null A 400 error naming the field (data: `status`,
+	 *                        `field`), or null when every field fits.
+	 */
+	public static function too_long( array $fields ) {
+		foreach ( self::REFUSED_LENGTHS as $field => $max ) {
+			if ( ! isset( $fields[ $field ] ) || ! is_scalar( $fields[ $field ] ) ) {
+				continue;
+			}
+
+			$value  = Sanitizer::without_null_bytes( sanitize_text_field( (string) $fields[ $field ] ) );
+			$length = function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
+			if ( $length > $max ) {
+				return new \WP_Error(
+					'vakanssi_field_too_long',
+					self::too_long_message( $field ),
+					array(
+						'status' => 400,
+						'field'  => $field,
+					)
+				);
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * The message for a field in {@see REFUSED_LENGTHS} that is too long.
+	 *
+	 * @param string $field Field key, `phone` or `source`.
+	 * @return string The message, or '' for any other field.
+	 */
+	public static function too_long_message( $field ) {
+		if ( 'phone' === $field ) {
+			return sprintf(
+				/* translators: %d: the most characters a phone number can have, e.g. 64. */
+				__( 'The phone number can be at most %d characters.', 'vakanssi' ),
+				self::REFUSED_LENGTHS['phone']
+			);
+		}
+
+		if ( 'source' === $field ) {
+			return sprintf(
+				/* translators: %d: the most characters a source (where a candidate came from) can have, e.g. 64. */
+				__( 'The source can be at most %d characters.', 'vakanssi' ),
+				self::REFUSED_LENGTHS['source']
+			);
+		}
+
+		return '';
+	}
 
 	/**
 	 * Cut the free-text columns of a candidate write to their width.

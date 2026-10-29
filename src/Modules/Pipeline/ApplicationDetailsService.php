@@ -87,6 +87,15 @@ final class ApplicationDetailsService {
 			return new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 
+		// The candidate's phone and the application's source are both
+		// varchar(64). Refused here, before the edit is claimed, with a message
+		// naming the field; the source write below used to fail as "Could not
+		// save the changes." instead.
+		$too_long = CandidateRepository::too_long( $fields );
+		if ( $too_long ) {
+			return $too_long;
+		}
+
 		// The precondition is NOT checked here. It used to be: SELECT the live
 		// timestamps, compare in PHP, then write — which meant two callers both
 		// passed before either wrote, and one edit was silently lost with a 200.

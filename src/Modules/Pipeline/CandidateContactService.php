@@ -45,6 +45,15 @@ final class CandidateContactService {
 	 * @return string[]|\WP_Error Changed field keys (possibly empty) or an error.
 	 */
 	public function update( $candidate_id, array $fields ) {
+		// A phone number or source longer than its column is refused, never
+		// cut: the write would otherwise fail with "Could not save the
+		// changes.", which names nothing. Checked before anything is read or
+		// written.
+		$too_long = CandidateRepository::too_long( $fields );
+		if ( $too_long ) {
+			return $too_long;
+		}
+
 		$repo      = new CandidateRepository();
 		$candidate = $repo->find( (int) $candidate_id );
 		if ( ! $candidate ) {

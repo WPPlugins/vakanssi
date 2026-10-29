@@ -445,6 +445,8 @@ class WpJobOpeningsSource implements SourceInterface {
 		$raw_email = (string) get_post_meta( $post->ID, 'awsm_applicant_email', true );
 		$email     = AbstractSource::importable_email( $raw_email, $post, $log );
 		$phone     = sanitize_text_field( (string) get_post_meta( $post->ID, 'awsm_applicant_phone', true ) );
+		// Left out (and logged) when longer than the column holds.
+		$phone = AbstractSource::importable_phone( $phone, $post, $log );
 
 		// Dedupe by email: report a merge before upsert decides for us.
 		if ( '' !== $email ) {

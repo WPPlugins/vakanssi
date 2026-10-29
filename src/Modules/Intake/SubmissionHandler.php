@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Intake;
 
+use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Modules\Email\EmailTemplates;
 use Vakanssi\Modules\Email\Notifications;
 use Vakanssi\Modules\Intake\Spam\SpamProviderResolver;
@@ -453,7 +454,7 @@ class SubmissionHandler {
 		// retry_fields().
 		$too_long = CaptureService::over_length( $data );
 		if ( $too_long ) {
-			$this->fail( $job_id, $too_long->get_error_message() );
+			$this->fail( $job_id, $this->applicant_message( $too_long, $job_id ) );
 		}
 
 		// The CV's $_FILES leaves, read here like every other field and
@@ -505,7 +506,7 @@ class SubmissionHandler {
 		$result = $this->capture->capture( $data, $cv );
 
 		if ( is_wp_error( $result ) ) {
-			$this->fail( $job_id, $this->applicant_message( $result ) );
+			$this->fail( $job_id, $this->applicant_message( $result, $job_id ) );
 		}
 
 		$this->succeed( $job_id, (int) $result );
@@ -521,12 +522,31 @@ class SubmissionHandler {
 	 * in Site Health and the admin notice. Their typed answers are kept either
 	 * way ({@see fail()}).
 	 *
-	 * @param \WP_Error $error The error {@see CaptureService::capture()} returned.
+	 * A source that is too long is the other exception. The applicant never
+	 * types one: this form sets `native`, so only a `vakanssi/intake/data`
+	 * filter can make it too long, and the staff sentence naming the source
+	 * would ask the applicant to fix what they cannot. They get the generic
+	 * sentence, and the site owner gets a line in the PHP error log naming the
+	 * job (no applicant data), as an anti-spam provider fault is logged. A
+	 * phone number that is too long keeps its own message: the applicant
+	 * typed it and can shorten it.
+	 *
+	 * @param \WP_Error $error  The error {@see CaptureService::capture()} or
+	 *                          {@see CaptureService::over_length()} returned.
+	 * @param int       $job_id Job applied to.
 	 * @return string
 	 */
-	private function applicant_message( \WP_Error $error ) {
+	private function applicant_message( \WP_Error $error, $job_id ) {
 		if ( array() !== array_intersect( array( 'vakanssi_storage', 'vakanssi_move' ), $error->get_error_codes() ) ) {
 			return __( "We couldn't receive your CV right now. Please try again later.", 'vakanssi' );
+		}
+
+		$data = $error->get_error_data();
+		if ( 'vakanssi_field_too_long' === $error->get_error_code() && is_array( $data ) && 'source' === ( $data['field'] ?? '' ) ) {
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the site owner's only signal that a filter on their site blocks every application; there is no dedicated logger, and the line carries no applicant data.
+			error_log( sprintf( 'vakanssi: an application to job %1$d was not saved: a vakanssi/intake/data filter set a source longer than %2$d characters.', (int) $job_id, CandidateRepository::REFUSED_LENGTHS['source'] ) );
+
+			return __( 'We could not save your application. Please try again.', 'vakanssi' );
 		}
 
 		return $error->get_error_message();

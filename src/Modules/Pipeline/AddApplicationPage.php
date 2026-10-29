@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Pipeline;
 
+use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Security\Capabilities;
@@ -294,14 +295,21 @@ final class AddApplicationPage {
 	 *
 	 * The capture messages repeat, word for word, the ones CaptureService and
 	 * ProtectedStorage return for the same codes, so staff read what they read
-	 * before the redirect carried codes.
+	 * before the redirect carried codes. The exception is a phone number or
+	 * source that is too long, which reads the staff sentence
+	 * {@see CandidateRepository::too_long_message()} gives.
 	 *
 	 * @param string $code Error code from the redirect.
 	 * @return string
 	 */
 	private static function error_message( $code ) {
 		if ( 0 === strpos( $code, 'too_long_' ) ) {
-			return CaptureService::too_long_message( substr( $code, strlen( 'too_long_' ) ) );
+			// The phone and source limits speak to staff and name the limit;
+			// the other fields keep the form's own sentence.
+			$field = substr( $code, strlen( 'too_long_' ) );
+			$staff = CandidateRepository::too_long_message( $field );
+
+			return '' !== $staff ? $staff : CaptureService::too_long_message( $field );
 		}
 
 		$closed    = __( 'This position is no longer accepting applications.', 'vakanssi' );

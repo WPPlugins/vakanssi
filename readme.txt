@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.1
+Stable tag: 1.3.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,9 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.2 =
+* Fixed: a phone number or source longer than 64 characters now gets a clear message naming the field and the limit, in the drawer and on Add application, instead of a general save error. Imports leave such a phone number out and note it in the import log.
+
 = 1.3.1 =
 * Fixed: duplicating a job keeps backslashes in its title, description and job details, and importing from WP Job Manager keeps a backslash in the company name.
 * Fixed: the setup wizard keeps every backslash on a careers page it connects or creates. Connecting an existing page no longer removes embeds, scripts or attributes it holds when your account cannot post unfiltered HTML, for example a site admin on multisite.

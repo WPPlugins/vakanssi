@@ -558,6 +558,39 @@ abstract class AbstractSource implements SourceInterface {
 	}
 
 	/**
+	 * An imported phone number, or '' when it is longer than the column holds.
+	 *
+	 * `candidates.phone` is varchar(64) and is never cut (see
+	 * {@see CandidateRepository::REFUSED_LENGTHS}). A longer one used to fail
+	 * the candidate's write, and with it the whole application. Like an
+	 * address that cannot be stored, it is left out and the row is imported;
+	 * the log names the source application, not the number, as import logs
+	 * are kept free of personal data.
+	 *
+	 * @param mixed     $raw  Untrusted phone number from the source record.
+	 * @param \WP_Post  $post Source application post (for the log line).
+	 * @param ImportLog $log  Import log.
+	 * @return string The sanitised phone number, or ''.
+	 */
+	public static function importable_phone( $raw, \WP_Post $post, ImportLog $log ) {
+		$phone = sanitize_text_field( (string) $raw );
+		if ( null === CandidateRepository::too_long( array( 'phone' => $phone ) ) ) {
+			return $phone;
+		}
+
+		$log->add(
+			sprintf(
+				/* translators: 1: source application id, 2: the most characters a phone number can have, e.g. 64. */
+				__( 'Application %1$d had a phone number longer than %2$d characters. It was imported without it.', 'vakanssi' ),
+				(int) $post->ID,
+				CandidateRepository::REFUSED_LENGTHS['phone']
+			)
+		);
+
+		return '';
+	}
+
+	/**
 	 * The payload fragment recording an address we refused as identity.
 	 *
 	 * Refusing to merge on a mutated address must not mean throwing the address
@@ -623,7 +656,7 @@ abstract class AbstractSource implements SourceInterface {
 				'email'      => $email,
 				'first_name' => $split['first'],
 				'last_name'  => $split['last'],
-				'phone'      => sanitize_text_field( (string) $phone ),
+				'phone'      => self::importable_phone( $phone, $post, $log ),
 				'source'     => 'imported',
 			)
 		);
