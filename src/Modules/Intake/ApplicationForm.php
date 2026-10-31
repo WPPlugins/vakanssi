@@ -222,16 +222,16 @@ class ApplicationForm {
 				</p>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_email"><?php esc_html_e( 'Email', 'vakanssi' ); ?> <span aria-hidden="true">*</span></label>
-					<input type="email" id="vakanssi_email" name="email" value="<?php echo esc_attr( $this->retry_value( 'email' ) ); ?>" required />
+					<input type="email" id="vakanssi_email" name="email" dir="ltr" value="<?php echo esc_attr( $this->retry_value( 'email' ) ); ?>" required />
 				</p>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_phone"><?php esc_html_e( 'Phone', 'vakanssi' ); ?></label>
-					<input type="tel" id="vakanssi_phone" name="phone" value="<?php echo esc_attr( $this->retry_value( 'phone' ) ); ?>" />
+					<input type="tel" id="vakanssi_phone" name="phone" dir="ltr" value="<?php echo esc_attr( $this->retry_value( 'phone' ) ); ?>" />
 				</p>
 				<?php if ( $show_linkedin ) : ?>
 					<p class="vakanssi-field">
 						<label for="vakanssi_linkedin"><?php esc_html_e( 'LinkedIn profile', 'vakanssi' ); ?></label>
-						<input type="url" id="vakanssi_linkedin" name="linkedin_url" maxlength="255" placeholder="https://www.linkedin.com/in/…" value="<?php echo esc_attr( $this->retry_value( 'linkedin_url' ) ); ?>" />
+						<input type="url" id="vakanssi_linkedin" name="linkedin_url" dir="ltr" maxlength="255" placeholder="https://www.linkedin.com/in/…" value="<?php echo esc_attr( $this->retry_value( 'linkedin_url' ) ); ?>" />
 					</p>
 				<?php endif; ?>
 				<?php if ( $is_remote ) : ?>

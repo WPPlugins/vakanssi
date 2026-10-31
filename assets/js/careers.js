@@ -380,9 +380,10 @@
 	 * implicit-submission Enter press — a form with only a disabled submit
 	 * button has no default button to trigger) and swaps in the localized busy
 	 * label carried on the button's data-hp-busy-text attribute (see
-	 * ApplicationForm::render()). Never re-enables: the browser is navigating
-	 * away on submit, and a validation-blocked submit (e.g. a missing required
-	 * field) never fires the 'submit' event in the first place.
+	 * ApplicationForm::render()). It is not re-enabled on the same page: the
+	 * browser is navigating away on submit, and a validation-blocked submit
+	 * (e.g. a missing required field) never fires the 'submit' event in the
+	 * first place. Going Back is the exception, see restoreApplyButtons().
 	 *
 	 * @param {HTMLFormElement} form The apply form.
 	 * @return void
@@ -399,12 +400,38 @@
 				return;
 			}
 			var busyText = btn.getAttribute( 'data-hp-busy-text' );
+			btn.setAttribute( 'data-hp-idle-text', btn.textContent );
 			btn.disabled = true;
 			if ( busyText ) {
 				btn.textContent = busyText;
 			}
 		} );
 	}
+
+	/**
+	 * Undo the submit guard when the browser restores the page from its
+	 * back/forward cache.
+	 *
+	 * Going Back after submitting shows the page exactly as it was left, with
+	 * the button disabled on its busy label, so the applicant had no way to
+	 * submit again without reloading. Only buttons this guard disabled are
+	 * touched (the data-hp-idle-text mark), and each gets its own label back.
+	 *
+	 * @param {PageTransitionEvent} event The pageshow event.
+	 */
+	function restoreApplyButtons( event ) {
+		if ( ! event || ! event.persisted ) {
+			return;
+		}
+		var buttons = document.querySelectorAll( '.vakanssi-form .vakanssi-apply-button[data-hp-idle-text]' );
+		for ( var i = 0; i < buttons.length; i++ ) {
+			buttons[ i ].disabled = false;
+			buttons[ i ].textContent = buttons[ i ].getAttribute( 'data-hp-idle-text' );
+			buttons[ i ].removeAttribute( 'data-hp-idle-text' );
+		}
+	}
+
+	window.addEventListener( 'pageshow', restoreApplyButtons );
 
 	/**
 	 * After a successful application the server renders a confirmation panel in

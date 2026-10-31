@@ -684,7 +684,9 @@ final class RecruiterDashboard {
 		if ( $row['oldest_days'] > 0 ) {
 			printf(
 				'<span class="vakanssi-jobrow-age">%s</span>',
-				esc_html( sprintf( /* translators: %d: days. */ _n( 'oldest %dd', 'oldest %dd', (int) $row['oldest_days'], 'vakanssi' ), (int) $row['oldest_days'] ) )
+				// The unit is a word, not a "d" glued to the number: an abbreviation
+				// no translation could pluralise left an English letter on Hebrew sites.
+				esc_html( sprintf( /* translators: %s: number of days the oldest applicant has waited. */ _n( 'oldest %s day', 'oldest %s days', (int) $row['oldest_days'], 'vakanssi' ), number_format_i18n( (int) $row['oldest_days'] ) ) )
 			);
 		}
 		echo '</span>';
@@ -772,10 +774,13 @@ final class RecruiterDashboard {
 			$ts   = isset( $interview['scheduled_at'] ) ? strtotime( (string) $interview['scheduled_at'] . ' UTC' ) : 0;
 			$when = $ts ? wp_date( vakanssi_datetime_format(), $ts ) : '';
 			$name = isset( $interview['candidate_name'] ) ? (string) $interview['candidate_name'] : '';
+			// An interview with no title of its own is stored as ''.
+			$title = trim( (string) $interview['title'] );
+			$title = '' !== $title ? $title : __( 'Interview', 'vakanssi' );
 			printf(
 				'<li><a class="vakanssi-activity-row" href="%s"><span class="vakanssi-activity-name">%s</span><span class="vakanssi-activity-meta">%s</span><span class="vakanssi-activity-time">%s</span></a></li>',
 				esc_url( $this->open_url( (int) $interview['application_id'] ) ),
-				esc_html( (string) $interview['title'] ),
+				esc_html( $title ),
 				esc_html( $name ),
 				esc_html( $when )
 			);

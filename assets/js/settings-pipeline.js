@@ -65,6 +65,49 @@
 					entry.hidden = 0 !== i;
 				}
 			} );
+			syncEntryType();
+		}
+
+		/**
+		 * The first stage that will be saved has to be Open.
+		 *
+		 * New applications land there, so StageService::save_stages() refuses a
+		 * Won or Lost stage at the top, and the page it returns to has lost every
+		 * other edit. Native validation stops the submit here instead, on the
+		 * Type field that needs changing, and the note under it says why. "The
+		 * first stage that will be saved" skips rows ticked for deletion and
+		 * new rows left unnamed, because the server drops both before it looks.
+		 */
+		function syncEntryType() {
+			var found = false;
+			rows().forEach( function ( row ) {
+				var select = row.querySelector( '.vakanssi-stage-row__typeselect' );
+				var error = row.querySelector( '.vakanssi-stage-row__typeerror' );
+				var box = row.querySelector( 'input[type="checkbox"][name$="[delete]"]' );
+				var id = row.querySelector( 'input[name$="[id]"]' );
+				var name = row.querySelector( 'input[type="text"]' );
+				var isNew = ! ( id && parseInt( id.value, 10 ) > 0 );
+				var saved = ! ( box && box.checked ) && ! ( isNew && ! ( name && /\S/.test( name.value ) ) );
+
+				var bad = saved && ! found && !! select && 'open' !== select.value;
+				if ( saved ) {
+					found = true;
+				}
+
+				if ( select ) {
+					select.setCustomValidity( bad ? strings.entryType || ' ' : '' );
+					if ( bad && error ) {
+						select.setAttribute( 'aria-invalid', 'true' );
+						select.setAttribute( 'aria-describedby', error.id );
+					} else {
+						select.removeAttribute( 'aria-invalid' );
+						select.removeAttribute( 'aria-describedby' );
+					}
+				}
+				if ( error ) {
+					error.hidden = ! bad;
+				}
+			} );
 		}
 
 		/**
@@ -137,6 +180,7 @@
 		body.addEventListener( 'change', function ( event ) {
 			if ( event.target.classList && event.target.classList.contains( 'vakanssi-stage-row__typeselect' ) ) {
 				warnOnRetype( event.target );
+				syncEntryType();
 			}
 		} );
 
@@ -191,6 +235,8 @@
 		body.addEventListener( 'input', function ( event ) {
 			if ( 'text' === event.target.type ) {
 				event.target.setCustomValidity( '' );
+				// Naming a new row is what makes it a stage the save keeps.
+				syncEntryType();
 			}
 		} );
 
@@ -205,6 +251,7 @@
 			if ( row ) {
 				row.classList.toggle( 'is-deleting', box.checked );
 				syncNameRequired( row );
+				syncEntryType();
 			}
 		} );
 
@@ -227,6 +274,12 @@
 				var position = clone.querySelector( '.vakanssi-stage-row__position' );
 				if ( position ) {
 					position.type = 'hidden';
+				}
+				// The note's id must stay unique, or aria-describedby on this
+				// row would point at the template's copy.
+				var typeError = clone.querySelector( '.vakanssi-stage-row__typeerror' );
+				if ( typeError ) {
+					typeError.id = 'vakanssi-stage-typeerror-' + index;
 				}
 				var moves = clone.querySelector( '.vakanssi-stage-row__moves' );
 				if ( moves ) {

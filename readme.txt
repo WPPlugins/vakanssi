@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.2
+Stable tag: 1.3.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,14 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.3 =
+* Fixed: the Cloudflare Turnstile check loads wherever the apply form is shown, including the apply-form shortcode, and a check that fails or cannot run says so next to the button instead of failing quietly.
+* Fixed: emails no longer show an unknown merge tag such as {salary}: saved templates leave it out and warn you on save, an empty tag leaves no gap, and a "Phone:" line with no phone is left out.
+* Fixed: interview emails use the site's language for dates and default interview names, say "rescheduled" or "details updated" when something changes, name the interview mode, and are not sent to the candidate for staff-only edits.
+* Fixed: the first pipeline stage must be an Open stage, because new applications land there.
+* Fixed: on a phone or narrow window the board, the candidate drawer and settings tables stay inside the screen, and Hebrew admin screens show dates, phone numbers and arrows the right way round.
+* Changed: CSV exports start with a UTF-8 byte order mark, so Excel opens Hebrew and accented names correctly. Scripts should read them as utf-8-sig.
+
 = 1.3.2 =
 * Fixed: a phone number or source longer than 64 characters now gets a clear message naming the field and the limit, in the drawer and on Add application, instead of a general save error. Imports leave such a phone number out and note it in the import log.
 
@@ -234,21 +242,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: the setup wizard checks page permissions. Adding the jobs list to a page needs permission to edit that page, and creating or restoring the careers page needs permission to publish pages. When it refuses, the step says why.
 * Fixed: with **Page layout** set to "My theme's template", the setup wizard, the WordPress 6.7 notice and Site Health no longer promise the Vakanssi job layout.
 * Fixed: a theme or plugin that renders a job page early, while WordPress is still choosing the template, no longer takes the job details, the apply form, a refused application's reason or an expired job's closed notice away from the page that follows.
-
-= 1.3.0 =
-* New: on multisite, a super admin sees the hiring data that deleted sites left behind (in Site Health, on the network Dashboard and Sites screens, and under **Hiring → Tools → Status**) and removes it under **Hiring → Tools → Data** after confirming. CV files that cannot be removed stay listed until you choose to stop tracking them.
-* Fixed: deleting a network site whose CVs could not all be deleted no longer loses the record of those files; Vakanssi keeps that site's list of CV files so they can be found and removed later.
-* Fixed: a new network site that gets the ID of a deleted site no longer shows the deleted site's candidates and applications as its own.
-* Fixed: on PHP 8, deleting a network site no longer stops with an error when a stored file name is damaged.
-
-= 1.2.6 =
-* Fixed: a job page whose description contains the Job Details shortcode shows the details block once instead of twice.
-* Fixed: on themes that show an excerpt before the job description, the job page no longer loses its details block and apply form, and the excerpt no longer includes the job details.
-* Fixed: an apply form placed in the job description with its shortcode no longer disappears when an SEO plugin reads the page first.
-* Fixed: after a refused application, the candidate sees the reason instead of a generic error when another plugin reads the page before it is shown.
-* Fixed: while a stage move is still saving, the drawer no longer shows the candidate's position in the new stage next to the old stage.
-* Fixed: on WordPress older than 6.7 with a block theme, the setup wizard no longer promises the branded job page layout, and a notice says job pages use your theme's post layout until you update.
-* Fixed: an application whose CV is larger than the server's upload limit goes back to the job page with the "too large" message instead of a blank page.
-* Fixed: very long interview locations, candidate names and candidate locations are shortened to fit. Before, saving could fail.
-* Fixed: the CSV job import no longer warns about a missing country for a row whose location was skipped.
 

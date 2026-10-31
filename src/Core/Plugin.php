@@ -115,9 +115,9 @@ final class Plugin {
 		add_action( 'admin_init', array( $this, 'maybe_upgrade' ) );
 		add_action( 'init', array( $this, 'maybe_upgrade' ) );
 
-		// Translations load automatically: since WP 4.6 core just-in-time loads the
-		// bundled `vakanssi-<locale>.mo` from the plugin's Domain Path (/languages)
-		// on first use, so a manual load_plugin_textdomain() call is not needed.
+		// Translations load just-in-time on first use, from WP_LANG_DIR (a
+		// wordpress.org pack) and from any folder registered for the domain.
+		// WordPress registers a plugin's Domain Path by itself only from 6.8.
 
 		// REST routes register on the dedicated hook.
 		add_action( 'rest_api_init', array( $this->get( 'rest' ), 'register_routes' ) );

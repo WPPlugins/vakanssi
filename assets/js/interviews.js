@@ -281,7 +281,7 @@
 			// eslint-disable-next-line react-hooks/exhaustive-deps -- the list itself is the identity that matters; `data` changes for unrelated reasons (see above).
 		}, [ data && data.interviews ] );
 
-		var typeState = useState( ( settings.types && settings.types[ 0 ] ) || __( 'Interview', 'vakanssi' ) );
+		var typeState = useState( ( settings.types && settings.types[ 0 ] ) || '' );
 		var whenState = useState( '' );
 		var durState = useState( ( settings.defaults && settings.defaults.duration ) || 45 );
 		var modeState = useState( ( settings.defaults && settings.defaults.mode ) || 'video' );
@@ -331,6 +331,9 @@
 		// re-renders (e.g. after scheduling) don't refetch. `null` = not fetched
 		// yet, `false` = fetched but no such stage exists for this job.
 		var interviewStageState = useState( null );
+		// The Interview stage, while "Email the candidate?" is open for a move
+		// into it; null otherwise.
+		var stageEmailState = useState( null );
 
 		function set( s ) { return s[ 1 ]; }
 		function val( s ) { return s[ 0 ]; }
@@ -362,7 +365,7 @@
 		// initial state both start here.
 		function defaultFields() {
 			return {
-				type: ( settings.types && settings.types[ 0 ] ) || __( 'Interview', 'vakanssi' ),
+				type: ( settings.types && settings.types[ 0 ] ) || '',
 				when: '',
 				dur: ( settings.defaults && settings.defaults.duration ) || 45,
 				mode: ( settings.defaults && settings.defaults.mode ) || 'video',
@@ -569,15 +572,44 @@
 			loadInterviewStage();
 		}
 
-		// Moving to an "Interview" stage is always an open-pipeline stage (never
-		// won/lost), so Phase 1's move-email guard (which blocks silent moves into
-		// terminal/notify-sensitive stages) does not apply here by design.
+		// The Interview stage is always open-typed (never won/lost), so the
+		// board's won/lost prompt never applied here. An open stage can still
+		// email the candidate on entry (a module that emails on stage entry, GET /stages
+		// `emails_on_entry`), and then this button offers the same choice the
+		// board does before anything is sent: automation sets the default, it
+		// never removes the choice.
 		function onMoveToInterviewStage() {
 			var stage = val( interviewStageState );
 			if ( ! stage ) {
 				return;
 			}
-			api( 'applications/' + appId + '/move', { method: 'POST', data: { stage_id: stage.id } } )
+			if ( true === stage.emails_on_entry && Components.Modal ) {
+				// A withdrawn application keeps that status through the move and
+				// is never emailed on stage entry, so there is nothing to ask.
+				// The move says notify:false itself, so a drawer whose status is
+				// out of date (a teammate reopened them) sends nothing unasked,
+				// the same rule as the board's move flow.
+				if ( 'withdrawn' === data.application.status ) {
+					moveToStage( stage, false );
+					return;
+				}
+				set( stageEmailState )( stage );
+				return;
+			}
+			moveToStage( stage );
+		}
+
+		/**
+		 * @param {Object}  stage  The Interview stage.
+		 * @param {boolean} notify The operator's email choice; omit for none
+		 *                         asked (the server's automatic send decides).
+		 */
+		function moveToStage( stage, notify ) {
+			var body = { stage_id: stage.id };
+			if ( 'boolean' === typeof notify ) {
+				body.notify = notify;
+			}
+			api( 'applications/' + appId + '/move', { method: 'POST', data: body } )
 				.then( function () {
 					set( noticeState )( __( 'Moved to the Interview stage.', 'vakanssi' ) );
 					if ( props.reload ) {
@@ -596,7 +628,10 @@
 		}
 
 		function onEdit( iv ) {
-			set( typeState )( iv.title || __( 'Interview', 'vakanssi' ) );
+			// '' stays ''. A blank title is stored blank and named by the
+			// server when it mails, in the site's language; seeding the word
+			// here put it back in the editor's language on the next save.
+			set( typeState )( iv.title || '' );
 			set( durState )( iv.duration || 45 );
 			set( modeState )( iv.mode || 'video' );
 			set( locState )( iv.location || '' );
@@ -635,7 +670,7 @@
 			set( extraPeopleState )( options );
 
 			baselineRef.current = formSnapshot( {
-				type: iv.title || __( 'Interview', 'vakanssi' ),
+				type: iv.title || '',
 				when: '',
 				dur: iv.duration || 45,
 				mode: iv.mode || 'video',
@@ -782,12 +817,42 @@
 			stageMoveButton = el( Button, { variant: 'secondary', isSmall: true, className: 'vakanssi-iv-move-stage', onClick: onMoveToInterviewStage }, __( 'Move to Interview stage', 'vakanssi' ) );
 		}
 
-		if ( ! settings.canSchedule ) {
-			return el( 'div', { className: 'vakanssi-iv' }, header, list, stageMoveButton );
+		// Same copy and the same three answers as the board's move prompt
+		// (pipeline.js useMoveFlow), so the two paths cannot drift apart.
+		var stageEmailModal = null;
+		var emailStage = val( stageEmailState );
+		if ( emailStage && Components.Modal ) {
+			var closeEmail = function () { set( stageEmailState )( null ); };
+			stageEmailModal = el(
+				Components.Modal,
+				{ title: __( 'Email the candidate?', 'vakanssi' ), onRequestClose: closeEmail },
+				el( 'p', null, wp.i18n.sprintf(
+					/* translators: 1: candidate name, 2: stage name. */
+					__( 'Moving %1$s to “%2$s” sends them the automated email for that stage, unless they have already had it.', 'vakanssi' ),
+					data.application.candidate_name || __( 'this candidate', 'vakanssi' ),
+					emailStage.name
+				) ),
+				el( 'div', { className: 'vakanssi-drawer-actions' },
+					el( Button, { variant: 'primary', onClick: function () { closeEmail(); moveToStage( emailStage, true ); } }, __( 'Send email & move', 'vakanssi' ) ),
+					el( Button, { variant: 'secondary', style: { marginInlineStart: '8px' }, onClick: function () { closeEmail(); moveToStage( emailStage, false ); } }, __( 'Move without emailing', 'vakanssi' ) ),
+					el( Button, { variant: 'tertiary', style: { marginInlineStart: '8px' }, onClick: closeEmail }, __( 'Cancel', 'vakanssi' ) )
+				)
+			);
 		}
 
-		var typeOptions = ( settings.types || [] ).map( function ( t ) {
-			return el( 'option', { key: t, value: t }, t );
+		if ( ! settings.canSchedule ) {
+			return el( 'div', { className: 'vakanssi-iv' }, header, list, stageMoveButton, stageEmailModal );
+		}
+
+		// The value being edited gets an option of its own when the list does
+		// not have it (a blank title, or a type since removed from Settings),
+		// so the select shows what a save will send instead of the first type.
+		var typeList = ( settings.types || [] ).slice();
+		if ( -1 === typeList.indexOf( val( typeState ) ) ) {
+			typeList.unshift( val( typeState ) );
+		}
+		var typeOptions = typeList.map( function ( t ) {
+			return el( 'option', { key: t, value: t }, t || __( 'Interview', 'vakanssi' ) );
 		} );
 
 		var modeOptions = ( settings.modes && settings.modes.length ? settings.modes : [ 'video', 'phone', 'onsite' ] ).map( function ( m ) {
@@ -892,7 +957,7 @@
 			onClick: function () { var next = ! val( showFormState ); set( showFormState )( next ); if ( ! next ) { resetForm(); } },
 		}, val( showFormState ) ? __( 'Hide scheduling form', 'vakanssi' ) : __( 'Schedule interview', 'vakanssi' ) );
 
-		return el( 'div', { className: 'vakanssi-iv' }, header, list, stageMoveButton, toggle, notice, val( showFormState ) ? form : null, confirmDialog( val( confirmState ), function () { set( confirmState )( null ); } ) );
+		return el( 'div', { className: 'vakanssi-iv' }, header, list, stageMoveButton, stageEmailModal, toggle, notice, val( showFormState ) ? form : null, confirmDialog( val( confirmState ), function () { set( confirmState )( null ); } ) );
 	}
 
 	wp.hooks.addFilter(

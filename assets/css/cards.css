@@ -104,6 +104,33 @@
 	margin: 0;
 }
 
+/* On a phone the header row cannot hold the icon, the title and description,
+   a docs link and a button side by side: the description was squeezed to a
+   few characters a line. Below 600 px the title block takes the rest of the
+   row beside the icon (the icon box is 38 px wide, 36 px plus a 1 px border
+   each side, and the gap is 12 px, hence 50 px), the icon lines up with the
+   title instead of the middle of a long description, the docs link goes on
+   the next line under the title, and the actions on a line of their own
+   under that, also lined up with the title. */
+@media (max-width: 600px) {
+	.hp-set-card__head {
+		flex-wrap: wrap;
+		align-items: flex-start;
+		row-gap: 10px;
+	}
+	.hp-set-card__meta {
+		flex: 1 1 calc( 100% - 50px );
+	}
+	.hp-set-card__head > .hp-set-card__docs,
+	.hp-set-card__head > .hp-set-card__action,
+	.hp-set-card__head > .hp-set-card__docs ~ .hp-set-card__action {
+		margin-inline-start: 50px;
+	}
+	.hp-set-card__head > .hp-set-card__action {
+		flex: 1 1 calc( 100% - 50px );
+	}
+}
+
 /* ---------- Getting-started setup timeline ----------
    A vertical progress timeline: completed steps get a filled accent marker with
    a round-capped check (echoing the logo's V stroke) and an accent connector;

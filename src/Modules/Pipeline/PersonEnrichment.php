@@ -26,10 +26,17 @@ final class PersonEnrichment {
 	/**
 	 * Resolve linkedin_url + country for a candidate.
 	 *
-	 * @param int $candidate_id Candidate id.
+	 * When the viewer may see only some of the person's applications, the
+	 * fallback reads only those, so a value typed into an application they
+	 * cannot open is not shown on the profile, the drawer or the printed
+	 * sheet. The personal-data export passes `$every_application`, since it
+	 * answers the person, not a viewer.
+	 *
+	 * @param int  $candidate_id      Candidate id.
+	 * @param bool $every_application Read every application, whoever is viewing.
 	 * @return array{linkedin_url: string, country: string}
 	 */
-	public function resolve( $candidate_id ) {
+	public function resolve( $candidate_id, $every_application = false ) {
 		$candidate_id = (int) $candidate_id;
 		$meta         = ( new CandidateRepository() )->get_meta( $candidate_id );
 
@@ -52,7 +59,20 @@ final class PersonEnrichment {
 			}
 		}
 
-		$fallback = ( new ApplicationMetaRepository() )->newest_values_for_candidate( $candidate_id, $missing );
+		$repo = new ApplicationMetaRepository();
+
+		return $this->fill( $out, $missing, $repo->newest_values_for_candidate( $candidate_id, $missing ) );
+	}
+
+	/**
+	 * Fill the missing keys from the application-level values found.
+	 *
+	 * @param array{linkedin_url: string, country: string} $out      Resolved so far.
+	 * @param array<int, string>                           $missing  Keys still empty.
+	 * @param array<string, string>                        $fallback Values found, by key.
+	 * @return array{linkedin_url: string, country: string}
+	 */
+	private function fill( array $out, array $missing, array $fallback ) {
 		foreach ( $missing as $key ) {
 			if ( ! empty( $fallback[ $key ] ) ) {
 				$out[ $key ] = (string) $fallback[ $key ];

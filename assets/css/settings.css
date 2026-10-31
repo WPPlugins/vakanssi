@@ -525,6 +525,16 @@ body.no-js .vakanssi-stages-add {
 	font-size: 12px;
 	color: var(--vakanssi-warning, #b45309);
 }
+/* A first stage that is not Open: the save is refused until it changes. */
+.vakanssi-stage-row__typeerror {
+	margin: 6px 0 0;
+	max-width: 22em;
+	font-size: 12px;
+	color: var(--vakanssi-danger, #b42318);
+}
+.vakanssi-stage-row__typeerror[hidden] {
+	display: none;
+}
 /* A stage nobody can delete yet. The count beside it is the reason. */
 .vakanssi-stage-row__locked {
 	display: inline-grid;
@@ -623,6 +633,14 @@ body.no-js .vakanssi-stages-add {
 }
 .hp-set-card__docs ~ .hp-set-card__action {
 	margin-inline-start: 12px;
+}
+
+/* ---------- Wide tables inside cards ----------
+   `.hp-set-card` clips its content (overflow: hidden), so a table wider
+   than the card was simply cut off on a phone or tablet. Wrapped in this, it
+   scrolls sideways inside the card instead. */
+.hp-set-scroller {
+	overflow-x: auto;
 }
 
 /* ---------- Collapsible template editors (Emails) ---------- */
@@ -1254,40 +1272,25 @@ body.no-js .vakanssi-stages-add {
 	line-height: 2.3;
 	text-align: center;
 }
-/* The challenge is taken OUT of flow. Reserving space for it only traded the
-   iframe's late arrival for a jump at click time; overlaying it means the card
-   never resizes at all. It is transient, and presented as a popover rather than
-   a bare iframe: with no surface of its own a challenge checkbox simply landed
-   on top of the words underneath.
-
-   It opens UPWARD. The status row is the last row in the card, so anchoring
-   below the button put the panel past the card's own bottom edge, and whether
-   it visibly escaped came down to how much slack the grid happened to give the
-   card that render: it fitted when a taller sibling stretched this one, and
-   hung outside when it did not. Above the button there is the rest of the card
-   (both key rows and the status line, ~280px) whatever the grid does, and the
-   inline widget is a fixed ~78px. Providers render a full image challenge as
-   their own fixed overlay on <body>, so that is not bounded by this box. */
+/* The challenge sits IN the flow, next to the button or wrapped under it. It
+   used to open as a popover above the button, which kept the card from
+   resizing but put an interactive checkbox (about 300px wide) over the
+   secret key field the operator may want to read or fix. The card
+   growing for the few seconds a test runs is the smaller cost. Providers
+   render a full image challenge as their own fixed overlay on <body>, so that
+   is not bounded by this box, and an in-flow widget never needs to escape the
+   card's `overflow: hidden`. */
 .vakanssi-antispam-widget {
-	position: absolute;
-	bottom: calc(100% + 8px);
-	inset-inline-start: 0;
-	z-index: 5;
-}
-.vakanssi-antispam-widget:not(:empty) {
+	max-width: 100%;
 	padding: 10px;
 	border: 1px solid var(--vakanssi-border, #d5e5e1);
 	border-radius: 10px;
 	background: #fff;
-	box-shadow: 0 10px 28px rgba(11, 46, 41, 0.16);
 	line-height: 0;
 }
 .vakanssi-antispam-widget:empty {
 	display: none;
 }
-/* No escape hatch on the card's `overflow: hidden` any more. Releasing the clip
-   is what let the panel be drawn outside the card at all; keeping it means the
-   card's own edge is the guarantee, not the arithmetic above. */
 .vakanssi-antispam-result {
 	margin: 0 0 10px;
 }

@@ -308,7 +308,8 @@
 								noticeForEdit ? noticeEl( 'span' ) : null
 							)
 						)
-						: el( 'div', { className: 'vakanssi-notes-note-body' }, n.body ),
+						: el( 'div', { className: 'vakanssi-notes-note-body' },
+							n.body ),
 					null
 				);
 			} ) )

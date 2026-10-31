@@ -16,6 +16,7 @@ use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Repositories\EmailRepository;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Pipeline\StageService;
+use Vakanssi\Support\JobTitle;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -442,6 +443,8 @@ class Notifications {
 			function () use ( $templates, $subject, $body, $context, $candidate, $application_id ) {
 				return $this->mailer->send_message(
 					(string) $candidate['email'],
+					// Typed in the drawer and sent now: the ad-hoc renderers
+					// keep a brace token no tag fills as typed.
 					$templates->render_custom_subject( $subject, $context ),
 					$templates->render_custom_body( $body, $context ),
 					(int) $application_id
@@ -798,7 +801,7 @@ class Notifications {
 	private function context_from_data( array $data, $application_id = 0, $template_key = '' ) {
 		$first = isset( $data['first_name'] ) ? (string) $data['first_name'] : '';
 		$last  = isset( $data['last_name'] ) ? (string) $data['last_name'] : '';
-		$job   = isset( $data['job_id'] ) ? get_the_title( (int) $data['job_id'] ) : '';
+		$job   = isset( $data['job_id'] ) ? JobTitle::current( (int) $data['job_id'] ) : '';
 
 		return $this->context( $first, $last, $job, '', (int) $application_id, (string) $template_key );
 	}
@@ -816,7 +819,7 @@ class Notifications {
 	 * @return array<string, string>
 	 */
 	private function context_from_records( array $application, array $candidate, $stage_id, $application_id = 0, $template_key = '' ) {
-		$job   = ! empty( $application['job_title'] ) ? $application['job_title'] : get_the_title( (int) $application['job_id'] );
+		$job   = ! empty( $application['job_title'] ) ? $application['job_title'] : JobTitle::current( (int) $application['job_id'] );
 		$stage = $this->stages->find( $stage_id );
 
 		// The candidate's own contact details go in BEFORE the placeholders filter
@@ -872,14 +875,14 @@ class Notifications {
 			// here; context_from_records() passes the candidate's contact details
 			// in, and the staff paths fill all four in.
 			//
-			// `merge()` is strtr(), which leaves a tag it was not given completely
-			// alone, and `scrub_staff_tags()` can only blank a key that EXISTS. So
-			// a tag that was advertised but absent from the context was delivered
-			// to the candidate as literal braces: an ad-hoc message using
-			// {application_url} mailed them "{application_url}".
+			// A tag the context does not hold is not filled: a saved template
+			// drops it, and an ad-hoc message (EmailTemplates::render_custom_*())
+			// keeps it as typed, so an ad-hoc message using {application_url}
+			// would mail the candidate "{application_url}". `scrub_staff_tags()`
+			// can also only blank a key that EXISTS.
 			//
 			// Declaring them empty here closes that by construction rather than on
-			// one path: an advertised tag now always resolves to a value or to
+			// one path: an advertised tag always resolves to a value or to
 			// nothing, and the two STAFF_ONLY_TAGS are still blanked for every
 			// candidate-facing template by scrub_staff_tags(). recruiter_context()
 			// overwrites all four for the staff paths that are allowed them.

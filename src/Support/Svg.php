@@ -647,6 +647,8 @@ class Svg {
 				'size'         => true,
 				'readonly'     => true,
 				'list'         => true,
+				// The apply form prints its email, phone and LinkedIn inputs dir="ltr".
+				'dir'          => true,
 			),
 			'textarea' => $control + array(
 				'rows'         => true,

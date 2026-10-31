@@ -9,6 +9,7 @@ namespace Vakanssi\Modules\Pipeline;
 
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Security\AuthorizationPolicy;
+use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\PlainText;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -167,7 +168,7 @@ final class CandidateContextService {
 
 		$title = isset( $app['job_title'] ) ? (string) $app['job_title'] : '';
 		if ( '' === $title && $job_id > 0 ) {
-			$title = (string) get_the_title( $job_id );
+			$title = JobTitle::current( $job_id );
 		}
 
 		return array(

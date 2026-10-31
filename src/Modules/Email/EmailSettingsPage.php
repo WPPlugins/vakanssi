@@ -140,6 +140,7 @@ class EmailSettingsPage {
 			$out['accent_color'] = (string) $stored['accent_color'];
 		}
 
+		$labels = $this->labels();
 		foreach ( array_keys( EmailTemplates::defaults() ) as $key ) {
 			$tpl         = isset( $input[ $key ] ) && is_array( $input[ $key ] ) ? $input[ $key ] : array();
 			$out[ $key ] = array(
@@ -147,9 +148,37 @@ class EmailSettingsPage {
 				'subject' => isset( $tpl['subject'] ) ? Sanitizer::text( $tpl['subject'] ) : '',
 				'body'    => isset( $tpl['body'] ) ? sanitize_textarea_field( $tpl['body'] ) : '',
 			);
+
+			// A tag nothing fills is left out of the email when it is sent
+			// (EmailTemplates::merge()), so say so now, while the person who
+			// typed it is looking. A warning, never a refusal: the template is
+			// saved exactly as typed.
+			$unknown = EmailTemplates::unknown_tags( $out[ $key ]['subject'] . "\n" . $out[ $key ]['body'] );
+			if ( array() !== $unknown ) {
+				add_settings_error(
+					EmailTemplates::OPTION,
+					'vakanssi_email_unknown_tags_' . $key,
+					EmailTemplates::unknown_tags_warning( isset( $labels[ $key ] ) ? $labels[ $key ] : $key, $unknown ),
+					'warning'
+				);
+			}
 		}
 
 		return $out;
+	}
+
+	/**
+	 * Template names as this screen shows them.
+	 *
+	 * @return array<string, string>
+	 */
+	private function labels() {
+		return array(
+			'confirmation'           => __( 'Applicant confirmation', 'vakanssi' ),
+			'reject'                 => __( 'Rejection', 'vakanssi' ),
+			'offer'                  => __( 'Offer / hired', 'vakanssi' ),
+			'recruiter_notification' => __( 'Recruiter notification', 'vakanssi' ),
+		);
 	}
 
 	/**
@@ -164,12 +193,7 @@ class EmailSettingsPage {
 
 		$settings  = (array) get_option( EmailTemplates::OPTION, array() );
 		$templates = new EmailTemplates();
-		$labels    = array(
-			'confirmation'           => __( 'Applicant confirmation', 'vakanssi' ),
-			'reject'                 => __( 'Rejection', 'vakanssi' ),
-			'offer'                  => __( 'Offer / hired', 'vakanssi' ),
-			'recruiter_notification' => __( 'Recruiter notification', 'vakanssi' ),
-		);
+		$labels    = $this->labels();
 		$subtitles = array(
 			'confirmation'           => __( 'Sent automatically when a candidate applies', 'vakanssi' ),
 			'reject'                 => __( 'Sent when you reject a candidate', 'vakanssi' ),

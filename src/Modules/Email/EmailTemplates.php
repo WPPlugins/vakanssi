@@ -58,6 +58,48 @@ class EmailTemplates {
 	const STAFF_ONLY_TAGS = array( 'application_url', 'source' );
 
 	/**
+	 * Every merge tag the plugin itself fills, in the order the Emails screen
+	 * lists them. {@see \Vakanssi\Modules\Email\Notifications::context()}
+	 * and the stage-entry sender's context both declare all of these, so each one
+	 * always resolves to a value or to nothing.
+	 */
+	const TAGS = array(
+		'first_name',
+		'last_name',
+		'full_name',
+		'job_title',
+		'company',
+		'stage',
+		'site_name',
+		'candidate_email',
+		'candidate_phone',
+		'application_url',
+		'source',
+	);
+
+	/**
+	 * A `{...}` token in template text: anything but braces and line breaks,
+	 * so a key a `vakanssi/email/placeholders` callback adds in any spelling
+	 * still substitutes, as it did when merge() was a plain strtr().
+	 */
+	const TOKEN_PATTERN = '/\{([^{}\r\n]{1,64})\}/';
+
+	/**
+	 * What counts as a merge tag NAME. Only a token shaped like this is
+	 * removed when nothing fills it, so text such as `{ABC-123}` in a
+	 * template is left exactly as written.
+	 */
+	const TAG_NAME_PATTERN = '/^[a-z][a-z0-9_]*$/i';
+
+	/**
+	 * Marks, inside merge(), where a tag printed nothing. A control character
+	 * no template can contain (merge() removes any first) and no merge value
+	 * ever passes through: values are substituted only after the marks are
+	 * resolved.
+	 */
+	const GAP = "\x1A";
+
+	/**
 	 * Whether a template id addresses staff rather than the candidate.
 	 *
 	 * @param string $key Template id (or an ad-hoc label like `custom`).
@@ -246,6 +288,55 @@ class EmailTemplates {
 	}
 
 	/**
+	 * The merge tags in a template that the plugin does not fill, each as
+	 * `{name}`, in order of first use.
+	 *
+	 * The Emails screen and the stage-entry templates screen warn about these on
+	 * save, because merge() leaves them out of the email. Only the plugin's own
+	 * tags ({@see TAGS}) and the reserved {company_logo} are known here: a key
+	 * a `vakanssi/email/placeholders` callback adds exists only while an email
+	 * is being built, so the warning says another plugin may still fill it.
+	 *
+	 * @param string $text Template subject or body.
+	 * @return array<int, string>
+	 */
+	public static function unknown_tags( $text ) {
+		if ( ! preg_match_all( self::TOKEN_PATTERN, (string) $text, $m ) ) {
+			return array();
+		}
+
+		$unknown = array();
+		foreach ( $m[1] as $name ) {
+			if ( 'company_logo' !== $name && ! in_array( $name, self::TAGS, true ) && 1 === preg_match( self::TAG_NAME_PATTERN, $name ) ) {
+				$unknown[ '{' . $name . '}' ] = true;
+			}
+		}
+
+		return array_keys( $unknown );
+	}
+
+	/**
+	 * The save-time warning for a template that uses tags nothing fills.
+	 *
+	 * @param string             $label Template name as the screen shows it.
+	 * @param array<int, string> $tags  {@see unknown_tags()}.
+	 * @return string
+	 */
+	public static function unknown_tags_warning( $label, array $tags ) {
+		return sprintf(
+			/* translators: 1: email template name, e.g. "Rejection", 2: comma-separated merge tags, e.g. "{salary}, {bonus}". */
+			_n(
+				'Saved. The %1$s email uses %2$s, which is not a Vakanssi merge tag. Unless another plugin fills it, it is left out when the email is sent.',
+				'Saved. The %1$s email uses %2$s, which are not Vakanssi merge tags. Unless another plugin fills them, they are left out when the email is sent.',
+				count( $tags ),
+				'vakanssi'
+			),
+			$label,
+			implode( ', ', $tags )
+		);
+	}
+
+	/**
 	 * Render a subject line with merge tags applied.
 	 *
 	 * @param string                $key     Template id.
@@ -275,7 +366,7 @@ class EmailTemplates {
 		// no-op in bodies: merge() strips it for every rendering path, and wrap()
 		// renders the header logo. Bodies stay escaped because merge values are
 		// candidate-controlled.
-		$merged = $this->merge( $template['body'], $this->scrub_staff_tags( $key, $this->strip_reserved( $context ) ) );
+		$merged = $this->merge( $template['body'], $this->scrub_staff_tags( $key, $this->strip_reserved( $context ) ), true );
 		$inner  = wpautop( make_clickable( esc_html( $merged ) ) );
 
 		// The recruiter notification always gets a one-click button to the
@@ -290,32 +381,79 @@ class EmailTemplates {
 	}
 
 	/**
-	 * A branded, email-safe CTA button (inline-styled anchor). Uses the fixed
-	 * brand teal rather than the configurable accent so white text always meets
-	 * contrast, whatever accent a site picks for the header rule.
+	 * The staff mail CTA button (inline-styled anchor): the recruiter
+	 * notification's "Review application". Fixed brand teal, because staff
+	 * mail is the plugin's own voice, not the employer's.
+	 *
+	 * 44 px tall (14 px text, line-height 1, 15 px padding above and below), the
+	 * smallest comfortable tap target on a phone.
 	 *
 	 * @param string $url   Destination URL.
 	 * @param string $label Button label.
 	 * @return string
 	 */
 	private function button( $url, $label ) {
+		return $this->button_html( $url, $label, \Vakanssi\Core\Branding::DEFAULT_ACCENT );
+	}
+
+	/**
+	 * The candidate mail CTA button: the same 44 px button, filled with the
+	 * site's brand accent, the one color every candidate touchpoint uses.
+	 *
+	 * The fill is the `accent` role of {@see \Vakanssi\Core\Branding::palette()}:
+	 * the accent darkened along its own hue until it clears 4.5:1 against
+	 * white, the same value the careers pages put behind white button text, so
+	 * a pale brand color still gets legible white text.
+	 *
+	 * @param string $url   Destination URL.
+	 * @param string $label Button label.
+	 * @return string
+	 */
+	public function candidate_button( $url, $label ) {
+		$palette = \Vakanssi\Core\Branding::palette( \Vakanssi\Core\Branding::accent() );
+
+		return $this->button_html( $url, $label, $palette['accent'] );
+	}
+
+	/**
+	 * The shared button markup.
+	 *
+	 * @param string $url   Destination URL.
+	 * @param string $label Button label.
+	 * @param string $fill  Background hex, already safe behind white text.
+	 * @return string
+	 */
+	private function button_html( $url, $label, $fill ) {
 		return '<p style="margin:24px 0 4px"><a href="' . esc_url( $url ) . '" '
-			. 'style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;'
-			. 'font-weight:600;font-size:14px;line-height:1;padding:12px 22px;border-radius:8px">'
+			. 'style="display:inline-block;background:' . esc_attr( $fill ) . ';color:#ffffff;text-decoration:none;'
+			. 'font-weight:600;font-size:14px;line-height:1;padding:15px 24px;border-radius:8px">'
 			. esc_html( $label ) . '</a></p>';
 	}
 
 	/**
 	 * Render an ad-hoc (non-template) subject line — merge tags applied.
 	 *
-	 * @param string                $subject Raw subject.
-	 * @param array<string, string> $context Merge context.
+	 * @param string                $subject        Raw subject.
+	 * @param array<string, string> $context        Merge context.
+	 * @param bool                  $remove_unknown Leave out a tag-shaped token
+	 *                                              no tag fills, as the templated
+	 *                                              mail does. Pass true for text
+	 *                                              saved on a settings screen (the
+	 *                                              custom automation templates),
+	 *                                              which warns about such tokens
+	 *                                              when it is saved. Left false,
+	 *                                              the default, for a message a
+	 *                                              recruiter writes in the drawer
+	 *                                              and sends at once: there is no
+	 *                                              save step to warn at, and a
+	 *                                              `{WELCOME2026}` there is their
+	 *                                              own text, sent as typed.
 	 * @return string
 	 */
-	public function render_custom_subject( $subject, array $context ) {
+	public function render_custom_subject( $subject, array $context, $remove_unknown = false ) {
 		// Ad-hoc messages are composed by staff but ADDRESSED to the candidate,
 		// so they are scrubbed like any candidate-facing template.
-		return $this->merge( (string) $subject, $this->scrub_staff_tags( 'custom', $this->strip_reserved( $context ) ) );
+		return $this->merge( (string) $subject, $this->scrub_staff_tags( 'custom', $this->strip_reserved( $context ) ), false, ! $remove_unknown );
 	}
 
 	/**
@@ -323,46 +461,164 @@ class EmailTemplates {
 	 * tags applied, body escaped (recruiter-authored but wrapped identically to
 	 * templated mail).
 	 *
-	 * @param string                $body    Raw plain-text body.
-	 * @param array<string, string> $context Merge context.
+	 * @param string                $body           Raw plain-text body.
+	 * @param array<string, string> $context        Merge context.
+	 * @param bool                  $remove_unknown See {@see render_custom_subject()}.
 	 * @return string
 	 */
-	public function render_custom_body( $body, array $context ) {
-		$merged = $this->merge( (string) $body, $this->scrub_staff_tags( 'custom', $this->strip_reserved( $context ) ) );
+	public function render_custom_body( $body, array $context, $remove_unknown = false ) {
+		$merged = $this->merge( (string) $body, $this->scrub_staff_tags( 'custom', $this->strip_reserved( $context ) ), true, ! $remove_unknown );
 
 		return $this->wrap( wpautop( make_clickable( esc_html( $merged ) ) ), $context );
 	}
 
 	/**
-	 * Replace merge tags in a string, then drop the reserved {company_logo}
-	 * token the author may have left in the TEMPLATE text.
+	 * Replace merge tags in a string.
 	 *
-	 * The strip lives here, at the one point every rendering path funnels
-	 * through, rather than in each caller. It used to sit in {@see subject()}
-	 * and {@see body()} only, so the two ad-hoc paths never ran it: an
-	 * {@see render_custom_body()} message (a recruiter's ad-hoc mail, or any
-	 * custom template rendered through it) mailed the candidate the literal
-	 * text `{company_logo}`. Anyone who copies a built-in template into the
-	 * custom library, or types the token the settings screen used to advertise,
-	 * hit it.
+	 * Every rendering path funnels through here (templated, ad-hoc and the
+	 * custom-automation mail), which is why the rules live here and not in
+	 * each caller:
 	 *
-	 * It runs AFTER substitution and BEFORE the caller's `wpautop()`, which is
-	 * what the old placement guaranteed and what keeps a token alone on its line
-	 * from leaving an empty paragraph. It cannot be used to smuggle the token in
-	 * through a merge VALUE either: {@see strip_reserved()} has already removed
-	 * it from every value, and `strtr()` does not rescan what it substituted.
+	 * 1. A tag the context holds is replaced by its value.
+	 * 2. A tag whose value is empty, the reserved {company_logo} (the logo
+	 *    renders in the wrapper header, so the token is a no-op), and an
+	 *    identifier-shaped tag the context does not hold at all print
+	 *    nothing. That last one used to be mailed as literal braces: a typo,
+	 *    or a tag from another product (`{salary}`), reached the candidate as
+	 *    written. With `$keep_unknown` (the ad-hoc renderers' default, for a
+	 *    message typed in the drawer and sent at once) such a token is left as
+	 *    typed instead. Text in braces that
+	 *    is not a tag name (`{ABC-123}`) is always left alone.
+	 * 3. A tag that prints nothing takes its surrounding space with it, so
+	 *    "Hi {first_name} {last_name}," with no last name reads "Hi Ada,", not
+	 *    "Hi Ada ,".
+	 * 4. With `$drop_lines` (bodies, never subjects), a line that held such a
+	 *    tag is dropped with its line break only when it is left with nothing:
+	 *    blank, or exactly a label, a colon and the tags that printed nothing
+	 *    ("Phone: {candidate_phone}" for a candidate with no phone). Any other
+	 *    line keeps its words, even one ending in a colon ("We will call you on
+	 *    {candidate_phone}. Please have ready:"). A line that never held a tag
+	 *    is never touched.
 	 *
-	 * @param string                $text    Source text.
-	 * @param array<string, string> $context Merge context.
+	 * The tags are resolved on the TEMPLATE text before any value is
+	 * substituted, and the substitution (`strtr()`) does not rescan what it
+	 * inserted. So a candidate value that happens to contain braces, or the
+	 * {company_logo} token ({@see strip_reserved()} removes it from values
+	 * anyway), is printed exactly as given and never treated as a tag. This
+	 * all runs before the caller's esc_html() and `wpautop()`.
+	 *
+	 * @param string                $text         Source text.
+	 * @param array<string, string> $context      Merge context.
+	 * @param bool                  $drop_lines   Whether to drop lines left as a bare label.
+	 * @param bool                  $keep_unknown Whether a token no tag fills stays as typed.
 	 * @return string
 	 */
-	private function merge( $text, array $context ) {
+	private function merge( $text, array $context, $drop_lines = false, $keep_unknown = false ) {
+		$text = str_replace( self::GAP, '', (string) $text );
+
+		$marked = preg_replace_callback(
+			self::TOKEN_PATTERN,
+			static function ( $m ) use ( $context, $keep_unknown ) {
+				$name = $m[1];
+				if ( 'company_logo' === $name ) {
+					return self::GAP;
+				}
+				if ( array_key_exists( $name, $context ) ) {
+					return '' === (string) $context[ $name ] ? self::GAP : $m[0];
+				}
+
+				return ! $keep_unknown && 1 === preg_match( self::TAG_NAME_PATTERN, $name ) ? self::GAP : $m[0];
+			},
+			$text
+		);
+		if ( ! is_string( $marked ) ) {
+			$marked = $text;
+		}
+
+		if ( false !== strpos( $marked, self::GAP ) ) {
+			$marked = $this->close_gaps( $marked, (bool) $drop_lines );
+		}
+
 		$replacements = array();
 		foreach ( $context as $tag => $value ) {
 			$replacements[ '{' . $tag . '}' ] = (string) $value;
 		}
 
-		return str_replace( '{company_logo}', '', strtr( $text, $replacements ) );
+		return strtr( $marked, $replacements );
+	}
+
+	/**
+	 * Resolve the gaps merge() marked: rules 3 and 4 there.
+	 *
+	 * @param string $text       Template text with GAP marks.
+	 * @param bool   $drop_lines Whether to drop lines left as a bare label.
+	 * @return string
+	 */
+	private function close_gaps( $text, $drop_lines ) {
+		$parts = preg_split( '/(\r\n|\n|\r)/', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( ! is_array( $parts ) ) {
+			return str_replace( self::GAP, '', $text );
+		}
+
+		$out   = '';
+		$count = count( $parts );
+		for ( $i = 0; $i < $count; $i += 2 ) {
+			$line = $parts[ $i ];
+			$eol  = isset( $parts[ $i + 1 ] ) ? $parts[ $i + 1 ] : '';
+
+			if ( false === strpos( $line, self::GAP ) ) {
+				$out .= $line . $eol;
+				continue;
+			}
+
+			// Judged on the line as written, before its gaps close: only a bare
+			// "Label: {tag}" whose tags all printed nothing counts as empty.
+			$bare_label = $drop_lines && $this->is_bare_label( $line );
+
+			// One mark per run of gaps, swallowing the spaces around it (a
+			// no-break space counts as one).
+			$line = (string) preg_replace( '/(?:[ \t]|\xC2\xA0)*(?:' . self::GAP . '(?:[ \t]|\xC2\xA0)*)+/', self::GAP, $line );
+			// At either end of the line, after an opening bracket or before
+			// punctuation, the gap leaves nothing; between two words, one space.
+			$line = (string) preg_replace( '/^' . self::GAP . '|' . self::GAP . '$|(?<=[(\[])' . self::GAP . '|' . self::GAP . '(?=[,.;:!?)\]])/', '', $line );
+			$line = str_replace( self::GAP, ' ', $line );
+
+			if ( $bare_label || ( $drop_lines && '' === trim( str_replace( "\xC2\xA0", ' ', $line ) ) ) ) {
+				continue;
+			}
+
+			$out .= $line . $eol;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Whether a line, as written, is exactly a label, a colon and tags that
+	 * all printed nothing: "Phone: {candidate_phone}" for a candidate with no
+	 * phone.
+	 *
+	 * The label is at most 40 characters (characters, not bytes, so Hebrew
+	 * and Arabic labels get the same room). It holds no colon, no tag that
+	 * printed something, and no sentence punctuation (`, ; ! ?`, or a full
+	 * stop anywhere but directly before the colon: "Tel.:" is a label,
+	 * "Visit acme.com to confirm:" and "Pay band 2.5 applies from:" are not).
+	 * A tag in the label that printed nothing counts as part of it ("{last_name}
+	 * phone: {candidate_phone}" with both empty). A no-break space counts as
+	 * a space. So a sentence ending in a colon and an empty tag ("Before your
+	 * interview, please bring: {x}", "Questions? Call: {x}") is never one and
+	 * keeps its words.
+	 *
+	 * @param string $line One line of template text with GAP marks, unresolved.
+	 * @return bool
+	 */
+	private function is_bare_label( $line ) {
+		// ':' or the full-width '：' (U+FF1A) used by CJK text. With /u an
+		// invalid-UTF-8 line fails to match, so it is kept rather than dropped.
+		return 1 === preg_match(
+			'/^[ \t\x{00A0}]*(?:[^:{}\r\n.,;!?]|\.(?=[:\x{FF1A}])){1,40}[:\x{FF1A}][ \t\x{00A0}]*(?:' . self::GAP . '[ \t\x{00A0}]*)+$/u',
+			$line
+		);
 	}
 
 	/**
@@ -395,8 +651,8 @@ class EmailTemplates {
 	 * email; it merely happened that no default body referenced one, and bodies
 	 * are site-editable.
 	 *
-	 * The tags are blanked rather than left as literals, so an edited template
-	 * degrades to "Source:" instead of printing "Source: {source}".
+	 * The tags are blanked rather than left as literals, so an edited body line
+	 * "Source: {source}" is dropped by merge() instead of printing the tag.
 	 *
 	 * @param string                $key     Template id.
 	 * @param array<string, string> $context Merge context.

@@ -981,6 +981,12 @@
 				.then( function ( res ) {
 					if ( ! isCurrentRequest( seq ) ) { return; }
 					patchApplication( { status: res.status } );
+					// The host's own copy (a board card, the List's record) has to
+					// learn the new status too: a card still saying `withdrawn`
+					// after a Reopen decided the next drag's email prompt wrongly.
+					if ( props.onStatusChanged ) {
+						props.onStatusChanged( props.id, res.status );
+					}
 				} )
 				.catch( function ( err ) {
 					if ( ! isCurrentRequest( seq ) ) { return; }
@@ -1297,7 +1303,7 @@
 			);
 		} else {
 			var appliedDate = data.application.created_at
-				? new Date( data.application.created_at.replace( ' ', 'T' ) + 'Z' ).toLocaleDateString()
+				? pageLocaleDate( new Date( data.application.created_at.replace( ' ', 'T' ) + 'Z' ) )
 				: '—';
 			// Extension slot output computed once: also drives the --single grid
 			// modifier below when no module has anything to add to the right
@@ -1372,7 +1378,7 @@
 					el( 'li', null, railIcon( ICON_MAIL ), railEmail
 						? el( 'a', { href: 'mailto:' + railEmail }, railEmail )
 						: el( 'span', { className: 'vakanssi-rail-muted' }, __( 'No email on file', 'vakanssi' ) ) ),
-					railPhone ? el( 'li', null, railIcon( ICON_PHONE ), el( 'a', { href: 'tel:' + railPhone.replace( /[^+\d]/g, '' ) }, railPhone ) ) : null,
+					railPhone ? el( 'li', null, railIcon( ICON_PHONE ), el( 'a', { href: 'tel:' + railPhone.replace( /[^+\d]/g, '' ), dir: 'ltr' }, railPhone ) ) : null,
 					railLinked ? el( 'li', null, railIcon( ICON_LINK ), el( 'a', { href: railLinked, target: '_blank', rel: 'noopener noreferrer' }, __( 'LinkedIn profile', 'vakanssi' ) ) ) : null,
 					hasCountry ? el( 'li', null, railIcon( ICON_PIN ), el( 'span', null, elig.country_name,
 						'ineligible' === elig.status ? el( 'span', { className: 'vakanssi-rail-flag' }, ' · ' + __( 'outside eligible countries', 'vakanssi' ) ) : null ) ) : null
@@ -1797,7 +1803,8 @@
 									// move there loses nothing and is never interrupted.
 									onClick: function () {
 										var targetId = props.id;
-										function doMove() { props.onMove( targetId, s.id, drawerStageId ); }
+										var drawerStatus = data.application.status;
+										function doMove() { props.onMove( targetId, s.id, drawerStageId, drawerStatus ); }
 										if ( props.closesOnMove ) {
 											requestLeave( doMove );
 										} else {
@@ -1987,6 +1994,28 @@
 	}
 
 	/**
+	 * A date in the admin page's language, not the browser's.
+	 *
+	 * `toLocaleDateString()` with no locale follows the browser, so a Hebrew
+	 * admin in an English browser read "10/30/2026" beside server-rendered
+	 * Hebrew dates. `<html lang>` is what WordPress set for this user. A tag the
+	 * browser refuses (RangeError) falls back to the browser's language rather
+	 * than breaking the screen.
+	 *
+	 * @param {Date}   d       The date.
+	 * @param {Object} options Intl.DateTimeFormat options.
+	 * @return {string} Formatted date.
+	 */
+	function pageLocaleDate( d, options ) {
+		var lang = ( document.documentElement && document.documentElement.lang ) || undefined;
+		try {
+			return d.toLocaleDateString( lang, options );
+		} catch ( e ) {
+			return d.toLocaleDateString( undefined, options );
+		}
+	}
+
+	/**
 	 * Human "time ago" for a UTC 'YYYY-MM-DD HH:MM:SS' timestamp: 'today' for
 	 * same-day, '%dd ago' up to 30 days, then the locale date.
 	 *
@@ -1998,7 +2027,7 @@
 		if ( isNaN( d.getTime() ) ) { return ''; }
 		var days = Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
 		if ( days <= 0 ) { return __( 'today', 'vakanssi' ); }
-		if ( days > 30 ) { return d.toLocaleDateString(); }
+		if ( days > 30 ) { return pageLocaleDate( d ); }
 		/* translators: %d: days since the application arrived. */
 		return sprintf( __( '%dd ago', 'vakanssi' ), days );
 	}
@@ -2012,7 +2041,7 @@
 	function monthYear( utc ) {
 		var d = new Date( utc.replace( ' ', 'T' ) + 'Z' );
 		if ( isNaN( d.getTime() ) ) { return ''; }
-		return d.toLocaleDateString( undefined, { year: 'numeric', month: 'short' } );
+		return pageLocaleDate( d, { year: 'numeric', month: 'short' } );
 	}
 
 	/**
@@ -2332,7 +2361,7 @@
 	 *   onApplied:    function(res, appId, stageId),
 	 *   onError:      function(err, appId, prevStageId, stageId),
 	 * }
-	 * @return {Object} { requestMove: function(appId, stageId, prevStageId, candidateName, force), confirmModal: Object|null }.
+	 * @return {Object} { requestMove: function(appId, stageId, prevStageId, candidateName, force, status), confirmModal: Object|null }.
 	 */
 	function useMoveFlow( stages, callbacks ) {
 		var pendingState = useState( null );
@@ -2343,7 +2372,7 @@
 			return stages.filter( function ( s ) { return s.id === id; } )[ 0 ];
 		}
 
-		function move( appId, stageId, notify, prevStageId, force ) {
+		function move( appId, stageId, notify, prevStageId, force, status ) {
 			if ( callbacks.onOptimistic ) {
 				callbacks.onOptimistic( appId, stageId );
 			}
@@ -2367,11 +2396,13 @@
 					callbacks.onApplied( res, appId, stageId );
 				} )
 				.catch( function ( err ) {
-					callbacks.onError( err, appId, prevStageId, stageId );
+					// The status this move was decided on rides along, so a
+					// "Try again" decides the prompt the same way.
+					callbacks.onError( err, appId, prevStageId, stageId, status );
 				} );
 		}
 
-		function requestMove( appId, stageId, prevStageId, candidateName, force ) {
+		function requestMove( appId, stageId, prevStageId, candidateName, force, status ) {
 			var stage = stageById( stageId );
 			// Every move into a lost/won stage offers the email choice — the
 			// template's "enabled" flag only governs AUTOMATIC sending (bulk
@@ -2379,9 +2410,27 @@
 			// still applies to a forced "Move anyway" retry: force only
 			// affects the CAS precondition on the eventual move() call below,
 			// never this prompt.
-			var emails = stage && ( 'lost' === stage.type || 'won' === stage.type );
+			//
+			// An open stage asks too when entering it emails the candidate by
+			// itself (GET /stages `emails_on_entry`, a module that emails on entry):
+			// automation sets the default, it never removes the choice. Bulk
+			// moves keep their own confirm and API callers that send no
+			// `notify` keep the automatic send.
+			//
+			// Not for an application this client believes is withdrawn: the
+			// move keeps `withdrawn` and the stage-entry sender never emails
+			// one, so the prompt would promise a mail that is not sent. The
+			// move then says `notify: false` itself, so a belief that is out
+			// of date (a teammate reopened them) still sends nothing the
+			// operator was not asked about. An unknown status asks.
+			var automatedOpen = !! stage && 'open' === stage.type && true === stage.emails_on_entry;
+			if ( automatedOpen && 'withdrawn' === status ) {
+				move( appId, stageId, false, prevStageId, force, status );
+				return;
+			}
+			var emails = stage && ( 'lost' === stage.type || 'won' === stage.type || automatedOpen );
 			if ( ! emails ) {
-				move( appId, stageId, undefined, prevStageId, force );
+				move( appId, stageId, undefined, prevStageId, force, status );
 				return;
 			}
 			setPending( {
@@ -2389,29 +2438,59 @@
 				stage: stage,
 				prevStageId: prevStageId,
 				force: force,
+				status: status,
 				name: candidateName || __( 'this candidate', 'vakanssi' ),
-				autoEnabled: 'lost' === stage.type ? !! settings.rejectEnabled : !! settings.offerEnabled,
+				autoEnabled: autoSends( stage ),
 			} );
+		}
+
+		/**
+		 * Whether this stage's email goes out on its own. An automated open
+		 * stage only asks when its rule is on, so for it the answer is yes.
+		 *
+		 * @param {Object} stage Destination stage.
+		 * @return {boolean} True when the email is sent automatically.
+		 */
+		function autoSends( stage ) {
+			if ( 'lost' === stage.type ) {
+				return !! settings.rejectEnabled;
+			}
+			if ( 'won' === stage.type ) {
+				return !! settings.offerEnabled;
+			}
+			return true;
+		}
+
+		/**
+		 * What the move will email, in the confirm's words.
+		 *
+		 * @param {Object} p The pending move.
+		 * @return {string} Message.
+		 */
+		function promptText( p ) {
+			var type = p.stage.type;
+			if ( 'open' === type ) {
+				/* translators: 1: candidate name, 2: stage name. */
+				return sprintf( __( 'Moving %1$s to “%2$s” sends them the automated email for that stage, unless they have already had it.', 'vakanssi' ), p.name, p.stage.name );
+			}
+			if ( p.autoEnabled ) {
+				return 'lost' === type
+					? /* translators: 1: candidate name, 2: stage name. */ sprintf( __( 'Moving %1$s to “%2$s” sends them the rejection email.', 'vakanssi' ), p.name, p.stage.name )
+					: /* translators: 1: candidate name, 2: stage name. */ sprintf( __( 'Moving %1$s to “%2$s” sends them the offer email.', 'vakanssi' ), p.name, p.stage.name );
+			}
+			return 'lost' === type
+				? /* translators: 1: candidate name, 2: stage name. */ sprintf( __( 'Moving %1$s to “%2$s” can send them the rejection email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' ), p.name, p.stage.name )
+				: /* translators: 1: candidate name, 2: stage name. */ sprintf( __( 'Moving %1$s to “%2$s” can send them the offer email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' ), p.name, p.stage.name );
 		}
 
 		var confirmModal = pending
 			? el(
 				Modal,
 				{ title: __( 'Email the candidate?', 'vakanssi' ), onRequestClose: function () { setPending( null ); } },
-				el( 'p', null, sprintf(
-					pending.autoEnabled
-						? ( 'lost' === pending.stage.type
-							? /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” sends them the rejection email.', 'vakanssi' )
-							: /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” sends them the offer email.', 'vakanssi' ) )
-						: ( 'lost' === pending.stage.type
-							? /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” can send them the rejection email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' )
-							: /* translators: 1: candidate name, 2: stage name. */ __( 'Moving %1$s to “%2$s” can send them the offer email. Automatic sending is off (Settings → Emails), so it goes out only if you choose to send it.', 'vakanssi' ) ),
-					pending.name,
-					pending.stage.name
-				) ),
+				el( 'p', null, promptText( pending ) ),
 				el( 'div', { className: 'vakanssi-drawer-actions' },
-					el( Button, { variant: 'primary', onClick: function () { move( pending.appId, pending.stage.id, true, pending.prevStageId, pending.force ); setPending( null ); } }, __( 'Send email & move', 'vakanssi' ) ),
-					el( Button, { variant: 'secondary', style: { marginInlineStart: '8px' }, onClick: function () { move( pending.appId, pending.stage.id, false, pending.prevStageId, pending.force ); setPending( null ); } }, __( 'Move without emailing', 'vakanssi' ) ),
+					el( Button, { variant: 'primary', onClick: function () { move( pending.appId, pending.stage.id, true, pending.prevStageId, pending.force, pending.status ); setPending( null ); } }, __( 'Send email & move', 'vakanssi' ) ),
+					el( Button, { variant: 'secondary', style: { marginInlineStart: '8px' }, onClick: function () { move( pending.appId, pending.stage.id, false, pending.prevStageId, pending.force, pending.status ); setPending( null ); } }, __( 'Move without emailing', 'vakanssi' ) ),
 					el( Button, { variant: 'tertiary', style: { marginInlineStart: '8px' }, onClick: function () { setPending( null ); } }, __( 'Cancel', 'vakanssi' ) )
 				)
 			)
@@ -2444,7 +2523,7 @@
 	 * list), `reconcile(application|null)` (patch the one card/row from
 	 * fresh data), `isDrawerOpen(appId)`, `setDrawerConflict(nextOrUpdater)`
 	 * (the host's drawerConflict useState setter), `requestMove(appId,
-	 * stageId, prevStageId, candidateName, force)` (moveFlow.requestMove),
+	 * stageId, prevStageId, candidateName, force, status)` (moveFlow.requestMove),
 	 * and `refresh()` (resync everything — Board: load(); List: reload the
 	 * page).
 	 *
@@ -2498,7 +2577,7 @@
 				variant: 'primary',
 				onClick: function () {
 					ctx.setDrawerConflict( clearIfMine );
-					ctx.requestMove( appId, requestedStageId, current ? current.stage_id : undefined, candidateName, true );
+					ctx.requestMove( appId, requestedStageId, current ? current.stage_id : undefined, candidateName, true, current ? current.status : undefined );
 				},
 			} );
 		}
@@ -2825,7 +2904,7 @@
 				// supersedes any conflict banner still showing for this app.
 				setDrawerConflict( function ( cur ) { return cur && cur.appId === appId ? null : cur; } );
 			},
-			onError: function ( err, appId, prevStageId, stageId ) {
+			onError: function ( err, appId, prevStageId, stageId, status ) {
 				markMoving( appId, false );
 				if ( err && err.conflict ) {
 					// The conflict carries the server's fresh GET of the app: the
@@ -2862,7 +2941,10 @@
 					id: 'vakanssi-move-error-' + appId,
 					tone: 'error',
 					message: __( 'Could not move that candidate.', 'vakanssi' ),
-					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { requestMove( appId, stageId ); } } ],
+					// Decided again from the card as it is now (a Reopen in the
+					// drawer since the failure updates it); the status the failed
+					// move was decided on only when the card is not loaded.
+					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { requestMove( appId, stageId, undefined, undefined, status ); } } ],
 				} );
 			},
 		} );
@@ -2901,7 +2983,7 @@
 		// GET may know the app better than this board's local array does,
 		// e.g. reached via a deep link); drag-drop (Column's onMove) never
 		// passes a 3rd arg, so it keeps using this array lookup as before.
-		function requestMove( appId, stageId, drawerPrevStageId ) {
+		function requestMove( appId, stageId, drawerPrevStageId, drawerStatus, fallbackStatus ) {
 			// A drawer move while the previous move of the same app is still in
 			// flight would send the pre-move stage as its precondition and 409
 			// against the user's own first move. The bar is disabled for it
@@ -2917,7 +2999,16 @@
 			if ( undefined !== drawerPrevStageId ) {
 				prevStageId = drawerPrevStageId;
 			}
-			moveFlow.requestMove( appId, stageId, prevStageId, app && app.candidate_name ? app.candidate_name : undefined );
+			// The drawer's status wins for the same reason its stage does.
+			// Otherwise the card as it is NOW: read through appsRef, because a
+			// toast's "Try again" calls a copy of this function from the render
+			// that raised it, whose `apps` predates any Reopen since.
+			var liveApp = ( appsRef.current || [] ).filter( function ( a ) { return a.id === appId; } )[ 0 ] || app;
+			var status = liveApp ? liveApp.status : fallbackStatus;
+			if ( undefined !== drawerStatus ) {
+				status = drawerStatus;
+			}
+			moveFlow.requestMove( appId, stageId, prevStageId, app && app.candidate_name ? app.candidate_name : undefined, undefined, status );
 		}
 
 		// D3: clears an app's is_new marker in board state. Called from the
@@ -3398,6 +3489,15 @@
 							// person, so keep the title; the new id re-fetches.
 							openCard( { id: id, candidate_name: drawer && drawer.candidate_name ? drawer.candidate_name : '' } );
 						},
+					// A Reopen / Withdraw in the drawer changes the card's status:
+					// the next drag decides the email prompt from it.
+					onStatusChanged: function ( id, status ) {
+						setApps( function ( cur ) {
+							return ( cur || [] ).map( function ( a ) {
+								return a.id === id ? Object.assign( {}, a, { status: status } ) : a;
+							} );
+						} );
+					},
 					// Keep the board card in sync when contact details are edited
 					// in the drawer (name/email drive the card + search).
 					onEdited: function ( payload ) {
@@ -3586,6 +3686,20 @@
 	 */
 	function ListDrawerHost() {
 		var openState = useState( null ); // null, or { id, name }.
+
+		// The last status this host learned per application: the List's rows
+		// are server HTML, so this is its only client-side record of one.
+		// Fed by the drawer (its moves and status changes) and by move
+		// answers; read by the "Try again" retry, which has no drawer.
+		var listStatusRef = useRef( {} );
+		function rememberListStatus( id, status ) {
+			if ( id && status ) {
+				listStatusRef.current[ id ] = status;
+			}
+		}
+		function listStatusOf( id, fallback ) {
+			return listStatusRef.current[ id ] || fallback;
+		}
 		var openItem = openState[ 0 ];
 		var setOpenItemState = openState[ 1 ];
 
@@ -3646,16 +3760,20 @@
 			onOptimistic: null,
 			onApplied: function ( res, appId, stageId ) {
 				patchListStageBadge( appId, stageId, stages );
+				rememberListStatus( appId, res && res.application ? res.application.status : '' );
 				// A fresh confirmed move (e.g. a successful "Move anyway" retry)
 				// supersedes any conflict banner still showing for this app.
 				setDrawerConflict( function ( cur ) { return cur && cur.appId === appId ? null : cur; } );
 			},
-			onError: function ( err, appId, prevStageId, stageId ) {
+			onError: function ( err, appId, prevStageId, stageId, status ) {
 				if ( err && err.conflict ) {
 					handleMoveConflict( err, appId, stageId, {
 						stages: stages,
 						reconcile: function ( application ) {
-							if ( application ) { patchListStageBadge( application.id, application.stage_id, stages ); }
+							if ( application ) {
+								patchListStageBadge( application.id, application.stage_id, stages );
+								rememberListStatus( application.id, application.status );
+							}
 						},
 						isDrawerOpen: function ( id ) { return openIdRef.current === id; },
 						setDrawerConflict: setDrawerConflict,
@@ -3680,7 +3798,9 @@
 					id: 'vakanssi-move-error-' + appId,
 					tone: 'error',
 					message: __( 'Could not move that candidate.', 'vakanssi' ),
-					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { moveFlow.requestMove( appId, stageId, prevStageId, undefined ); } } ],
+					// The freshest status this host knows (listStatusRef, fed by
+					// the drawer), else the one the failed move was decided on.
+					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { moveFlow.requestMove( appId, stageId, prevStageId, undefined, undefined, listStatusOf( appId, status ) ); } } ],
 				} );
 			},
 		} );
@@ -3777,8 +3897,9 @@
 					// Tells the drawer a move here also closes it, so a stage click
 					// asks before discarding unsaved work, as closing does.
 					closesOnMove: true,
-					onMove: function ( appId, stageId, prevStageId ) {
-						moveFlow.requestMove( appId, stageId, prevStageId, openItem.name );
+					onMove: function ( appId, stageId, prevStageId, status ) {
+						rememberListStatus( appId, status );
+						moveFlow.requestMove( appId, stageId, prevStageId, openItem.name, undefined, status );
 						// The List drawer keeps its close-on-move behavior — the shared
 						// stage button no longer closes, so close it here. (The board
 						// deliberately stays open with inline feedback instead.)
@@ -3811,6 +3932,7 @@
 							// the list; keep the person's name as the drawer title.
 							setOpenItem( { id: id, name: openItem && openItem.name ? openItem.name : '' } );
 						},
+					onStatusChanged: rememberListStatus,
 					onEdited: function ( payload ) {
 						if ( ! payload || ! payload.application ) {
 							return;

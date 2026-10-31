@@ -106,8 +106,13 @@ final class TurnstileProvider extends AbstractChallengeProvider {
 		// default "auto" follows the visitor's OS and drew a dark box on it.
 		// language: the page's locale, not the visitor's browser (the default
 		// "auto"), so an English page never gets a Hebrew widget.
+		// error/unsupported callbacks: with interaction-only there is no box to
+		// show a failure in, so a challenge that cannot run would otherwise
+		// leave the applicant nothing to complete. assets/js/challenge.js puts
+		// an inline notice by the submit button instead, and takes it away
+		// again when a retry succeeds (the success callback).
 		return sprintf(
-			'<div class="cf-turnstile" data-sitekey="%s" data-appearance="interaction-only" data-theme="light" data-language="%s"></div>',
+			'<div class="cf-turnstile" data-vakanssi-challenge="turnstile" data-sitekey="%s" data-appearance="interaction-only" data-theme="light" data-language="%s" data-callback="vakanssiChallengeSolved" data-error-callback="vakanssiChallengeFailed" data-unsupported-callback="vakanssiChallengeFailed"></div>',
 			esc_attr( $this->site() ),
 			esc_attr( self::widget_language( determine_locale() ) )
 		);
@@ -159,6 +164,7 @@ final class TurnstileProvider extends AbstractChallengeProvider {
 				'in_footer' => false,
 			)
 		);
+		self::enqueue_widget_glue();
 	}
 
 	/**
@@ -166,6 +172,20 @@ final class TurnstileProvider extends AbstractChallengeProvider {
 	 */
 	public function interpret( array $decoded ) {
 		return ! empty( $decoded['success'] );
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	public function requires_script() {
+		return true;
+	}
+
+	/**
+	 * {@inheritDoc}
+	 */
+	public function privacy_text() {
+		return $this->privacy_text_naming( __( 'Cloudflare Turnstile', 'vakanssi' ), 'Cloudflare' );
 	}
 
 	/**

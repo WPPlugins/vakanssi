@@ -192,6 +192,11 @@
 }
 
 .vakanssi-board {
+	/* The containing block for the cards' absolutely positioned screen-reader
+	   text. Without it those spans resolved against an ancestor outside this
+	   scroller, so a long board widened the whole admin page past the window
+	   instead of scrolling inside itself, and a phone zoomed out to fit it. */
+	position: relative;
 	display: flex;
 	gap: 12px;
 	overflow-x: auto;
@@ -697,11 +702,9 @@
 	font-size: 18px;
 	line-height: 1;
 }
-/* The chevron glyphs do not mirror on their own. DOM order [prev, next] already
-   reverses with the flex row under RTL, so only the arrowheads need flipping. */
-body.rtl .vakanssi-drawer-nav-chev {
-	transform: scaleX( -1 );
-}
+/* No RTL flip here: U+2039 and U+203A are bidi-mirrored characters, so an
+   RTL page already draws each one pointing the other way. Flipping them again
+   pointed both chevrons inward on Hebrew sites. */
 
 .vakanssi-drawer-header {
 	flex: none;

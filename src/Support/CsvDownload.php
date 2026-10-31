@@ -36,6 +36,16 @@ final class CsvDownload {
 	const CHUNK_SIZE = 5000;
 
 	/**
+	 * The UTF-8 byte order mark every download starts with.
+	 *
+	 * It tells a spreadsheet that opens the file directly (Excel, on a
+	 * double-click) that the bytes are UTF-8, so a Hebrew or accented name is
+	 * not read in a legacy code page. CsvParser strips it again, so the import
+	 * template still reads back through the importer.
+	 */
+	const BOM = "\xEF\xBB\xBF";
+
+	/**
 	 * Send headers and stream rows as a CSV attachment, then exit.
 	 *
 	 * @param string                                       $filename Attachment file name.
@@ -67,7 +77,8 @@ final class CsvDownload {
 	}
 
 	/**
-	 * Write rows to an open stream as CSV (LF line endings, fputcsv() quoting).
+	 * Write a UTF-8 byte order mark, then the rows as CSV (LF line endings,
+	 * fputcsv() quoting).
 	 *
 	 * The body of {@see stream()}, kept separate so a test can write the exact
 	 * bytes a download sends into a memory stream and read them back.
@@ -77,6 +88,10 @@ final class CsvDownload {
 	 * @return void
 	 */
 	public static function write( $out, $rows ) {
+		// Into the stream the caller opened (php://output for a download), like
+		// every row below; nothing is written to disk.
+		fprintf( $out, '%s', self::BOM );
+
 		$since = 0;
 		foreach ( $rows as $row ) {
 			// $escape passed explicitly at its historic default: PHP 8.4

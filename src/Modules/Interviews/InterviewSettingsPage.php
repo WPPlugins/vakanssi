@@ -65,7 +65,15 @@ final class InterviewSettingsPage {
 			array(
 				'type'              => 'array',
 				'sanitize_callback' => array( $this, 'sanitize' ),
-				'default'           => InterviewSettings::defaults(),
+				// No type names here: this runs on every admin request, and
+				// building them switches to the site language and back, which
+				// re-registers core's post types (support removed on `init`
+				// comes back). current() fills the types when the list is empty.
+				'default'           => array(
+					'duration' => InterviewSettings::DEFAULT_DURATION,
+					'mode'     => InterviewSettings::DEFAULT_MODE,
+					'types'    => array(),
+				),
 			)
 		);
 	}

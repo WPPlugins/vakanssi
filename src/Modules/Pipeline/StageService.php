@@ -185,7 +185,8 @@ class StageService {
 	 * no id is inserted; an existing stage absent from the input is deleted —
 	 * but ONLY if no applications sit in it (else the whole save is refused so a
 	 * stage's candidates are never orphaned). The pipeline must always keep at
-	 * least one `open` entry stage. A new row with a blank name (no visible
+	 * least one `open` stage, and its first stage, where new applications land,
+	 * must be `open`. A new row with a blank name (no visible
 	 * character, {@see VisibleText}) is ignored; an
 	 * existing stage with a blank name refuses the save (`vakanssi_stage_unnamed`),
 	 * because absence is the delete signal and a cleared name is not one.
@@ -244,6 +245,13 @@ class StageService {
 		}
 		if ( ! $has_open ) {
 			return new \WP_Error( 'vakanssi_need_open', __( 'Keep at least one open stage; new applicants need an entry stage.', 'vakanssi' ), array( 'status' => 400 ) );
+		}
+		// New applications land in the FIRST stage whatever its type
+		// ({@see first_stage_id()}), so a Won or Lost stage at the top would
+		// file every new applicant as hired or rejected the moment they apply.
+		// Refused before anything is written, like the checks above.
+		if ( self::TYPE_OPEN !== $rows[0]['type'] ) {
+			return new \WP_Error( 'vakanssi_first_stage_not_open', self::first_stage_not_open_message(), array( 'status' => 400 ) );
 		}
 
 		$kept_ids = array();
@@ -338,6 +346,27 @@ class StageService {
 		$this->flush_cache();
 
 		return true;
+	}
+
+	/**
+	 * Why a pipeline led by a closed stage is refused. One string for the save
+	 * error, the tab's notice and the editor's field error.
+	 *
+	 * @return string
+	 */
+	public static function first_stage_not_open_message() {
+		return __( 'The first stage must be Open: new applications land there. Move an Open stage to the top, or change this one\'s type. Nothing was saved.', 'vakanssi' );
+	}
+
+	/**
+	 * The stage editor's field error on a first stage that is not Open, shown
+	 * under its Type field by StagesSettingsPage and by settings-pipeline.js
+	 * as rows move.
+	 *
+	 * @return string
+	 */
+	public static function entry_type_error() {
+		return __( 'New applications land in the first stage, so it has to be Open. Move an Open stage above it, or change its type.', 'vakanssi' );
 	}
 
 	/**

@@ -126,6 +126,8 @@ final class Inventory {
 			// them removed.
 			'vakanssi_lapse_last_id',
 			'vakanssi_lapse_notice_dismissed',
+			// What the renewal grace last asked the SDK to sync, and when.
+			'vakanssi_renewal_grace_sync',
 
 			// Durable audit record of a prior "Remove all applicant data" run.
 			'vakanssi_last_data_reset',

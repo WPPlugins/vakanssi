@@ -2290,16 +2290,19 @@ class Admin {
 					'vakanssi-settings-antispam',
 					'vakanssiAntispam',
 					array(
-						'test'       => __( 'Test these keys', 'vakanssi' ),
-						'testing'    => __( 'Testing…', 'vakanssi' ),
-						'badSiteKey' => __( 'The provider rejected the site key, or this domain is not allowed for it.', 'vakanssi' ),
-						'noToken'    => __( 'Could not load the challenge. Check the site key and your connection.', 'vakanssi' ),
+						'test'         => __( 'Test these keys', 'vakanssi' ),
+						'testing'      => __( 'Testing…', 'vakanssi' ),
+						'badSiteKey'   => __( 'The provider rejected the site key, or this domain is not allowed for it.', 'vakanssi' ),
+						'noToken'      => __( 'Could not load the challenge. Check the site key and your connection.', 'vakanssi' ),
+						'timedOut'     => __( 'The test timed out. If a checkbox or puzzle appeared, finish it within the time, then test again.', 'vakanssi' ),
+						/* translators: %s: reason the last key test failed. */
+						'failedStatus' => __( 'Last test failed: %s', 'vakanssi' ),
 						// Built from the providers actually registered, so
 						// the shipped JavaScript never names a third-party endpoint
 						// (or a vendor) at all: each entry says what to load, which
 						// global the vendor API lands on and which call shape drives
 						// it. See SpamProviderResolver::widget_scripts().
-						'vendors'    => \Vakanssi\Modules\Intake\Spam\SpamProviderResolver::widget_scripts(),
+						'vendors'      => \Vakanssi\Modules\Intake\Spam\SpamProviderResolver::widget_scripts(),
 					)
 				);
 			}
@@ -2322,12 +2325,13 @@ class Admin {
 					'vakanssiPipelineSettings',
 					array(
 						/* translators: %s: number of applications. */
-						'open'    => __( '%s applications in this stage go back to active.', 'vakanssi' ),
+						'open'      => __( '%s applications in this stage go back to active.', 'vakanssi' ),
 						/* translators: %s: number of applications. */
-						'won'     => __( '%s applications in this stage will be marked hired.', 'vakanssi' ),
+						'won'       => __( '%s applications in this stage will be marked hired.', 'vakanssi' ),
 						/* translators: %s: number of applications. */
-						'lost'    => __( '%s applications in this stage will be marked rejected.', 'vakanssi' ),
-						'unnamed' => __( 'Give this stage a name, or tick Delete to remove it.', 'vakanssi' ),
+						'lost'      => __( '%s applications in this stage will be marked rejected.', 'vakanssi' ),
+						'unnamed'   => __( 'Give this stage a name, or tick Delete to remove it.', 'vakanssi' ),
+						'entryType' => \Vakanssi\Modules\Pipeline\StageService::entry_type_error(),
 					)
 				);
 			}

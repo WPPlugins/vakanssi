@@ -918,14 +918,24 @@ final class ApplicationsController extends AbstractController {
 
 		$items = array_map(
 			static function ( $stage ) use ( $interview_id ) {
+				$open = StageService::TYPE_OPEN === $stage['type'];
+
 				return array(
-					'id'           => (int) $stage['id'],
-					'name'         => $stage['name'],
-					'slug'         => $stage['slug'],
-					'type'         => $stage['type'],
-					'color'        => $stage['color'],
-					'position'     => (int) $stage['position'],
-					'is_interview' => ( $interview_id > 0 && (int) $stage['id'] === $interview_id ),
+					'id'              => (int) $stage['id'],
+					'name'            => $stage['name'],
+					'slug'            => $stage['slug'],
+					'type'            => $stage['type'],
+					'color'           => $stage['color'],
+					'position'        => (int) $stage['position'],
+					'is_interview'    => ( $interview_id > 0 && (int) $stage['id'] === $interview_id ),
+					// Whether entering this open stage emails the candidate by
+					// itself (a module that emails on entry). The board and the drawer
+					// ask "Email the candidate?" from this, as they do for
+					// won/lost moves; without it the email went out with no
+					// choice offered. Won/lost stages have their own prompt, so
+					// this stays false for them. The filter is documented in
+					// InboxPage::enqueue(), whose bulk-move confirm asks it too.
+					'emails_on_entry' => $open && (bool) apply_filters( 'vakanssi/pipeline/stage_emails_on_entry', false, (int) $stage['id'] ),
 				);
 			},
 			$stages

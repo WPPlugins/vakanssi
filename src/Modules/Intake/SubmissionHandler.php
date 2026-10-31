@@ -51,11 +51,27 @@ class SubmissionHandler {
 	 * the provider could not be asked or could not answer, and fail_open (the
 	 * setting, through the `vakanssi/antispam/fail_open` filter) did not let the
 	 * submission through; nothing about the applicant was judged. Both keep the
-	 * applicant's typing and cost no attempt, like a validation error. Every
-	 * other spam-check error (honeypot, time-trap, rate limit, a token the
-	 * provider rejected, a third-party check's refusal) keeps nothing and counts.
+	 * applicant's typing and cost no attempt, like a validation error. A token
+	 * the provider rejected is {@see self::KEEP_TYPING_SPAM_ERRORS}. Every
+	 * other spam-check error (honeypot, time-trap, rate limit, a third-party
+	 * check's refusal) keeps nothing and counts.
 	 */
 	const RETRYABLE_SPAM_ERRORS = array( 'vakanssi_captcha_missing', 'vakanssi_captcha_unavailable' );
+
+	/**
+	 * Spam-check error codes that keep the applicant's typing.
+	 *
+	 * The retryable ones above, plus `vakanssi_captcha_failed`: a token the
+	 * provider rejected. Real people get that too (a score-based check that
+	 * scored them under the minimum, a Turnstile token that expired or was
+	 * already spent), and
+	 * wiping a whole application for it lost their work. It still COUNTS
+	 * toward the per-IP attempt cap, unlike the retryable codes, so a bot
+	 * posting forged tokens is throttled exactly as before. Keeping its typing
+	 * gives it nothing it could not already get by posting no token at all,
+	 * which keeps the typing and costs no attempt.
+	 */
+	const KEEP_TYPING_SPAM_ERRORS = array( 'vakanssi_captcha_missing', 'vakanssi_captcha_unavailable', 'vakanssi_captcha_failed' );
 
 	/**
 	 * @var SpamGuard
@@ -293,14 +309,17 @@ class SubmissionHandler {
 		// the typing is kept and no attempt is counted (see
 		// RETRYABLE_SPAM_ERRORS). It used to share the honeypot's path, so a
 		// missed box cleared the whole form and was a strike against the IP.
+		// A token the provider rejected keeps the typing too, but counts (see
+		// KEEP_TYPING_SPAM_ERRORS).
 		$clean = $this->spam->check( $request );
 		if ( is_wp_error( $clean ) ) {
 			// Every code, not just the first: a later spam_check callback that
 			// add()s its own refusal to the challenge's error is still counted,
 			// and so is an empty WP_Error, which names no reason at all.
 			$codes       = $clean->get_error_codes();
-			$keep_typing = array() !== $codes && array() === array_diff( $codes, self::RETRYABLE_SPAM_ERRORS );
-			if ( ! $keep_typing ) {
+			$free        = array() !== $codes && array() === array_diff( $codes, self::RETRYABLE_SPAM_ERRORS );
+			$keep_typing = array() !== $codes && array() === array_diff( $codes, self::KEEP_TYPING_SPAM_ERRORS );
+			if ( ! $free ) {
 				$this->spam->note_attempt();
 			}
 			$this->fail( $job_id, $clean->get_error_message(), $keep_typing );

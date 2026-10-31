@@ -133,7 +133,11 @@ final class StagesSettingsPage {
 				'stages',
 				'guide/applications#the-stages'
 			);
+			// The wrapper scrolls the table sideways inside the card on a narrow
+			// screen. The card clips (overflow: hidden), so without it the end of
+			// the table was cut off on a phone with no way to reach it.
 			?>
+			<div class="hp-set-scroller">
 			<table class="widefat striped vakanssi-stages-table">
 				<thead>
 					<tr>
@@ -181,6 +185,7 @@ final class StagesSettingsPage {
 					?>
 				</tbody>
 			</table>
+			</div>
 			<p class="vakanssi-stages-add">
 				<button type="button" class="button" id="vakanssi-add-stage"><?php esc_html_e( 'Add stage', 'vakanssi' ); ?></button>
 			</p>
@@ -255,11 +260,22 @@ final class StagesSettingsPage {
 				</div>
 			</td>
 			<td class="vakanssi-stage-row__type">
-				<select name="<?php echo esc_attr( $base . '[type]' ); ?>" class="vakanssi-stage-row__typeselect" data-was="<?php echo esc_attr( $type ); ?>" aria-label="<?php esc_attr_e( 'Stage type', 'vakanssi' ); ?>">
+				<?php
+				// The entry row of a pipeline an older version let a closed stage
+				// lead: named here, next to the field, because the save is
+				// refused until it changes. settings-pipeline.js keeps this in
+				// step as rows move and types change.
+				$type_error    = $is_entry && ! $is_blank && StageService::TYPE_OPEN !== $type;
+				$type_error_id = 'vakanssi-stage-typeerror-' . (int) $index;
+				?>
+				<select name="<?php echo esc_attr( $base . '[type]' ); ?>" class="vakanssi-stage-row__typeselect" data-was="<?php echo esc_attr( $type ); ?>" aria-label="<?php esc_attr_e( 'Stage type', 'vakanssi' ); ?>"<?php echo $type_error ? ' aria-invalid="true" aria-describedby="' . esc_attr( $type_error_id ) . '"' : ''; ?>>
 					<?php foreach ( $types as $value => $label ) : ?>
 						<option value="<?php echo esc_attr( $value ); ?>" <?php selected( $type, $value ); ?>><?php echo esc_html( $label ); ?></option>
 					<?php endforeach; ?>
 				</select>
+				<p class="vakanssi-stage-row__typeerror" id="<?php echo esc_attr( $type_error_id ); ?>"<?php echo $type_error ? '' : ' hidden'; ?>>
+					<?php echo esc_html( StageService::entry_type_error() ); ?>
+				</p>
 				<p class="vakanssi-stage-row__warn" role="status" hidden></p>
 			</td>
 			<td class="vakanssi-stage-row__count"><?php echo esc_html( number_format_i18n( $count ) ); ?></td>
@@ -366,6 +382,8 @@ final class StagesSettingsPage {
 		switch ( $code ) {
 			case 'vakanssi_need_open':
 				return __( 'Keep at least one open stage; new applicants need an entry stage.', 'vakanssi' );
+			case 'vakanssi_first_stage_not_open':
+				return StageService::first_stage_not_open_message();
 			case 'vakanssi_no_stages':
 				return __( 'A pipeline needs at least one stage.', 'vakanssi' );
 			case 'vakanssi_stage_unnamed':

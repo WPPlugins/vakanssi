@@ -1,0 +1,15 @@
+/*
+ * Shows the apply form's "needs JavaScript" anti-spam line to visitors whose
+ * browser runs no scripts. The line ships with the HTML `hidden` attribute,
+ * so with scripting on it stays hidden with no stylesheet at all; this file
+ * only reveals it. Loaded next to the challenge (SpamProviderResolver), not
+ * from careers.css, because a site can switch that stylesheet off.
+ * `!important` only inside `scripting: none`, so a theme reset such as
+ * `[hidden] { display: none !important }` cannot hide it from the visitors
+ * it is for.
+ */
+@media (scripting: none) {
+	.vakanssi-challenge-nojs[hidden] {
+		display: block !important;
+	}
+}

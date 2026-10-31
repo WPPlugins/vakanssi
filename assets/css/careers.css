@@ -1225,14 +1225,29 @@ html:has(.vakanssi-jobs-board) {
 	font-size: var(--vakanssi-text-sm, 0.875em);
 }
 
-.vakanssi-single-back a {
+/* A 44 px tall tap target on a phone; the text was a 22 px one. Weighs
+   (0,2,1) with :any-link, over the (0,2,0) floor for candidate CSS, and
+   declares what a theme's link reset could move: a stray padding, border,
+   underline shadow or line-height would otherwise change the target. */
+.vakanssi-single-back a:any-link {
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	min-height: 44px;
+	min-block-size: 44px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	box-shadow: none;
+	line-height: 1.4;
 	color: #0f766e;
 	color: var(--vakanssi-accent, #0f766e);
 	text-decoration: none;
 }
 
-.vakanssi-single-back a:hover,
-.vakanssi-single-back a:focus-visible {
+.vakanssi-single-back a:any-link:hover,
+.vakanssi-single-back a:any-link:focus-visible {
 	text-decoration: underline;
 	text-underline-offset: 2px;
 }
@@ -1421,6 +1436,15 @@ html:has(.vakanssi-jobs-board) {
 
 .vakanssi-apply-form .vakanssi-field select {
 	appearance: auto;
+}
+
+/* An email address and a web address read left to right in every language,
+   so the form prints them with dir="ltr" (on Hebrew pages the LinkedIn
+   placeholder showed its leading slash at the wrong end). On a right-to-left
+   page they still line up with the fields around them. */
+[dir="rtl"] .vakanssi-apply-form .vakanssi-field input[type="email"],
+[dir="rtl"] .vakanssi-apply-form .vakanssi-field input[type="url"] {
+	text-align: right;
 }
 
 .vakanssi-apply-form .vakanssi-field textarea {

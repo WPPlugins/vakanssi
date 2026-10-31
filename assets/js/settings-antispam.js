@@ -242,6 +242,29 @@
 			notice.hidden = false;
 		}
 
+		/**
+		 * The failure message for a test that ended in the browser.
+		 *
+		 * @param {Error} err Why getToken() or the round trip failed.
+		 * @return {string} The message for the card.
+		 */
+		function clientFailure( err ) {
+			if ( 'timeout' === err.message ) {
+				return (
+					strings.timedOut ||
+					'The test timed out. If a checkbox or puzzle appeared, finish it within the time, then test again.'
+				);
+			}
+			if ( 'sitekey' === err.message ) {
+				return strings.badSiteKey || 'The provider rejected the site key, or this domain is not allowed for it.';
+			}
+			return strings.noToken || 'Could not load the challenge. Check the site key and your connection.';
+		}
+
+		// How long a test may wait for the challenge. A visible checkbox
+		// waits for a click, so without a limit "Testing…" could stay forever.
+		var testTimeout = strings.testTimeout || 90000;
+
 		var panels = document.querySelectorAll( '.vakanssi-antispam-test' );
 
 		Array.prototype.forEach.call( panels, function ( panel ) {
@@ -274,8 +297,16 @@
 				button.textContent = strings.testing || 'Testing…';
 				mount.textContent = '';
 
-				getToken( provider, siteKey, mount )
+				var timer = null;
+				var limit = new Promise( function ( resolve, reject ) {
+					timer = setTimeout( function () {
+						reject( new Error( 'timeout' ) );
+					}, testTimeout );
+				} );
+
+				Promise.race( [ getToken( provider, siteKey, mount ), limit ] )
 					.then( function ( token ) {
+						clearTimeout( timer );
 						return submitTest( panel, token );
 					} )
 					.then( function ( result ) {
@@ -287,22 +318,36 @@
 						}
 					} )
 					.catch( function ( err ) {
+						clearTimeout( timer );
 						reset();
 						removeWidget( provider, mount );
 						mount.textContent = '';
-						// Reported through the same slot as a server result. The
-						// mount is positioned out of flow so the card never
-						// resizes; putting text there would make it overlap the
-						// hint underneath instead of pushing it.
-						showResult( panel, {
-							ok: false,
-							message:
-								'sitekey' === err.message
-									? strings.badSiteKey ||
-									  'The provider rejected the site key, or this domain is not allowed for it.'
-									: strings.noToken ||
-									  'Could not load the challenge. Check the site key and your connection.',
-							detail: '',
+						var message = clientFailure( err || new Error( 'script' ) );
+						// A site key the provider refuses makes the form
+						// unusable, so it is recorded like any failed test:
+						// the server is asked with no token, which it reports
+						// as a rejected site key and stores, and the status
+						// line it returns no longer says "Active". A test that
+						// could not finish here for another reason (no
+						// connection, a timeout) is not about the keys, so it
+						// is only shown, with the status line saying it failed.
+						var recorded =
+							err && 'sitekey' === err.message
+								? submitTest( panel, '' ).catch( function () {
+										return null;
+								  } )
+								: Promise.resolve( null );
+						return recorded.then( function ( result ) {
+							showResult(
+								panel,
+								result || {
+									ok: false,
+									message: message,
+									detail: '',
+									status: ( strings.failedStatus || 'Last test failed: %s' ).replace( '%s', message ),
+									status_class: 'is-bad',
+								}
+							);
 						} );
 					} );
 			} );

@@ -341,7 +341,9 @@ class PrivacyExporter {
 		// application's raw meta) — the same resolver ApplicationsController
 		// overlays onto the REST payload, so this export shows what the UI
 		// shows instead of a possibly-stale raw application_meta row.
-		$resolved = ( new PersonEnrichment() )->resolve( $candidate_id );
+		// Every application: the export answers the person, not a viewer
+		// whose assignments would narrow the fallback.
+		$resolved = ( new PersonEnrichment() )->resolve( $candidate_id, true );
 
 		$applications = ( new ApplicationRepository() )->for_candidate( $candidate_id, $batch, ( $page - 1 ) * $batch );
 
@@ -392,7 +394,7 @@ class PrivacyExporter {
 					'value' => $application['status'],
 				),
 				array(
-					'name'  => __( 'Applied', 'vakanssi' ),
+					'name'  => _x( 'Applied', 'date the candidate applied', 'vakanssi' ),
 					'value' => self::utc( (string) $application['created_at'] ),
 				),
 				array(

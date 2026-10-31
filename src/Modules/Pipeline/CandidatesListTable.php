@@ -99,7 +99,7 @@ class CandidatesListTable extends \WP_List_Table {
 		);
 		$columns['rating']  = __( 'Rating', 'vakanssi' );
 		$columns['cv']      = __( 'CV', 'vakanssi' );
-		$columns['applied'] = __( 'Applied', 'vakanssi' );
+		$columns['applied'] = _x( 'Applied', 'date the candidate applied', 'vakanssi' );
 
 		return $columns;
 	}

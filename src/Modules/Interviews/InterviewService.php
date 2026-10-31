@@ -140,8 +140,6 @@ final class InterviewService {
 
 			$duration = max( InterviewSettings::MIN_DURATION, (int) ( $input['duration'] ?? 45 ) );
 			$token    = wp_generate_password( 32, false );
-			$host     = (string) wp_parse_url( home_url(), PHP_URL_HOST );
-			$ics_uid  = 'vakanssi-' . $token . '@' . ( $host ? $host : 'vakanssi' );
 
 			$row = array(
 				'application_id'  => $application_id,
@@ -149,11 +147,12 @@ final class InterviewService {
 				'job_title'       => (string) ( $input['job_title'] ?? '' ),
 				'organizer_id'    => (int) $organizer_id,
 				'interviewers'    => (string) wp_json_encode( $interviewer ),
-				// `??` is not enough: the REST controller always SETS `title`, to ''
-				// when the field was left blank, so the key exists and the default
-				// never fired — leaving the invite with no name of its own. Blank
-				// is "no visible character", so a no-break space is blank too.
-				'title'           => self::stored_title( $input['title'] ?? '', __( 'Interview', 'vakanssi' ) ),
+				// Blank ("no visible character", so a no-break space too) is
+				// stored as ''. summary() names the interview when it renders,
+				// in the site's language: a word translated here would be in the
+				// language of whoever scheduled it, and every later invite would
+				// carry it.
+				'title'           => self::stored_title( $input['title'] ?? '', '' ),
 				'stage_id'        => (int) ( $input['stage_id'] ?? 0 ),
 				'mode'            => $this->clean_mode( $input['mode'] ?? 'video' ),
 				'location'        => self::fit( $input['location'] ?? '', self::LOCATION_MAX ),
@@ -161,7 +160,7 @@ final class InterviewService {
 				'token'           => $token,
 				'candidate_name'  => self::fit( $input['candidate_name'] ?? '', self::CANDIDATE_NAME_MAX ),
 				'candidate_email' => (string) ( $input['candidate_email'] ?? '' ),
-				'ics_uid'         => $ics_uid,
+				'ics_uid'         => self::new_ics_uid(),
 				'sequence'        => 0,
 				'notes'           => (string) ( $input['notes'] ?? '' ),
 				'status'          => 'scheduled',
@@ -410,7 +409,7 @@ final class InterviewService {
 
 		$updated = $this->repo->find( $interview_id );
 
-		$this->send_invites( $updated, 'REQUEST' );
+		$this->send_invites( $updated, 'REQUEST', 'rescheduled' );
 		$this->audit->log( 'interview', $interview_id, 'interview_rescheduled', array( 'start' => (int) $start ) );
 
 		/**
@@ -497,8 +496,8 @@ final class InterviewService {
 
 		$title = (string) ( $input['title'] ?? $interview['title'] );
 		// A sent title with no visible character is stored as a blank one is,
-		// so the emails and calendar entry fall back to the job's name. A
-		// title stored before 1.2.3 and sent back unchanged is left as it is.
+		// so the emails and calendar entry are named by summary(). A title
+		// stored before 1.2.3 and sent back unchanged is left as it is.
 		if ( isset( $input['title'] ) && $title !== (string) $interview['title'] ) {
 			$title = self::stored_title( $title, '' );
 		}
@@ -533,7 +532,17 @@ final class InterviewService {
 		// on the missing scheduled_at anyway, but saying so here keeps the
 		// invite-result summary honest instead of reporting a silent 0/0 send.
 		if ( 'scheduled' === $status ) {
-			$this->send_invites( $updated, 'REQUEST' );
+			// The candidate is told only about a change they can see: the
+			// name, the mode (the candidate is shown it), the
+			// place or link, or the length. Notes and the interviewer list
+			// are for the team; mailing the candidate "the details have
+			// changed" with nothing visibly different reads as an error, and
+			// the interviewers still get their update.
+			$candidate_sees = (string) $title !== (string) $interview['title']
+				|| (string) $mode !== (string) $interview['mode']
+				|| (string) $location !== (string) $interview['location']
+				|| (int) $duration !== (int) $interview['duration'];
+			$this->send_invites( $updated, 'REQUEST', 'updated', $candidate_sees );
 			// The people taken off it still hold the calendar entry, with the
 			// candidate as an ATTENDEE, until something withdraws their copy.
 			$this->send_removal_cancels( $updated, $removed );
@@ -758,9 +767,18 @@ final class InterviewService {
 	 *
 	 * @param array<string, mixed> $interview Interview row (with scheduled_at set).
 	 * @param string               $method    REQUEST or CANCEL.
+	 * @param string               $change    For a REQUEST, what happened: 'scheduled'
+	 *                                        (a new interview, or the same invite
+	 *                                        again), 'rescheduled' (a new time) or
+	 *                                        'updated' (other details). It picks the
+	 *                                        subject and the first line, so a change
+	 *                                        is never mailed as a second interview.
+	 * @param bool                 $to_candidate False to mail only the staff attendees.
+	 *                                           The candidate stays an ATTENDEE in
+	 *                                           their documents either way.
 	 * @return void
 	 */
-	private function send_invites( array $interview, $method ) {
+	private function send_invites( array $interview, $method, $change = 'scheduled', $to_candidate = true ) {
 		$start = ! empty( $interview['scheduled_at'] ) ? strtotime( $interview['scheduled_at'] . ' UTC' ) : 0;
 		if ( $start <= 0 ) {
 			return;
@@ -779,7 +797,7 @@ final class InterviewService {
 		// of an interview with no title of its own is a translated word. See
 		// {@see \Vakanssi\Modules\Email\Mailer::in_site_locale()}.
 		$this->last_invite_result = Mailer::in_site_locale(
-			function () use ( $interview, $method, $organizer, $candidate, $attendees, $start ) {
+			function () use ( $interview, $method, $change, $to_candidate, $organizer, $candidate, $attendees, $start ) {
 				// One event, two documents. The notes are internal staff commentary
 				// (agenda, salary, "manager said no"): the HTML body, the page where a
 				// candidate picks a time and the candidate's .ics download all omit them on purpose, and this
@@ -828,23 +846,36 @@ final class InterviewService {
 						? sprintf( __( 'Interview canceled: %s', 'vakanssi' ), $label )
 						/* translators: Email subject when neither the job nor the interview has a title. */
 						: __( 'Interview canceled', 'vakanssi' );
+					$intro = __( 'This interview has been canceled:', 'vakanssi' );
+				} elseif ( 'rescheduled' === $change ) {
+					$subject = '' !== $label
+						/* translators: %s: job title, or the interview's own title when the job has none. */
+						? sprintf( __( 'Interview rescheduled: %s', 'vakanssi' ), $label )
+						/* translators: Email subject when neither the job nor the interview has a title. */
+						: __( 'Interview rescheduled', 'vakanssi' );
+					$intro = __( 'This interview has moved to a new time:', 'vakanssi' );
+				} elseif ( 'updated' === $change ) {
+					$subject = '' !== $label
+						/* translators: %s: job title, or the interview's own title when the job has none. */
+						? sprintf( __( 'Interview details updated: %s', 'vakanssi' ), $label )
+						/* translators: Email subject when neither the job nor the interview has a title. */
+						: __( 'Interview details updated', 'vakanssi' );
+					$intro = __( 'The details of this interview have changed:', 'vakanssi' );
 				} else {
 					$subject = '' !== $label
 						/* translators: %s: job title, or the interview's own title when the job has none. */
 						? sprintf( __( 'Interview scheduled: %s', 'vakanssi' ), $label )
 						/* translators: Email subject when neither the job nor the interview has a title. */
 						: __( 'Interview scheduled', 'vakanssi' );
+					$intro = __( 'An interview has been scheduled:', 'vakanssi' );
 				}
-
-				$intro = $is_cancel
-					? __( 'This interview has been canceled:', 'vakanssi' )
-					: __( 'An interview has been scheduled:', 'vakanssi' );
 
 				// Same rule for the body: the candidate's inner HTML is built
 				// first and the staff copy only appends to it.
 				$public_inner = '<p>' . esc_html( $intro ) . '</p>' .
 					'<p><strong>' . esc_html( self::summary( $interview ) ) . '</strong><br>' .
 					esc_html( $when ) .
+					'<br>' . esc_html( InterviewSettings::mode_label( (string) $interview['mode'] ) ) .
 					( '' !== (string) $interview['location'] ? '<br>' . esc_html( $interview['location'] ) : '' ) .
 					'</p>';
 
@@ -857,8 +888,11 @@ final class InterviewService {
 				$failed = 0;
 				foreach ( $attendees as $attendee ) {
 					$is_candidate = ! empty( $attendee['is_candidate'] );
-					$ics          = $is_candidate ? $candidate_ics : $staff_ics;
-					$body         = $is_candidate ? $candidate_body : $staff_body;
+					if ( $is_candidate && ! $to_candidate ) {
+						continue;
+					}
+					$ics  = $is_candidate ? $candidate_ics : $staff_ics;
+					$body = $is_candidate ? $candidate_body : $staff_body;
 					if ( $this->mail_with_invite( $attendee['email'], $subject, $body, $ics, $organizer['email'], (int) $interview['application_id'], $template ) ) {
 						++$sent;
 					} else {
@@ -992,13 +1026,19 @@ final class InterviewService {
 
 	/**
 	 * The interview's time as the emails print it, with the site's timezone.
-	 * Call it in the site's locale: wp_date() localises day and month names.
+	 * Call it in the site's locale: wp_date() localises day and month names,
+	 * and the format itself is translated, so a language can drop the "at",
+	 * reorder the parts and use a 24-hour clock. Public so every interview
+	 * email prints the same line.
 	 *
 	 * @param int $start Start (Unix).
 	 * @return string
 	 */
-	private static function when_text( $start ) {
-		return wp_date( 'l, F j, Y \a\t g:i a', (int) $start ) . ' (' . wp_timezone_string() . ')';
+	public static function when_text( $start ) {
+		/* translators: Date and time of an interview in its emails, as a PHP date() format (https://www.php.net/manual/datetime.format.php). Escape a literal letter with a backslash, as "\a\t" is here. The site's timezone is added after it in brackets. */
+		$format = _x( 'l, F j, Y \a\t g:i a', 'interview email date', 'vakanssi' );
+
+		return wp_date( $format, (int) $start ) . ' (' . wp_timezone_string() . ')';
 	}
 
 	/**
@@ -1181,8 +1221,9 @@ final class InterviewService {
 	 *
 	 * Each row carries `is_candidate`, because the candidate and the staff
 	 * attendees are mailed DIFFERENT calendar documents — see
-	 * {@see send_invites()}. `Ics::document()` reads only `email` and `name`
-	 * from these rows, so the extra key never reaches the ATTENDEE property.
+	 * {@see send_invites()}. `Ics::document()` builds the ATTENDEE property
+	 * from `email` and `name` only; it reads `is_candidate` just to keep the
+	 * candidate listed when their address is also the organizer's.
 	 *
 	 * @param array<string, mixed>             $interview Interview row.
 	 * @param array{email:string, name:string} $candidate The live candidate identity ({@see candidate_recipient()}).
@@ -1257,9 +1298,10 @@ final class InterviewService {
 	 * Human summary line for an interview ("Phone screen · Senior PHP Engineer").
 	 *
 	 * Never empty: it is the calendar entry's SUMMARY and the bold line of
-	 * every interview email, and an edit can blank the interview's title on a
-	 * job that has none. Call it in the site's locale; the fallback is
-	 * translated. Public so every interview email shares one rule.
+	 * every interview email. An interview with no title of its own (stored as
+	 * '') is called "Interview", translated here, at send time: call it in the
+	 * site's locale. Public so every interview email and page share one
+	 * rule.
 	 *
 	 * @param array<string, mixed> $interview Interview row.
 	 * @return string
@@ -1268,13 +1310,28 @@ final class InterviewService {
 		$title = (string) ( $interview['title'] ?? '' );
 		$job   = (string) ( $interview['job_title'] ?? '' );
 
-		if ( '' !== trim( $title ) && '' !== trim( $job ) ) {
-			return $title . ' · ' . $job;
+		if ( '' === trim( $title ) ) {
+			$title = __( 'Interview', 'vakanssi' );
 		}
 
-		$one = '' !== trim( $title ) ? $title : $job;
+		return '' !== trim( $job ) ? $title . ' · ' . $job : $title;
+	}
 
-		return '' !== trim( $one ) ? $one : __( 'Interview', 'vakanssi' );
+	/**
+	 * A new calendar UID for an interview: its own random value, never the
+	 * interview's `token`.
+	 *
+	 * It used to be built from the token, so every invite and download handed
+	 * the token to whoever saw the calendar entry. Stored once in `ics_uid` and
+	 * read back for every later document, so the entry stays one event across
+	 * reschedules, edits and the cancel.
+	 *
+	 * @return string
+	 */
+	public static function new_ics_uid() {
+		$host = (string) wp_parse_url( home_url(), PHP_URL_HOST );
+
+		return 'vakanssi-' . wp_generate_password( 32, false ) . '@' . ( $host ? $host : 'vakanssi' );
 	}
 
 	/**

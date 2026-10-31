@@ -651,6 +651,12 @@
 	.vakanssi-queues {
 		grid-template-columns: 1fr;
 	}
+
+	/* The card's actions start at the title's edge here (cards.css), so the
+	   chip drops the gap it keeps beside a title on wider screens. */
+	.hp-set-card__head > .hp-set-card__action > .vakanssi-scope-chip {
+		margin-inline-start: 0;
+	}
 }
 
 .vakanssi-queue {

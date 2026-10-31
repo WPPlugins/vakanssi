@@ -22,6 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * actionable event with accept/decline — not a file attachment. `METHOD:REQUEST`
  * invites and `METHOD:CANCEL` cancellations share a stable `UID` and an increasing
  * `SEQUENCE` so reschedules update the existing calendar entry in place.
+ * `METHOD:PUBLISH` is a plain copy of the event, for a file a candidate imports.
  */
 final class Ics {
 
@@ -33,7 +34,8 @@ final class Ics {
 	 *
 	 *     @type string                    $uid         Stable unique id.
 	 *     @type int                       $sequence    Revision counter (0+).
-	 *     @type string                    $method      REQUEST or CANCEL.
+	 *     @type string                    $method      REQUEST, CANCEL or PUBLISH. A PUBLISH
+	 *                                                  lists no attendees (RFC 5546 3.2.1).
 	 *     @type string                    $summary     Event title, as stored.
 	 *     @type string                    $description Long text, as stored.
 	 *     @type string                    $location    Location or meeting link, as stored.
@@ -41,7 +43,11 @@ final class Ics {
 	 *     @type int                       $duration    Duration in minutes.
 	 *     @type int                       $dtstamp     Stamp time (Unix, UTC); defaults to start.
 	 *     @type array{email:string,name:string} $organizer Organizer.
-	 *     @type array<int, array{email:string,name:string}> $attendees Attendees.
+	 *     @type array<int, array{email:string,name:string}> $attendees Attendees. One with the
+	 *                                                  organizer's address is left out, as
+	 *                                                  they are the ORGANIZER, unless no
+	 *                                                  one else would be left or the row
+	 *                                                  is the candidate (`is_candidate`).
 	 *     @type string                    $url         Optional event URL.
 	 *     @type bool                      $uninvite    CANCEL only: the document removes the
 	 *                                                  listed attendees, not the whole event,
@@ -57,12 +63,13 @@ final class Ics {
 	 * @return string
 	 */
 	public static function document( array $event ) {
-		$method    = 'CANCEL' === strtoupper( (string) ( $event['method'] ?? 'REQUEST' ) ) ? 'CANCEL' : 'REQUEST';
+		$method    = strtoupper( (string) ( $event['method'] ?? 'REQUEST' ) );
+		$method    = in_array( $method, array( 'CANCEL', 'PUBLISH' ), true ) ? $method : 'REQUEST';
 		$start     = (int) ( $event['start'] ?? 0 );
 		$duration  = max( 1, (int) ( $event['duration'] ?? 30 ) );
 		$dtstamp   = (int) ( $event['dtstamp'] ?? $start );
 		$organizer = (array) ( $event['organizer'] ?? array() );
-		$attendees = (array) ( $event['attendees'] ?? array() );
+		$attendees = 'PUBLISH' === $method ? array() : self::without_organizer( (array) ( $event['attendees'] ?? array() ), (string) ( $organizer['email'] ?? '' ) );
 
 		$lines   = array();
 		$lines[] = 'BEGIN:VCALENDAR';
@@ -125,6 +132,37 @@ final class Ics {
 		$lines[] = 'END:VCALENDAR';
 
 		return implode( "\r\n", $lines ) . "\r\n";
+	}
+
+	/**
+	 * The attendees minus anyone with the organizer's address.
+	 *
+	 * An organizer who is also on the interview was listed twice, as ORGANIZER
+	 * and as an ATTENDEE whose answer is still NEEDS-ACTION, so their own
+	 * calendar asked them to accept their own meeting. They are kept when they
+	 * are the only attendee, because a REQUEST must name at least one
+	 * (RFC 5546 3.2.2) and an uninvite CANCEL names the person it removes.
+	 * The candidate's row (`is_candidate`) is never left out: their own
+	 * document must name them, whatever address the organizer has.
+	 *
+	 * @param array<int, array<string, mixed>> $attendees       Attendee rows.
+	 * @param string                           $organizer_email Organizer address.
+	 * @return array<int, array<string, mixed>>
+	 */
+	private static function without_organizer( array $attendees, $organizer_email ) {
+		$organizer_email = strtolower( trim( $organizer_email ) );
+		if ( '' === $organizer_email ) {
+			return $attendees;
+		}
+
+		$others = array();
+		foreach ( $attendees as $attendee ) {
+			if ( ! empty( $attendee['is_candidate'] ) || strtolower( trim( (string) ( $attendee['email'] ?? '' ) ) ) !== $organizer_email ) {
+				$others[] = $attendee;
+			}
+		}
+
+		return array() !== $others ? $others : $attendees;
 	}
 
 	/**
@@ -202,14 +240,20 @@ final class Ics {
 	}
 
 	/**
-	 * Sanitise a parameter value, quoting when it contains reserved characters.
+	 * Encode a parameter value (a CN), quoting when it contains reserved characters.
+	 *
+	 * RFC 5545 allows no double quote and no line break in a parameter value,
+	 * so they used to be dropped, and `Dana "DJ" Levi` arrived as `Dana DJ Levi`.
+	 * RFC 6868 section 3 encodes them instead: `^` as `^^`, a line break as
+	 * `^n` and `"` as `^'`, with `^` first so the other two are not doubled.
 	 *
 	 * @param string $value Parameter value.
 	 * @return string
 	 */
 	private static function param_value( $value ) {
-		// Double quotes are illegal inside a quoted string; drop them.
-		$value = str_replace( array( '"', "\r", "\n" ), '', (string) $value );
+		$value = str_replace( '^', '^^', (string) $value );
+		$value = str_replace( array( "\r\n", "\r", "\n" ), '^n', $value );
+		$value = str_replace( '"', "^'", $value );
 
 		if ( preg_match( '/[;:,]/', $value ) ) {
 			return '"' . $value . '"';

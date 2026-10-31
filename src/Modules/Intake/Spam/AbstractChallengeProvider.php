@@ -23,6 +23,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 abstract class AbstractChallengeProvider implements SpamProvider {
 
 	/**
+	 * Handle of the shared widget glue ({@see self::enqueue_widget_glue()}).
+	 */
+	const GLUE_HANDLE = 'vakanssi-challenge';
+
+	/**
 	 * This provider's settings slice (site/secret/… keys).
 	 *
 	 * @var array<string, mixed>
@@ -137,7 +142,12 @@ abstract class AbstractChallengeProvider implements SpamProvider {
 		$token = isset( $request[ $field ] ) ? (string) $request[ $field ] : '';
 
 		if ( '' === $token ) {
-			return new \WP_Error( 'vakanssi_captcha_missing', __( 'Please complete the anti-spam challenge.', 'vakanssi' ) );
+			// No token reaches us both when a visible checkbox was left unticked
+			// and when the challenge never ran at all (scripts off, the vendor
+			// script blocked, a browser the provider does not support), and the
+			// server cannot tell those apart. The message covers both, so an
+			// applicant with no checkbox on screen is not told to tick one.
+			return new \WP_Error( 'vakanssi_captcha_missing', self::missing_token_message() );
 		}
 
 		$result = Siteverify::post( $this->verify_url(), $this->secret(), $token, $this->remote_ip() );
@@ -187,6 +197,99 @@ abstract class AbstractChallengeProvider implements SpamProvider {
 		}
 
 		return new \WP_Error( 'vakanssi_captcha_failed', __( 'Anti-spam verification failed. Please try again.', 'vakanssi' ) );
+	}
+
+	/**
+	 * What an applicant is told when the form arrived without a challenge token.
+	 *
+	 * @return string
+	 */
+	public static function missing_token_message() {
+		return __( 'The anti-spam check did not finish. If you see an anti-spam box near the submit button (not the consent checkbox), complete it; if not, the check could not run in this browser, so allow scripts for this site, turn off your content blocker or try another browser.', 'vakanssi' );
+	}
+
+	/**
+	 * Enqueue the shared apply-form glue for a widget the vendor renders itself.
+	 *
+	 * Widgets that render from `data-*` attributes (Turnstile does) call back
+	 * by global function name. assets/js/challenge.js defines those callbacks: an
+	 * error or unsupported browser shows an inline notice instead of an empty
+	 * box, and a widget marked `data-vakanssi-compact-below` switches to the
+	 * compact size when its column is narrower than that many pixels. It is a
+	 * plain footer script on purpose: it runs as the parser reaches the footer,
+	 * after the widget markup and before any deferred vendor script runs.
+	 *
+	 * @return void
+	 */
+	protected static function enqueue_widget_glue() {
+		wp_enqueue_script(
+			self::GLUE_HANDLE,
+			VAKANSSI_PLUGIN_URL . 'assets/js/challenge.js',
+			array(),
+			VAKANSSI_VERSION,
+			true
+		);
+		// The data is added once: a second call in the same request (a
+		// subclass that enqueues twice, two provider instances) must not
+		// print the object twice.
+		if ( ! wp_scripts()->get_data( self::GLUE_HANDLE, 'data' ) ) {
+			wp_localize_script(
+				self::GLUE_HANDLE,
+				'vakanssiChallenge',
+				array(
+					'i18n' => array(
+						'failed' => __( 'The anti-spam check could not run in this browser. Turn off any content blocker for this site or try another browser, then submit again.', 'vakanssi' ),
+					),
+				)
+			);
+		}
+	}
+
+	/**
+	 * Whether the challenge needs JavaScript in the applicant's browser.
+	 *
+	 * Optional ({@see SpamProviderResolver::render_field()} prints its "needs
+	 * JavaScript" line only on true). False here, so a third-party subclass
+	 * gets no line unless it says so; the bundled providers return true.
+	 *
+	 * @return bool
+	 */
+	public function requires_script() {
+		return false;
+	}
+
+	/**
+	 * Suggested privacy-policy text for this provider, or '' for none.
+	 *
+	 * Optional ({@see SpamProviderResolver::privacy_policy_content()} reads it
+	 * through call_optional()). The bundled providers name themselves through
+	 * {@see self::privacy_text_naming()}; a provider that says nothing adds
+	 * nothing to the site's Policy Guide.
+	 *
+	 * @return string
+	 */
+	public function privacy_text() {
+		return '';
+	}
+
+	/**
+	 * The shared privacy-policy paragraph, naming one service and who runs it.
+	 *
+	 * Every claim in it is what this class does: the browser loads the
+	 * vendor's challenge, and {@see Siteverify::post()} sends only the secret,
+	 * the challenge token and the visitor's IP address.
+	 *
+	 * @param string $service  Service name, e.g. "Cloudflare Turnstile".
+	 * @param string $operator Who runs it, e.g. "Cloudflare".
+	 * @return string
+	 */
+	protected function privacy_text_naming( $service, $operator ) {
+		return sprintf(
+			/* translators: 1: anti-spam service name, e.g. "Cloudflare Turnstile"; 2: the company that runs it, e.g. "Cloudflare". */
+			__( 'Our application form uses %1$s to tell real applicants from automated spam. When the form is shown, your browser loads the check from %2$s. When you apply, the result of the check and your IP address are sent to %2$s so it can confirm the application was not automated. We do not send anything you type into the form, or your CV, to %2$s. The privacy policy of %2$s explains how it handles this data.', 'vakanssi' ),
+			$service,
+			$operator
+		);
 	}
 
 	/**

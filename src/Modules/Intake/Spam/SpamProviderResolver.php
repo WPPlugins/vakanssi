@@ -27,6 +27,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class SpamProviderResolver {
 
 	/**
+	 * Style handle that shows the "needs JavaScript" line when scripting is off.
+	 */
+	const NOJS_STYLE = 'vakanssi-challenge-nojs';
+
+	/**
 	 * Memoized active provider.
 	 *
 	 * @var SpamProvider|null
@@ -39,6 +44,13 @@ final class SpamProviderResolver {
 	 * @var bool
 	 */
 	private $resolved = false;
+
+	/**
+	 * Whether the active provider's scripts were enqueued in this request.
+	 *
+	 * @var bool
+	 */
+	private $enqueued = false;
 
 	/**
 	 * Hook the three seams.
@@ -56,6 +68,7 @@ final class SpamProviderResolver {
 		add_action( 'wp_enqueue_scripts', array( $this, 'enqueue' ) );
 		add_filter( 'vakanssi/intake/spam_check', array( $this, 'verify_filter' ), 10, 2 );
 		add_filter( 'vakanssi/intake/posted_fields', array( $this, 'posted_fields' ) );
+		add_action( 'admin_init', array( $this, 'privacy_policy_content' ) );
 	}
 
 	/**
@@ -125,10 +138,38 @@ final class SpamProviderResolver {
 			return;
 		}
 		echo wp_kses( Svg::strip_unsafe_elements( (string) $markup['value'] ), Svg::apply_form() );
+
+		// The bundled challenges need JavaScript; a third-party provider says
+		// so through requires_script(), or gets no line. A <noscript> would
+		// not survive the apply form's own sanitising
+		// (Svg::strip_unsafe_elements() removes it with its contents), so the
+		// line carries the `hidden` attribute, which keeps it hidden with no
+		// stylesheet at all (a site can switch careers.css off), and only
+		// assets/css/challenge.css (enqueue_nojs_style()) shows it when the
+		// browser reports scripting off.
+		if ( self::requires_script( $p ) ) {
+			printf(
+				'<div class="vakanssi-notice vakanssi-notice--error vakanssi-challenge-nojs" hidden><p>%s</p></div>',
+				esc_html__( 'The anti-spam check on this form needs JavaScript. Turn JavaScript on for this site, or use another browser, to apply.', 'vakanssi' )
+			);
+		}
+
+		// The vendor script loads wherever the widget is printed: the job
+		// page, a [vakanssi_job_apply] shortcode on any page, the Elementor
+		// Application Form widget, two forms on one page. Enqueued during the
+		// body, it prints in the footer.
+		$this->enqueue_active();
 	}
 
 	/**
-	 * Enqueue the vendor script, only on single job pages.
+	 * Enqueue the vendor script early on single job pages.
+	 *
+	 * The job page is where the form usually is, so its script goes in the
+	 * <head> there. Anywhere else the form renders, {@see self::render_field()}
+	 * enqueues it as it prints the widget, so a page without the form never
+	 * loads it. Accepted (low): a render whose output is thrown away, such as
+	 * an SEO plugin expanding the content to build a description, also
+	 * enqueues it, so such a page can load the script with no form on screen.
 	 *
 	 * @return void
 	 */
@@ -136,10 +177,27 @@ final class SpamProviderResolver {
 		if ( ! is_singular( JobPostType::POST_TYPE ) ) {
 			return;
 		}
+		$this->enqueue_active();
+	}
+
+	/**
+	 * Enqueue the active, configured provider's scripts, once per request.
+	 *
+	 * Once, because a provider's enqueue() may add data as well as scripts
+	 * (localized settings), which a second call would print twice.
+	 * Never in wp-admin: the settings screen's key tester loads its own copy.
+	 *
+	 * @return void
+	 */
+	private function enqueue_active() {
+		if ( $this->enqueued || is_admin() ) {
+			return;
+		}
 		$p = $this->active_configured();
 		if ( ! $p ) {
 			return;
 		}
+		$this->enqueued = true;
 		self::call_contained(
 			$p,
 			'enqueue',
@@ -148,6 +206,62 @@ final class SpamProviderResolver {
 				return true;
 			}
 		);
+		if ( self::requires_script( $p ) ) {
+			self::enqueue_nojs_style();
+		}
+	}
+
+	/**
+	 * Whether the provider's challenge needs JavaScript, so the form prints
+	 * the "needs JavaScript" line.
+	 *
+	 * Optional (`requires_script()`, true only for the bundled providers), so
+	 * a third-party provider that says nothing gets no line about a script it
+	 * may not use.
+	 *
+	 * @param SpamProvider $provider Provider.
+	 * @return bool
+	 */
+	private static function requires_script( $provider ) {
+		return true === self::call_optional( $provider, 'requires_script' );
+	}
+
+	/**
+	 * The stylesheet that shows the "needs JavaScript" line when scripting is off.
+	 *
+	 * Its own file (assets/css/challenge.css), so it loads whether or not the
+	 * site loads careers.css. Enqueued late (where the form renders) it prints
+	 * in the footer, which is fine: with scripting on, the line's `hidden`
+	 * attribute hides it without any CSS.
+	 *
+	 * @return void
+	 */
+	private static function enqueue_nojs_style() {
+		wp_enqueue_style( self::NOJS_STYLE, VAKANSSI_PLUGIN_URL . 'assets/css/challenge.css', array(), VAKANSSI_VERSION );
+	}
+
+	/**
+	 * Suggest privacy-policy text that names the active challenge provider.
+	 *
+	 * Only while a provider is configured: a site without a challenge sends
+	 * nothing to any of them. The text is the provider's own optional
+	 * `privacy_text()`; a provider without one adds nothing. Shown under
+	 * Settings > Privacy > Policy Guide, for the site owner to copy. Runs on
+	 * admin_init, after wp-admin has loaded the file that defines
+	 * wp_add_privacy_policy_content().
+	 *
+	 * @return void
+	 */
+	public function privacy_policy_content() {
+		$p = $this->active_configured();
+		if ( ! $p ) {
+			return;
+		}
+		$text = self::call_optional( $p, 'privacy_text' );
+		if ( ! is_string( $text ) || '' === trim( $text ) ) {
+			return;
+		}
+		wp_add_privacy_policy_content( 'Vakanssi', wp_kses_post( wpautop( $text ) ) );
 	}
 
 	/**

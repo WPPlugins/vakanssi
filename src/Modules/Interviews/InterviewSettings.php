@@ -7,6 +7,8 @@
 
 namespace Vakanssi\Modules\Interviews;
 
+use Vakanssi\Modules\Email\Mailer;
+
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
@@ -33,6 +35,12 @@ final class InterviewSettings {
 	 */
 	const MIN_DURATION = 5;
 	const MAX_DURATION = 480;
+
+	/**
+	 * Default length (minutes) and mode until the settings are saved.
+	 */
+	const DEFAULT_DURATION = 45;
+	const DEFAULT_MODE     = 'video';
 
 	/**
 	 * An interview length in minutes, clamped to MIN_DURATION..MAX_DURATION.
@@ -112,21 +120,58 @@ final class InterviewSettings {
 	}
 
 	/**
+	 * The name of an interview mode as the candidate reads it (the same
+	 * words the candidate sees elsewhere). An unknown value reads as a
+	 * video call, the default mode.
+	 *
+	 * @param string $mode Raw mode value (video|phone|onsite).
+	 * @return string
+	 */
+	public static function mode_label( $mode ) {
+		$labels = array(
+			'video'  => __( 'Video call', 'vakanssi' ),
+			'phone'  => __( 'Phone', 'vakanssi' ),
+			'onsite' => __( 'Onsite', 'vakanssi' ),
+		);
+
+		return isset( $labels[ $mode ] ) ? $labels[ $mode ] : $labels['video'];
+	}
+
+	/**
 	 * Default settings.
 	 *
 	 * @return array{duration:int, mode:string, types:array<int,string>}
 	 */
 	public static function defaults() {
 		return array(
-			'duration' => 45,
-			'mode'     => 'video',
-			'types'    => array(
-				__( 'Phone screen', 'vakanssi' ),
-				__( 'Technical interview', 'vakanssi' ),
-				__( 'Hiring manager', 'vakanssi' ),
-				__( 'Onsite', 'vakanssi' ),
-				__( 'Final round', 'vakanssi' ),
-			),
+			'duration' => self::DEFAULT_DURATION,
+			'mode'     => self::DEFAULT_MODE,
+			'types'    => self::default_types(),
+		);
+	}
+
+	/**
+	 * The interview types a site starts with, in the SITE's language.
+	 *
+	 * Site data, like the default stage names: the drawer preselects the
+	 * first one, it is stored as the interview's title and mailed to the
+	 * candidate. Translated in the request's language, a recruiter whose
+	 * profile is Hebrew stored and sent Hebrew titles on an English site. A
+	 * saved list is used as saved and never passes through here.
+	 *
+	 * @return array<int, string>
+	 */
+	public static function default_types() {
+		return Mailer::in_site_locale(
+			static function () {
+				return array(
+					__( 'Phone screen', 'vakanssi' ),
+					__( 'Technical interview', 'vakanssi' ),
+					__( 'Hiring manager', 'vakanssi' ),
+					__( 'Onsite', 'vakanssi' ),
+					__( 'Final round', 'vakanssi' ),
+				);
+			}
 		);
 	}
 
@@ -148,7 +193,12 @@ final class InterviewSettings {
 	 * @return array{duration:int, mode:string, types:array<int,string>}
 	 */
 	public static function normalize( array $input ) {
-		$defaults = self::defaults();
+		// The types only when the stored list has none: building them can
+		// switch the locale.
+		$defaults = array(
+			'duration' => self::DEFAULT_DURATION,
+			'mode'     => self::DEFAULT_MODE,
+		);
 
 		$duration = isset( $input['duration'] ) ? (int) $input['duration'] : $defaults['duration'];
 		$duration = self::clamp_duration( $duration );
@@ -165,7 +215,7 @@ final class InterviewSettings {
 			}
 		}
 		if ( empty( $types ) ) {
-			$types = $defaults['types'];
+			$types = self::default_types();
 		}
 
 		return array(
