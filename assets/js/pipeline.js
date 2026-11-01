@@ -733,7 +733,7 @@
 				last_name: ( data.candidate && data.candidate.last_name ) || '',
 				email: ( data.candidate && data.candidate.email ) || '',
 				phone: ( data.candidate && data.candidate.phone ) || '',
-				source: data.application.source || '',
+				source: sourceFieldValue( data.application ),
 				linkedin_url: ( data.meta && data.meta.linkedin_url ) || '',
 				country: ( data.meta && data.meta.country ) || '',
 			};
@@ -756,7 +756,7 @@
 				|| form.last_name !== ( ( data.candidate && data.candidate.last_name ) || '' )
 				|| form.email !== ( ( data.candidate && data.candidate.email ) || '' )
 				|| form.phone !== ( ( data.candidate && data.candidate.phone ) || '' )
-				|| form.source !== ( data.application.source || '' )
+				|| form.source !== sourceFieldValue( data.application )
 				|| form.linkedin_url !== ( ( data.meta && data.meta.linkedin_url ) || '' )
 				|| form.country !== ( ( data.meta && data.meta.country ) || '' );
 		}
@@ -2604,6 +2604,28 @@
 			message: message,
 			actions: actions.slice( 0, 1 ), // Snackbar renders one action only — see the docblock above.
 		} );
+	}
+
+	/**
+	 * What the Edit details Source input starts with: `source_field` from the
+	 * server (ApplicationShape::source_field()), which is the name of a known
+	 * source ("Careers page" for `native`) and the stored value for free text
+	 * (`LinkedIn-Ads` stays `LinkedIn-Ads`; source_label would de-slug it).
+	 * Older PHP behind a cached page sends no source_field, so the stored
+	 * value is the fallback.
+	 *
+	 * This is also the dirty-diff baseline, so a save that leaves the field
+	 * alone sends no source at all; and the server reads the name of the
+	 * stored key as no change (ApplicationShape::source_from_input()), so a
+	 * known source never becomes free text by being shown.
+	 *
+	 * @param {?Object} application The drawer payload's `application`.
+	 * @return {string} The value to put in the input.
+	 */
+	function sourceFieldValue( application ) {
+		if ( ! application ) { return ''; }
+		if ( 'string' === typeof application.source_field ) { return application.source_field; }
+		return application.source || '';
 	}
 
 	// The details-form fields EditForm edits — single source of truth for

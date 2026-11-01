@@ -63,6 +63,8 @@ final class ApplicationShape {
 			'rating'         => (int) $row['rating'],
 			'source'         => isset( $row['source'] ) ? (string) $row['source'] : '',
 			'source_label'   => self::source_label( isset( $row['source'] ) ? (string) $row['source'] : '' ),
+			// What the drawer's Edit details Source input shows (source_field()).
+			'source_field'   => self::source_field( isset( $row['source'] ) ? (string) $row['source'] : '' ),
 			'created_at'     => isset( $row['created_at'] ) ? $row['created_at'] : null,
 			'updated_at'     => isset( $row['updated_at'] ) ? $row['updated_at'] : null,
 			'monogram'       => Monogram::for_candidate( (int) $row['candidate_id'], $name ),
@@ -111,6 +113,51 @@ final class ApplicationShape {
 		}
 
 		return $title;
+	}
+
+	/**
+	 * People-facing names for the `status` values the plugin writes.
+	 *
+	 * `active`, `hired` and `rejected` come from
+	 * {@see StageService::status_for_type()}; `withdrawn` from
+	 * {@see ApplicationService::set_status()}. The same four words the drawer's
+	 * status badges use (statusLabel() in pipeline.js).
+	 *
+	 * @return array<string, string>
+	 */
+	public static function status_labels() {
+		return array(
+			'active'    => __( 'Active', 'vakanssi' ),
+			'hired'     => __( 'Hired', 'vakanssi' ),
+			'rejected'  => __( 'Rejected', 'vakanssi' ),
+			'withdrawn' => __( 'Withdrawn', 'vakanssi' ),
+		);
+	}
+
+	/**
+	 * The name to show for one stored `status` value.
+	 *
+	 * A known value gets its name (matched ignoring case and surrounding
+	 * spaces). Anything else was written outside the plugin, so it is shown
+	 * de-slugged ("on_hold" reads "On hold") rather than dropped, and a blank
+	 * value reads as a dash, never an empty cell.
+	 *
+	 * @param string $status Stored `status` value.
+	 * @return string
+	 */
+	public static function status_label( $status ) {
+		$trimmed = trim( (string) $status );
+		if ( '' === $trimmed ) {
+			return '—';
+		}
+
+		$labels = self::status_labels();
+		$key    = strtolower( $trimmed );
+		if ( isset( $labels[ $key ] ) ) {
+			return $labels[ $key ];
+		}
+
+		return ucfirst( str_replace( array( '_', '-' ), ' ', strtolower( $trimmed ) ) );
 	}
 
 	/**
@@ -169,5 +216,104 @@ final class ApplicationShape {
 		}
 
 		return $source;
+	}
+
+	/**
+	 * The English names of the known sources, untranslated.
+	 *
+	 * The same words as {@see source_labels()} before translation, so a name
+	 * typed in English means its source in any admin language (a Hebrew admin
+	 * typing "Careers page" over `native` changes nothing, and typing
+	 * "Referral" stores `referral`). DrawerSourceShownByNameTest checks that
+	 * the two lists match under en_US.
+	 *
+	 * @return array<string, string>
+	 */
+	public static function source_names_english() {
+		return array(
+			'native'       => 'Careers page',
+			'careers_page' => 'Careers page',
+			'manual'       => 'Added manually',
+			'linkedin'     => 'LinkedIn',
+			'indeed'       => 'Indeed',
+			'referral'     => 'Referral',
+			'sourced'      => 'Sourced',
+			'import'       => 'Imported',
+			'wpjm'         => 'Imported from WP Job Manager',
+			'wpjo'         => 'Imported from WP Job Openings',
+			'sjb'          => 'Imported from Simple Job Board',
+		);
+	}
+
+	/**
+	 * What the drawer's Edit details Source input shows for a stored value.
+	 *
+	 * A known key ({@see source_labels()}, matched ignoring case and
+	 * surrounding spaces) shows its name, so `native` reads "Careers page".
+	 * Anything else is free text and shows exactly as stored: unlike
+	 * {@see source_label()} it is not de-slugged, so `LinkedIn-Ads` stays
+	 * `LinkedIn-Ads` and an edit keeps its spelling.
+	 *
+	 * @param string $source Stored `source` value.
+	 * @return string
+	 */
+	public static function source_field( $source ) {
+		$source = (string) $source;
+		$labels = self::source_labels();
+		$key    = strtolower( trim( $source ) );
+
+		return isset( $labels[ $key ] ) ? $labels[ $key ] : $source;
+	}
+
+	/**
+	 * The value to store for a source submitted from the drawer's Edit
+	 * details, whose input shows {@see source_field()}.
+	 *
+	 * A known key is shown by its name, so a client that posts the field back
+	 * unchanged posts the name; that name keeps the stored key, and so does
+	 * any other key with the same name (`careers_page` and `native` both read
+	 * "Careers page"). A name of another known source, translated or in
+	 * English, stores that source's key, the first one with the name. Names
+	 * are matched ignoring case and surrounding spaces, so any text that reads
+	 * as a known name becomes its key, including old free text such as
+	 * "Careers page" edited to "careers page". Everything else is stored
+	 * exactly as typed, case included: free text is shown as stored, so
+	 * `facebook` edited to "Facebook" saves "Facebook".
+	 *
+	 * @param string $input   Submitted value, already sanitized.
+	 * @param string $current The application's stored `source`.
+	 * @return string
+	 */
+	public static function source_from_input( $input, $current ) {
+		$input   = (string) $input;
+		$current = (string) $current;
+		$folded  = strtolower( trim( $input ) );
+
+		if ( '' === $folded || $input === $current ) {
+			return $input;
+		}
+
+		$labels      = self::source_labels();
+		$english     = self::source_names_english();
+		$current_key = strtolower( trim( $current ) );
+
+		foreach ( $labels as $key => $label ) {
+			$names = array( strtolower( $label ) );
+			if ( isset( $english[ $key ] ) ) {
+				$names[] = strtolower( $english[ $key ] );
+			}
+			if ( ! in_array( $folded, $names, true ) ) {
+				continue;
+			}
+
+			// The stored value is a known key with this same name: no change.
+			if ( isset( $labels[ $current_key ] ) && $labels[ $current_key ] === $label ) {
+				return $current;
+			}
+
+			return (string) $key;
+		}
+
+		return $input;
 	}
 }

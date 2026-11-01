@@ -159,7 +159,9 @@ final class ApplicationDetailsService {
 		}
 
 		if ( array_key_exists( 'source', $fields ) ) {
-			$source = sanitize_text_field( (string) $fields['source'] );
+			// The drawer shows the source by name, so the name of the stored
+			// value comes back as "no change" (ApplicationShape::source_from_input()).
+			$source = ApplicationShape::source_from_input( sanitize_text_field( (string) $fields['source'] ), (string) $application['source'] );
 			if ( $source !== (string) $application['source'] ) {
 				if ( false === $apps->update( (int) $application_id, array( 'source' => $source ) ) ) {
 					$tx->rollback();

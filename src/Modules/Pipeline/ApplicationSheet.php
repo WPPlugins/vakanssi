@@ -151,7 +151,7 @@ final class ApplicationSheet {
 		$facts = array(
 			__( 'Position', 'vakanssi' ) => $job_title,
 			__( 'Stage', 'vakanssi' )    => $stage ? (string) $stage['name'] : '—',
-			__( 'Status', 'vakanssi' )   => (string) $application['status'],
+			__( 'Status', 'vakanssi' )   => ApplicationShape::status_label( (string) $application['status'] ),
 			_x( 'Applied', 'date the candidate applied', 'vakanssi' ) => (string) $applied,
 			__( 'Source', 'vakanssi' )   => '' !== (string) $application['source'] ? ApplicationShape::source_label( (string) $application['source'] ) : '—',
 			__( 'Email', 'vakanssi' )    => $candidate && $candidate['email'] ? (string) $candidate['email'] : '—',

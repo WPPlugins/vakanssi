@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.4
+Stable tag: 1.3.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,10 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.5 =
+* Fixed: the printed application shows its status by name (Active, Hired, Rejected, Withdrawn).
+* Fixed: Edit details in the candidate drawer shows a source by its name, for example Careers page, and keeps a source you typed exactly as you typed it. Saving without changes leaves the source alone, and typing the name of a known source saves it as that source.
+
 = 1.3.4 =
 * Changed: the CV storage warning matches the risk. On a new site, before any job takes applications or any CV is stored, it is a setup step you can postpone; once a job is live or a CV exists, it cannot be dismissed (red when the folder is open to the web) and stays until the server rule is in place. It offers the rule to copy, a note to send your host and a Check again button, the setup checklist and Site Health show the same state, and the job editor warns you when you publish.
 * Fixed: on a phone, a long job title in the Applications job filter no longer makes the page scroll sideways.
@@ -237,7 +241,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: the first pipeline stage must be an Open stage, because new applications land there.
 * Fixed: on a phone or narrow window the board, the candidate drawer and settings tables stay inside the screen, and Hebrew admin screens show dates, phone numbers and arrows the right way round.
 * Changed: CSV exports start with a UTF-8 byte order mark, so Excel opens Hebrew and accented names correctly. Scripts should read them as utf-8-sig.
-
-= 1.3.2 =
-* Fixed: a phone number or source longer than 64 characters now gets a clear message naming the field and the limit, in the drawer and on Add application, instead of a general save error. Imports leave such a phone number out and note it in the import log.
 
