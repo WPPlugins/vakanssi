@@ -114,7 +114,10 @@ final class Activator {
 			\Vakanssi\Modules\Jobs\PermalinkConflicts::remember_autoselected( $base, PermalinkBase::DEFAULT_BASE, WEEK_IN_SECONDS );
 		}
 
-		// 4. Record install metadata.
+		// 4. Record install metadata. First, while "no install record yet"
+		// still means a fresh install: whether the Getting-started storage
+		// step may hold this site's checklist open (never exempt when fresh).
+		\Vakanssi\Admin\Admin::decide_storage_step_exemption( false === vakanssi_option( 'installed_at' ) );
 		if ( false === vakanssi_option( 'installed_at' ) ) {
 			vakanssi_update_option( 'installed_at', current_time( 'mysql', true ) );
 		}

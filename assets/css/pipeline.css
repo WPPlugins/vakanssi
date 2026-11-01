@@ -154,11 +154,25 @@
 	color: var(--vakanssi-ink, #134e48);
 }
 
+/* A flex item will not shrink below its content by default, and a select's
+   content is its longest option, so one long job title pushed the bar, and
+   the whole admin page, past a phone's width. The zero minimums let the
+   group and its select shrink to the bar; the select then cuts the title. */
 .vakanssi-filter-job {
 	display: flex;
 	align-items: center;
 	gap: 6px;
+	min-inline-size: 0;
 	white-space: nowrap;
+}
+
+/* The select has the same content minimum (its longest option), so it needs
+   its own zero minimum; the ellipsis then cuts the selected title. Core's
+   .wp-core-ui select sets neither property, so this does not depend on
+   out-weighing it. */
+.vakanssi-filterbar .vakanssi-filter-job select {
+	min-inline-size: 0;
+	text-overflow: ellipsis;
 }
 
 .vakanssi-filter-end {

@@ -1047,12 +1047,6 @@ body.no-js .vakanssi-stages-add {
 	block-size: 16px;
 	margin-block-start: 1px;
 }
-/* Sits directly under the storage note it re-runs, so it reads as that note's
-   action rather than as a second, unrelated control. */
-.vakanssi-status-recheck {
-	margin-block-start: 8px;
-}
-
 /* ---------- Compatibility test result rows (Status tab) ---------- */
 .vakanssi-check-list {
 	list-style: none;

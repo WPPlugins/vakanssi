@@ -185,4 +185,24 @@ class FileRepository extends Repository {
 
 		return array_values( array_filter( array_map( 'strval', (array) $paths ) ) );
 	}
+
+	/**
+	 * Whether this site's table records at least one candidate file. One
+	 * indexed row read, for the storage notice that every Vakanssi screen
+	 * renders ({@see \Vakanssi\Admin\StorageNotice::files_at_stake()}). An
+	 * absent table reads as no rows, not a database error.
+	 *
+	 * @return bool
+	 */
+	public function has_any() {
+		global $wpdb;
+
+		$suppressed = $wpdb->suppress_errors( true );
+		$found      = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_files; no WordPress API reads plugin tables, and the answer must be fresh on every screen load, so it is not cached.
+			$wpdb->prepare( 'SELECT id FROM %i LIMIT 1', $this->full_table() )
+		);
+		$wpdb->suppress_errors( $suppressed );
+
+		return null !== $found;
+	}
 }

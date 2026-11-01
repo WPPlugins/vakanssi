@@ -1094,6 +1094,51 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * The public address of the storage folder, '' when it has none (outside
+	 * the web root, or an invalid location). For the note a site owner sends
+	 * their host; {@see nginx_snippet()} builds its rule from the same URL.
+	 *
+	 * @return string
+	 */
+	public function folder_url() {
+		$url = $this->public_url();
+
+		return '' === $url ? '' : trailingslashit( $url );
+	}
+
+	/**
+	 * Whether the storage folder holds at least one file the plugin did not
+	 * put there as a guard or a write probe: a stored CV, or a file left
+	 * behind without a database row. Stops at the first one, so a folder
+	 * full of CVs costs one listing, not a walk. Sub-folders are not files
+	 * and do not count.
+	 *
+	 * @return bool
+	 */
+	public function holds_candidate_files() {
+		if ( ! $this->has_valid_location() ) {
+			return false;
+		}
+
+		$dir     = (string) $this->base_dir();
+		$entries = is_dir( $dir ) && is_readable( $dir ) ? scandir( $dir ) : false;
+		if ( false === $entries ) {
+			return false;
+		}
+
+		foreach ( $entries as $entry ) {
+			if ( in_array( $entry, self::GUARD_FILES, true ) || 1 === preg_match( '/^\.probe-[0-9a-f]{16}\.tmp$/', $entry ) ) {
+				continue;
+			}
+			if ( is_file( trailingslashit( $dir ) . $entry ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
 	 * The curated, admin-selectable CV upload types (extension => MIME).
 	 *
 	 * Deliberately small: every accepted type is attack surface for whoever

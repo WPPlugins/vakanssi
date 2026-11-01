@@ -163,12 +163,14 @@ class Admin {
 		add_action( 'admin_post_vakanssi_toggle_module', array( $this, 'handle_toggle_module' ) );
 		add_action( 'admin_post_vakanssi_compat_test', array( $this, 'handle_compat_test' ) );
 		add_action( 'admin_post_vakanssi_storage_recheck', array( $this, 'handle_storage_recheck' ) );
+		add_action( 'admin_post_vakanssi_storage_snooze', array( $this, 'handle_storage_snooze' ) );
 		add_action( 'admin_post_vakanssi_email_test', array( $this, 'handle_email_test' ) );
 		add_action( 'wp_ajax_vakanssi_antispam_test', array( $this, 'handle_antispam_test' ) );
 		add_action( 'admin_post_vakanssi_reset_data', array( $this, 'handle_reset_data' ) );
 		add_action( 'admin_post', array( $this, 'redirect_oversized_upload' ) );
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_storage_notice' ) );
+		add_action( 'enqueue_block_editor_assets', array( StorageNotice::class, 'enqueue_editor_notice' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_module_boot_failure_notice' ) );
 		add_action( 'in_admin_header', array( $this, 'suppress_foreign_admin_notices' ) );
 		add_action( 'admin_page_access_denied', array( $this, 'redirect_legacy_settings' ) );
@@ -399,6 +401,8 @@ class Admin {
 	 *
 	 * Shown only when storage is inside the web root AND direct HTTP access was not
 	 * confirmed blocked — typically a default Nginx host missing the deny rule.
+	 * How loud it is depends on whether anything is at stake yet: see
+	 * {@see StorageNotice}.
 	 *
 	 * @return void
 	 */
@@ -423,36 +427,7 @@ class Admin {
 		// Refresh a stale check here, for a site owner, rather than during an
 		// applicant's upload (see ProtectedStorage::may_verify_now()).
 		$storage->ensure();
-		if ( $storage->is_outside_web_root() || $storage->is_http_verified() ) {
-			return;
-		}
-
-		$snippet = $storage->nginx_snippet();
-
-		// A confirmed exposure is an error; a check that could not run is a
-		// warning. Both are worth showing, but they are not the same news and
-		// the notice should not overstate the one it cannot prove.
-		if ( $storage->is_http_exposed() ) {
-			$class   = 'notice notice-error';
-			$heading = __( 'Vakanssi: uploaded CV files can be downloaded directly', 'vakanssi' );
-			$body    = __( 'The folder holding candidate CVs answered a direct web request, so uploaded CVs can be downloaded by anyone who guesses a file name. Add the server rule below to block it.', 'vakanssi' );
-		} else {
-			$class   = 'notice notice-warning';
-			$heading = __( 'Vakanssi: protect uploaded CV files', 'vakanssi' );
-			$body    = __( 'Vakanssi could not confirm that candidate CVs are blocked from direct download: either the site cannot request its own URLs, or the folder answered "not found" instead of "forbidden". Add the server rule below (it answers "forbidden").', 'vakanssi' );
-		}
-
-		echo '<div class="' . esc_attr( $class ) . '"><p><strong>'
-			. esc_html( $heading ) . '</strong> '
-			. esc_html( $body )
-			. '</p>';
-		echo '<p><a href="' . esc_url( vakanssi_docs_url( 'security/server-compatibility' ) ) . '" target="_blank" rel="noopener">'
-			. esc_html__( 'Read the server compatibility guide', 'vakanssi' ) . '</a></p>';
-		if ( '' !== $snippet ) {
-			echo '<details><summary>' . esc_html__( 'Show server configuration', 'vakanssi' ) . '</summary>'
-				. '<pre style="overflow:auto">' . esc_html( $snippet ) . '</pre></details>';
-		}
-		echo '</div>';
+		StorageNotice::render( $storage );
 	}
 
 	/**
@@ -2774,6 +2749,101 @@ class Admin {
 	 * @return array{items: array<int, array<string, mixed>>, all_done: bool, real_job: bool}
 	 */
 	private function getting_started_items() {
+		$progress     = self::setup_progress();
+		$wizard_done  = $progress['wizard'];
+		$company_done = $progress['company'];
+		$careers_done = $progress['careers'];
+		$real_job     = $progress['first_job'];
+
+		$storage_state = StorageNotice::state( $this->container->get( 'storage' ) );
+
+		$items = array(
+			array(
+				'check' => 'wizard',
+				'cap'   => Capabilities::MANAGE_SETTINGS,
+				'done'  => $wizard_done,
+				'url'   => admin_url( 'admin.php?page=' . OnboardingWizard::SLUG ),
+				'label' => __( 'Run the setup wizard', 'vakanssi' ),
+				'hint'  => __( 'company, sender email, careers page, and sample data.', 'vakanssi' ),
+			),
+			array(
+				'check' => 'company',
+				'cap'   => Capabilities::MANAGE_SETTINGS,
+				'done'  => $company_done,
+				'url'   => admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ),
+				'label' => __( 'Set your company name', 'vakanssi' ),
+				'hint'  => __( 'used in Google-for-Jobs data and candidate emails.', 'vakanssi' ),
+			),
+			array(
+				'check' => 'careers',
+				'cap'   => Capabilities::MANAGE_SETTINGS,
+				'done'  => $careers_done,
+				'url'   => admin_url( 'admin.php?page=' . OnboardingWizard::SLUG . '&step=3' ),
+				'label' => __( 'Publish a careers page', 'vakanssi' ),
+				'hint'  => __( 'a public home for your open positions.', 'vakanssi' ),
+			),
+			// Before the first job: the deny rule has to be in place before an
+			// applicant can upload. Same state as the storage notice and the
+			// System status card ({@see StorageNotice::state()}).
+			array(
+				'check'  => 'storage',
+				'cap'    => Capabilities::MANAGE_SETTINGS,
+				'done'   => StorageNotice::STATE_PROTECTED === $storage_state,
+				'blocks' => self::storage_step_blocks( $storage_state ),
+				'url'    => StorageNotice::status_url(),
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'hint'   => $this->storage_step_hint( $storage_state ),
+			),
+			array(
+				'check' => 'first_job',
+				'cap'   => Capabilities::MANAGE_JOBS,
+				'done'  => $real_job,
+				'url'   => admin_url( 'post-new.php?post_type=vakanssi_job' ),
+				'label' => __( 'Publish your first job', 'vakanssi' ),
+				'hint'  => __( 'with location, salary, and Google-for-Jobs structured data.', 'vakanssi' ),
+			),
+		);
+
+		$visible = array();
+		foreach ( $items as $item ) {
+			if ( current_user_can( $item['cap'] ) ) {
+				$visible[] = $item;
+			}
+		}
+		$items = array_values( $visible );
+
+		// An empty list reports "all done" so every caller drops the panel: the
+		// alternative is an eternally-incomplete checklist for someone with no
+		// way to complete it.
+		//
+		// A step that does not block (see storage_step_blocks()) stays on the
+		// list while the list is open, but does not hold it open by itself.
+		$all_done = true;
+		foreach ( $items as $item ) {
+			if ( ! $item['done'] && ( ! isset( $item['blocks'] ) || $item['blocks'] ) ) {
+				$all_done = false;
+				break;
+			}
+		}
+
+		return array(
+			'items'    => $items,
+			'all_done' => $all_done,
+			// Kept beside the items rather than read back from the first_job
+			// item, which a user without the jobs capability never receives.
+			'real_job' => $real_job,
+		);
+	}
+
+	/**
+	 * The four Getting-started steps other than storage, done or not. Read by
+	 * the checklist and, once, by the install and upgrade decision below
+	 * ({@see decide_storage_step_exemption()}), which runs outside wp-admin
+	 * too, so it is static and needs no capability.
+	 *
+	 * @return array{wizard: bool, company: bool, careers: bool, first_job: bool}
+	 */
+	public static function setup_progress() {
 		$careers_id = (int) vakanssi_option( OnboardingWizard::CAREERS_OPTION, 0 );
 
 		// A published job that is NOT sample content.
@@ -2793,67 +2863,106 @@ class Admin {
 			)
 		);
 
-		$items = array(
-			array(
-				'check' => 'wizard',
-				'cap'   => Capabilities::MANAGE_SETTINGS,
-				'done'  => (bool) vakanssi_option( 'onboarded' ),
-				'url'   => admin_url( 'admin.php?page=' . OnboardingWizard::SLUG ),
-				'label' => __( 'Run the setup wizard', 'vakanssi' ),
-				'hint'  => __( 'company, sender email, careers page, and sample data.', 'vakanssi' ),
-			),
-			array(
-				'check' => 'company',
-				'cap'   => Capabilities::MANAGE_SETTINGS,
-				'done'  => '' !== (string) vakanssi_setting( 'company_name', '' ),
-				'url'   => admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ),
-				'label' => __( 'Set your company name', 'vakanssi' ),
-				'hint'  => __( 'used in Google-for-Jobs data and candidate emails.', 'vakanssi' ),
-			),
-			array(
-				'check' => 'careers',
-				'cap'   => Capabilities::MANAGE_SETTINGS,
-				'done'  => $careers_id > 0 && 'publish' === get_post_status( $careers_id ),
-				'url'   => admin_url( 'admin.php?page=' . OnboardingWizard::SLUG . '&step=3' ),
-				'label' => __( 'Publish a careers page', 'vakanssi' ),
-				'hint'  => __( 'a public home for your open positions.', 'vakanssi' ),
-			),
-			array(
-				'check' => 'first_job',
-				'cap'   => Capabilities::MANAGE_JOBS,
-				'done'  => array() !== $real_job->posts,
-				'url'   => admin_url( 'post-new.php?post_type=vakanssi_job' ),
-				'label' => __( 'Publish your first job', 'vakanssi' ),
-				'hint'  => __( 'with location, salary, and Google-for-Jobs structured data.', 'vakanssi' ),
-			),
-		);
-
-		$visible = array();
-		foreach ( $items as $item ) {
-			if ( current_user_can( $item['cap'] ) ) {
-				$visible[] = $item;
-			}
-		}
-		$items = array_values( $visible );
-
-		// An empty list reports "all done" so every caller drops the panel: the
-		// alternative is an eternally-incomplete checklist for someone with no
-		// way to complete it.
-		$all_done = true;
-		foreach ( $items as $item ) {
-			if ( ! $item['done'] ) {
-				$all_done = false;
-				break;
-			}
-		}
-
 		return array(
-			'items'    => $items,
-			'all_done' => $all_done,
-			// Kept beside the items rather than read back from the first_job
-			// item, which a user without the jobs capability never receives.
-			'real_job' => array() !== $real_job->posts,
+			'wizard'    => (bool) vakanssi_option( 'onboarded' ),
+			'company'   => '' !== (string) vakanssi_setting( 'company_name', '' ),
+			'careers'   => $careers_id > 0 && 'publish' === get_post_status( $careers_id ),
+			'first_job' => array() !== $real_job->posts,
 		);
+	}
+
+	/**
+	 * Option recording, once per site, whether setup was already complete
+	 * when the Getting-started storage step arrived: 'yes' on a site upgraded
+	 * from a version without the step whose other four steps were all done
+	 * then, 'no' on a fresh install or any other site. Written only by
+	 * {@see decide_storage_step_exemption()}, at install or upgrade time,
+	 * never while a screen renders; missing reads as 'no'.
+	 */
+	const STORAGE_STEP_EXEMPT_OPTION = 'checklist_storage_exempt';
+
+	/**
+	 * Decide, once, whether the storage step may hold this site's checklist
+	 * open. A fresh install never is exempt: its owner may well publish the
+	 * first job from the wizard before opening Hiring HQ, and that is exactly
+	 * when the step matters. An existing site is exempt when its other four
+	 * steps were already done, so a checklist that had gone away does not come
+	 * back after an upgrade; the storage notice and Site Health carry the
+	 * warning there. A decision already recorded is never changed.
+	 *
+	 * Called by Activator::provision() (with $fresh true when the site has no
+	 * install record yet) and on `vakanssi/upgraded`.
+	 *
+	 * @param bool $fresh Whether this is the site's first install.
+	 * @return void
+	 */
+	public static function decide_storage_step_exemption( $fresh = false ) {
+		if ( false !== vakanssi_option( self::STORAGE_STEP_EXEMPT_OPTION ) ) {
+			return;
+		}
+
+		$exempt = false;
+		if ( ! $fresh ) {
+			$exempt = ! in_array( false, self::setup_progress(), true );
+		}
+
+		vakanssi_update_option( self::STORAGE_STEP_EXEMPT_OPTION, $exempt ? 'yes' : 'no' );
+	}
+
+	/**
+	 * The `vakanssi/upgraded` listener for {@see decide_storage_step_exemption()}:
+	 * an upgrade is never a fresh install.
+	 *
+	 * @return void
+	 */
+	public static function decide_storage_step_exemption_on_upgrade() {
+		self::decide_storage_step_exemption( false );
+	}
+
+	/**
+	 * Whether the unprotected storage step keeps the Getting-started
+	 * checklist open on its own.
+	 *
+	 * An unusable storage location always does: candidate files cannot be
+	 * stored, so setup is not done. Otherwise only a measured exposure does:
+	 * "could not confirm" may never resolve on a host that cannot request its
+	 * own URLs, and a checklist that can never finish teaches people to
+	 * ignore it. And not on a site recorded as exempt
+	 * ({@see decide_storage_step_exemption()}). Reads only; never writes.
+	 *
+	 * @param string $state StorageNotice::state() answer.
+	 * @return bool
+	 */
+	private static function storage_step_blocks( $state ) {
+		if ( StorageNotice::STATE_INVALID === $state ) {
+			return true;
+		}
+
+		if ( 'yes' === vakanssi_option( self::STORAGE_STEP_EXEMPT_OPTION, 'no' ) ) {
+			return false;
+		}
+
+		return StorageNotice::STATE_SETUP_EXPOSED === $state || StorageNotice::STATE_LIVE_EXPOSED === $state;
+	}
+
+	/**
+	 * The storage step's hint, in the same state the storage notice shows.
+	 *
+	 * @param string $state StorageNotice::state() answer.
+	 * @return string
+	 */
+	private function storage_step_hint( $state ) {
+		if ( StorageNotice::STATE_INVALID === $state ) {
+			return __( 'candidate files cannot be stored: fix the storage folder setting.', 'vakanssi' );
+		}
+		if ( StorageNotice::STATE_LIVE_EXPOSED === $state ) {
+			return __( 'needed now: CVs can be downloaded directly.', 'vakanssi' );
+		}
+		if ( StorageNotice::STATE_LIVE_UNVERIFIED === $state ) {
+			return __( 'not confirmed: add the server rule, then check again.', 'vakanssi' );
+		}
+
+		return __( 'one server setting, so CVs cannot be downloaded directly.', 'vakanssi' );
 	}
 
 	/**
@@ -2932,9 +3041,10 @@ class Admin {
 	private function render_getting_started_body( array $gs ) {
 		// The first still-incomplete step is spotlighted as the "next action":
 		// a hollow marker with the amber V-person dot and a "Next" badge.
+		// A step that does not hold the list open is not offered as "Next".
 		$next_index = -1;
 		foreach ( $gs['items'] as $i => $item ) {
-			if ( empty( $item['done'] ) ) {
+			if ( empty( $item['done'] ) && ( ! isset( $item['blocks'] ) || $item['blocks'] ) ) {
 				$next_index = $i;
 				break;
 			}
@@ -3307,7 +3417,9 @@ class Admin {
 			}
 		}
 
-		$badge = $gs['all_done']
+		// Every listed step, not all_done: a step that does not hold the Hiring
+		// HQ panel open (see storage_step_blocks()) is still not done.
+		$badge = $done === $total
 			? array(
 				'type' => 'badge',
 				'tone' => 'ok',
@@ -3483,7 +3595,11 @@ class Admin {
 		} elseif ( $storage_ok ) {
 			$storage_desc = __( 'Direct HTTP access is confirmed blocked.', 'vakanssi' );
 		} elseif ( $storage->is_http_exposed() ) {
-			$storage_desc = __( 'Candidate files are reachable over the web. Add the server rule shown under Site Health.', 'vakanssi' );
+			// Before launch nothing is stored to reach, and the storage notice
+			// above says so; this line must not contradict it.
+			$storage_desc = StorageNotice::is_live( StorageNotice::state( $storage ) )
+				? __( 'Candidate files are reachable over the web. Add the server rule below, then check again.', 'vakanssi' )
+				: __( 'The storage folder answers direct web requests. Add the server rule below, then check again.', 'vakanssi' );
 		} else {
 			$storage_desc = __( 'Vakanssi could not confirm whether candidate files are reachable: the site could not request its own URLs, or the folder answered "not found" rather than "forbidden". Add the server rule shown on the plugin\'s screens, then run the check again.', 'vakanssi' );
 		}
@@ -3567,14 +3683,10 @@ class Admin {
 			// Not while the location itself is invalid: the web check is not
 			// run for it, so the button would change nothing. The fix there is
 			// the constant, and the page shows the same message after a reload.
+			// The same actions as the storage notice, which the Getting-started
+			// item and the setup wizard link here.
 			if ( $storage_valid ) {
-				?>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="vakanssi-status-recheck">
-					<input type="hidden" name="action" value="vakanssi_storage_recheck" />
-					<?php wp_nonce_field( 'vakanssi_storage_recheck' ); ?>
-					<?php submit_button( __( 'Check storage again', 'vakanssi' ), 'secondary', 'submit', false ); ?>
-				</form>
-				<?php
+				StorageNotice::render_actions( $storage, false, true );
 			}
 		}
 		foreach ( $previous_notes as $previous_note ) {
@@ -4609,6 +4721,11 @@ class Admin {
 	 * server rule had no way to ask again, and kept seeing a warning that was
 	 * no longer true. Forces the check rather than waiting for the TTL.
 	 *
+	 * Returns to the screen the button was on (the storage notice offers it on
+	 * every Vakanssi screen), with the result kept for that screen to print
+	 * once ({@see StorageNotice::render()}); Tools > Status when the referring
+	 * screen is unknown.
+	 *
 	 * @return void
 	 */
 	public function handle_storage_recheck() {
@@ -4617,19 +4734,56 @@ class Admin {
 			wp_die( esc_html__( 'You are not allowed to run this check.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
-		$this->container->get( 'storage' )->verify_http_protection();
+		$state = $this->container->get( 'storage' )->verify_http_protection();
+		StorageNotice::remember_result( get_current_user_id(), $state );
 
-		wp_safe_redirect(
-			add_query_arg(
-				array(
-					'page'                     => self::MENU_SLUG . '-tools',
-					'tab'                      => 'status',
-					'vakanssi-storage-recheck' => '1',
-				),
-				admin_url( 'admin.php' )
-			)
-		);
+		wp_safe_redirect( $this->storage_action_return_url() );
 		exit;
+	}
+
+	/**
+	 * "Remind me later" on the storage notice before anything is at stake:
+	 * hide it for this user on this site for a week. The notice ignores the
+	 * snooze once a job can take applications or a CV is stored
+	 * ({@see StorageNotice::render()}).
+	 *
+	 * @return void
+	 */
+	public function handle_storage_snooze() {
+		check_admin_referer( StorageNotice::SNOOZE_ACTION );
+		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
+			wp_die( esc_html__( 'You are not allowed to change this notice.', 'vakanssi' ), '', array( 'response' => 403 ) );
+		}
+
+		StorageNotice::snooze( get_current_user_id() );
+
+		wp_safe_redirect( $this->storage_action_return_url() );
+		exit;
+	}
+
+	/**
+	 * Where a storage-notice action returns: the screen its form was posted
+	 * from (wp_get_referer() keeps it to this site), else Tools > Status.
+	 *
+	 * Without the one-shot arguments that screen may carry, so returning to
+	 * it does not replay a message it already showed ("Setup complete",
+	 * "Settings saved", a bulk result): {@see StorageNotice::ONE_SHOT_ARGS}.
+	 *
+	 * @return string
+	 */
+	private function storage_action_return_url() {
+		$referer = wp_get_referer();
+		if ( $referer ) {
+			return remove_query_arg( StorageNotice::ONE_SHOT_ARGS, $referer );
+		}
+
+		return add_query_arg(
+			array(
+				'page' => self::MENU_SLUG . '-tools',
+				'tab'  => 'status',
+			),
+			admin_url( 'admin.php' )
+		);
 	}
 
 	/**

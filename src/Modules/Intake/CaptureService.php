@@ -145,12 +145,18 @@ class CaptureService {
 	 * as the authoritative gate, so the check cannot be skipped by a caller that
 	 * forgets it.
 	 *
-	 * @param int  $job_id Job id.
-	 * @param bool $native Whether the caller is the native, candidate-facing
-	 *                     intake endpoint. Default true (the strict reading).
+	 * @param int  $job_id       Job id.
+	 * @param bool $native       Whether the caller is the native, candidate-facing
+	 *                           intake endpoint. Default true (the strict reading).
+	 * @param bool $has_password Answer as a visitor who has the job's password
+	 *                           would be answered: the password check is passed
+	 *                           and every other check still runs. For the
+	 *                           storage notice, which asks whether ANY visitor
+	 *                           could upload ({@see \Vakanssi\Admin\StorageNotice}).
+	 *                           Default false.
 	 * @return \WP_Error|null Error when closed, null when open.
 	 */
-	public static function job_closed( $job_id, $native = true ) {
+	public static function job_closed( $job_id, $native = true, $has_password = false ) {
 		$job_id = absint( $job_id );
 		$post   = $job_id ? get_post( $job_id ) : null;
 
@@ -171,7 +177,7 @@ class CaptureService {
 		// is hidden until the password cookie is present, and this is the same
 		// predicate, so a forged POST cannot write a candidate the visitor was
 		// not allowed to read about.
-		if ( $native && post_password_required( $post ) ) {
+		if ( $native && ! $has_password && post_password_required( $post ) ) {
 			return new \WP_Error( 'vakanssi_job_password', __( 'This position is no longer accepting applications.', 'vakanssi' ) );
 		}
 

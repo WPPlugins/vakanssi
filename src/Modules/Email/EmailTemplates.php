@@ -318,21 +318,27 @@ class EmailTemplates {
 	/**
 	 * The save-time warning for a template that uses tags nothing fills.
 	 *
-	 * @param string             $label Template name as the screen shows it.
+	 * Escaped here: both callers hand it to add_settings_error(), and core's
+	 * settings_errors() prints a message as HTML, while a custom automation
+	 * template's name is typed by an admin.
+	 *
+	 * @param string             $label Template name as the screen shows it, plain text.
 	 * @param array<int, string> $tags  {@see unknown_tags()}.
-	 * @return string
+	 * @return string HTML-escaped text.
 	 */
 	public static function unknown_tags_warning( $label, array $tags ) {
-		return sprintf(
-			/* translators: 1: email template name, e.g. "Rejection", 2: comma-separated merge tags, e.g. "{salary}, {bonus}". */
-			_n(
-				'Saved. The %1$s email uses %2$s, which is not a Vakanssi merge tag. Unless another plugin fills it, it is left out when the email is sent.',
-				'Saved. The %1$s email uses %2$s, which are not Vakanssi merge tags. Unless another plugin fills them, they are left out when the email is sent.',
-				count( $tags ),
-				'vakanssi'
-			),
-			$label,
-			implode( ', ', $tags )
+		return esc_html(
+			sprintf(
+				/* translators: 1: email template name, e.g. "Rejection", 2: comma-separated merge tags, e.g. "{salary}, {bonus}". */
+				_n(
+					'Saved. The %1$s email uses %2$s, which is not a Vakanssi merge tag. Unless another plugin fills it, it is left out when the email is sent.',
+					'Saved. The %1$s email uses %2$s, which are not Vakanssi merge tags. Unless another plugin fills them, they are left out when the email is sent.',
+					count( $tags ),
+					'vakanssi'
+				),
+				$label,
+				implode( ', ', $tags )
+			)
 		);
 	}
 

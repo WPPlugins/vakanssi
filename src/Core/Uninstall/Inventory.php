@@ -73,6 +73,9 @@ final class Inventory {
 			'vakanssi_rewrite_modules',
 			'vakanssi_sample_content',
 			'vakanssi_sample_hidden_on_upgrade',
+			// Whether setup was already complete when the Getting-started
+			// storage step arrived (Admin::STORAGE_STEP_EXEMPT_OPTION).
+			'vakanssi_checklist_storage_exempt',
 
 			// Protected storage. `vakanssi_storage_dir` is no longer written;
 			// builds before 0.37.10 recorded the folder there, so it is still
@@ -185,6 +188,7 @@ final class Inventory {
 			'vakanssi_import_notice_dismissed',
 			'vakanssi_import_notice_snoozed_until',
 			'vakanssi_dismissed_setting_notices',
+			'vakanssi_storage_notice_snoozed',
 		);
 	}
 

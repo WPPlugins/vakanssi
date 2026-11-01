@@ -153,6 +153,11 @@ final class Plugin {
 		// folder or rules; check again on the next owner, cron or CLI request.
 		add_action( 'vakanssi/upgraded', array( new ProtectedStorage(), 'forget_verification' ) );
 
+		// Whether the Getting-started storage step may hold this site's
+		// checklist open is decided once, here or at install, never while a
+		// screen renders.
+		add_action( 'vakanssi/upgraded', array( \Vakanssi\Admin\Admin::class, 'decide_storage_step_exemption_on_upgrade' ) );
+
 		// Admin shell only in wp-admin.
 		if ( is_admin() ) {
 			$this->get( 'admin' )->register();

@@ -309,7 +309,22 @@ final class SiteHealth {
 		// measure it". The first is a confirmed exposure of candidate PII and
 		// stays critical; the second is a check that did not run, which is
 		// serious enough to surface but is not evidence of a leak.
-		if ( $storage->is_http_exposed() ) {
+		//
+		// Critical only once something is at stake, the same state the
+		// storage notice shows (StorageNotice::state()): before any job takes
+		// applications and before any CV is stored nothing can leak yet, and
+		// the finding is a setup step.
+		$state = StorageNotice::state( $storage );
+		if ( StorageNotice::STATE_SETUP_EXPOSED === $state ) {
+			return $this->result(
+				'vakanssi_storage',
+				__( 'Finish one server setting before Vakanssi accepts applications', 'vakanssi' ),
+				'recommended',
+				esc_html__( 'Your web server hands out files from the folder where Vakanssi will keep applicants\' CVs. Nothing is exposed yet, because no job takes applications and no CV is stored. Add the generated server rule before you publish your first job.', 'vakanssi' )
+			);
+		}
+
+		if ( StorageNotice::STATE_LIVE_EXPOSED === $state ) {
 			return $this->result(
 				'vakanssi_storage',
 				__( 'Vakanssi candidate files can be downloaded directly', 'vakanssi' ),

@@ -116,7 +116,7 @@ final class AddApplicationPage {
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-phone"><?php esc_html_e( 'Phone', 'vakanssi' ); ?></label></th>
-							<td><input type="tel" id="vak-add-phone" name="phone" class="regular-text" /></td>
+							<td><input type="tel" id="vak-add-phone" name="phone" class="regular-text" dir="ltr" /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-country"><?php esc_html_e( 'Country', 'vakanssi' ); ?></label></th>

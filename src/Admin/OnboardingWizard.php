@@ -3110,12 +3110,25 @@ final class OnboardingWizard {
 		$imported   = $this->finished_imports();
 		$onboarded  = (bool) vakanssi_option( 'onboarded' );
 		$listing    = $has_page ? '' : $this->jobs_listing_url();
+		$storage    = vakanssi()->get( 'storage' );
+		// One answer for the headline and the receipt row below, the same one
+		// the storage notice shows on the other screens (it does not render
+		// on this one).
+		$storage_state = StorageNotice::state( $storage );
 		?>
 		<?php if ( $onboarded ) : ?>
 			<svg class="hp-done-mark" viewBox="0 0 43 48" aria-hidden="true" focusable="false"><circle fill="#f59e0b" cx="21.4" cy="8.1" r="8.1"/><path fill="none" stroke="#0d9488" stroke-linecap="round" stroke-linejoin="round" stroke-width="10.3" d="M5.1 24.4l16.2 18.4 16.2-18.4"/></svg>
 			<h1>
 				<?php
-				if ( '' !== $company ) {
+				if ( StorageNotice::STATE_LIVE_EXPOSED === $storage_state ) {
+					esc_html_e( 'Setup is almost done. Fix one server setting now: candidate files are not protected.', 'vakanssi' );
+				} elseif ( StorageNotice::STATE_LIVE_UNVERIFIED === $storage_state ) {
+					esc_html_e( 'Setup is almost done. Fix one server setting now: candidate files are not confirmed protected.', 'vakanssi' );
+				} elseif ( StorageNotice::STATE_INVALID === $storage_state ) {
+					esc_html_e( 'Setup is almost done. Candidate files cannot be stored yet: fix the storage folder setting.', 'vakanssi' );
+				} elseif ( StorageNotice::STATE_PROTECTED !== $storage_state ) {
+					esc_html_e( 'Setup is almost done. One server setting is left before you take applications.', 'vakanssi' );
+				} elseif ( '' !== $company ) {
 					/* translators: %s: company name. */
 					printf( esc_html__( 'Setup is done. %s can take applications.', 'vakanssi' ), esc_html( $company ) );
 				} else {
@@ -3247,6 +3260,48 @@ final class OnboardingWizard {
 			'action' => '' !== $sample_job ? __( 'View', 'vakanssi' ) : __( 'Change', 'vakanssi' ),
 			'blank'  => '' !== $sample_job,
 		);
+
+		// The Getting-started item of the same name, in the same state
+		// ({@see StorageNotice::state()}): the receipt is the one place the
+		// wizard shows setup status, and the storage notice does not render on
+		// this screen. The import step can store CVs and publish jobs, so the
+		// live states are reachable here.
+		if ( StorageNotice::STATE_INVALID === $storage_state ) {
+			$rows[] = array(
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'Vakanssi cannot store candidate files', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html( $storage->invalid_location_message() ) . '</span>',
+				'link'   => StorageNotice::status_url(),
+				'action' => __( 'Fix it', 'vakanssi' ),
+			);
+		} elseif ( StorageNotice::STATE_PROTECTED === $storage_state ) {
+			$rows[] = array(
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'Done', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'CVs cannot be downloaded directly from your server.', 'vakanssi' ) . '</span>',
+				'link'   => StorageNotice::status_url(),
+				'action' => __( 'View', 'vakanssi' ),
+			);
+		} elseif ( StorageNotice::STATE_LIVE_EXPOSED === $storage_state ) {
+			$rows[] = array(
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'CVs can be downloaded directly right now', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'Add the server rule now: this site takes applications or already holds CVs.', 'vakanssi' ) . '</span>',
+				'link'   => StorageNotice::status_url(),
+				'action' => __( 'Fix it', 'vakanssi' ),
+			);
+		} elseif ( StorageNotice::STATE_LIVE_UNVERIFIED === $storage_state ) {
+			$rows[] = array(
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'Not confirmed protected', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'Vakanssi could not confirm that CVs are blocked from direct download. Add the server rule, then check again.', 'vakanssi' ) . '</span>',
+				'link'   => StorageNotice::status_url(),
+				'action' => __( 'Fix it', 'vakanssi' ),
+			);
+		} else {
+			$rows[] = array(
+				'label'  => __( 'Protect candidate files', 'vakanssi' ),
+				'value'  => '<span class="hp-ledger-val">' . esc_html__( 'One server setting to finish', 'vakanssi' ) . '</span><span class="hp-ledger-sub">' . esc_html__( 'Add a server rule before your first job takes applications, so CVs cannot be downloaded directly.', 'vakanssi' ) . '</span>',
+				'link'   => StorageNotice::status_url(),
+				'action' => __( 'Fix it', 'vakanssi' ),
+			);
+		}
 
 		foreach ( $imported as $line ) {
 			$rows[] = array(

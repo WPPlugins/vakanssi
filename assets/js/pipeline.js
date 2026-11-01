@@ -401,6 +401,9 @@
 				el( 'input', {
 					id: id,
 					type: type || 'text',
+					// A phone number is an LTR run (its "+" leads), as the
+					// apply form and Add application print it.
+					dir: 'tel' === type ? 'ltr' : undefined,
 					value: props.form[ key ],
 					onChange: function ( e ) { props.onChange( key, e.target.value ); },
 				} ),
@@ -888,7 +891,7 @@
 					// optimistically when the drawer opens, which left the client
 					// dot cleared even if this request then failed.
 					if ( props.onViewed ) {
-						props.onViewed( props.id );
+						props.onViewed( props.id, payload );
 					}
 				} )
 				.catch( function () {
@@ -2028,8 +2031,8 @@
 		var days = Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
 		if ( days <= 0 ) { return __( 'today', 'vakanssi' ); }
 		if ( days > 30 ) { return pageLocaleDate( d ); }
-		/* translators: %d: days since the application arrived. */
-		return sprintf( __( '%dd ago', 'vakanssi' ), days );
+		/* translators: %d: days since the application arrived, short ("3d ago"). */
+		return sprintf( _n( '%dd ago', '%dd ago', days, 'vakanssi' ), days );
 	}
 
 	/**
@@ -3642,9 +3645,49 @@
 		Array.prototype.forEach.call( links, function ( a ) {
 			var m = ( a.getAttribute( 'href' ) || '' ).match( /[?&]open=(\d+)/ );
 			if ( ! m ) { return; }
-			out.push( { id: parseInt( m[ 1 ], 10 ), name: a.textContent.trim() } );
+			// PHP's "(no name)" placeholder reads as no name, as the click
+			// and deep-link paths read it, so a step onto an unnamed
+			// candidate gets the generic labels rather than the placeholder.
+			var name = listLinkName( a );
+			out.push( { id: parseInt( m[ 1 ], 10 ), name: name !== __( '(no name)', 'vakanssi' ) ? name : '' } );
 		} );
 		return out;
+	}
+
+	/**
+	 * The candidate's name for an `open=` link, as its row shows it: the row's
+	 * Candidate cell (`.column-candidate strong`, which both list tables
+	 * render), else the link's own text. In the flat list the link IS that
+	 * name; in the person grouping it is a job chip ("Senior PHP Engineer" +
+	 * stage), which named the drawer and the stepper after the job.
+	 *
+	 * @param {Element} link An `open=` link inside a list row.
+	 * @return {string} The name as printed, "(no name)" included.
+	 */
+	function listLinkName( link ) {
+		var row = link.closest( 'tr' );
+		var cell = row ? row.querySelector( '.column-candidate strong' ) : null;
+		return ( cell ? cell.textContent : link.textContent ).trim();
+	}
+
+	/**
+	 * The candidate's name as the row on screen shows it, for a drawer opened
+	 * without a click (the `?open=` deep link), read as listLinkName() reads
+	 * it. PHP's "(no name)" placeholder reads as no name, as the click path
+	 * does.
+	 *
+	 * @param {number} appId Application id.
+	 * @return {string} The name, or '' when the row is not on this page.
+	 */
+	function listRowName( appId ) {
+		var links = document.querySelectorAll( '.wp-list-table tbody a[href*="open="]' );
+		for ( var i = 0; i < links.length; i++ ) {
+			var m = ( links[ i ].getAttribute( 'href' ) || '' ).match( /[?&]open=(\d+)/ );
+			if ( ! m || parseInt( m[ 1 ], 10 ) !== appId ) { continue; }
+			var text = listLinkName( links[ i ] );
+			return text && text !== __( '(no name)', 'vakanssi' ) ? text : '';
+		}
+		return '';
 	}
 
 	/**
@@ -3700,6 +3743,15 @@
 		function listStatusOf( id, fallback ) {
 			return listStatusRef.current[ id ] || fallback;
 		}
+		// The name each drawer move was made with, for the same retry: the
+		// drawer is closed by then, and its prompt names the candidate the
+		// way the board's does.
+		var listNameRef = useRef( {} );
+		function rememberListName( id, name ) {
+			if ( id && name ) {
+				listNameRef.current[ id ] = name;
+			}
+		}
 		var openItem = openState[ 0 ];
 		var setOpenItemState = openState[ 1 ];
 
@@ -3709,9 +3761,12 @@
 		// Board uses (see its drawerIdRef) — every setOpenItem() call below
 		// routes through this wrapper so the ref can never drift out of sync.
 		var openIdRef = useRef( 0 );
+		// Same, for its name: read by onViewed, which can land after a rename.
+		var openNameRef = useRef( '' );
 
 		function setOpenItem( next ) {
 			openIdRef.current = next ? next.id : 0;
+			openNameRef.current = next ? next.name : '';
 			setOpenItemState( next );
 		}
 
@@ -3800,7 +3855,7 @@
 					message: __( 'Could not move that candidate.', 'vakanssi' ),
 					// The freshest status this host knows (listStatusRef, fed by
 					// the drawer), else the one the failed move was decided on.
-					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { moveFlow.requestMove( appId, stageId, prevStageId, undefined, undefined, listStatusOf( appId, status ) ); } } ],
+					actions: [ { label: __( 'Try again', 'vakanssi' ), onClick: function () { moveFlow.requestMove( appId, stageId, prevStageId, listNameRef.current[ appId ], undefined, listStatusOf( appId, status ) ); } } ],
 				} );
 			},
 		} );
@@ -3823,7 +3878,10 @@
 				stripOpenParam();
 			}
 			if ( deepLink ) {
-				setOpenItem( { id: parseInt( deepLink[ 1 ], 10 ), name: '' } );
+				// Named from the row, so the stage-move prompt and its "Try
+				// again" name the candidate as a click-opened drawer's do.
+				var linkedId = parseInt( deepLink[ 1 ], 10 );
+				setOpenItem( { id: linkedId, name: listRowName( linkedId ) } );
 				// D3: the row's "new" mark clears from the drawer's onViewed
 				// callback (fired only after its GET confirms the server marked
 				// it viewed) — not optimistically here at open-time.
@@ -3862,7 +3920,7 @@
 				// that the same as "no name" so the drawer falls back to the
 				// same generic title Board/Profile use elsewhere, instead of
 				// literally showing "(no name)".
-				var linkText = link.textContent.trim();
+				var linkText = listLinkName( link );
 				var name = linkText && linkText !== __( '(no name)', 'vakanssi' ) ? linkText : '';
 				setOpenItem( { id: parseInt( idMatch[ 1 ], 10 ), name: name } );
 				// D3: see the deep-link branch above — cleared from onViewed, not here.
@@ -3899,6 +3957,7 @@
 					closesOnMove: true,
 					onMove: function ( appId, stageId, prevStageId, status ) {
 						rememberListStatus( appId, status );
+						rememberListName( appId, openItem.name );
 						moveFlow.requestMove( appId, stageId, prevStageId, openItem.name, undefined, status );
 						// The List drawer keeps its close-on-move behavior — the shared
 						// stage button no longer closes, so close it here. (The board
@@ -3926,7 +3985,16 @@
 					// GET confirms the server marked it viewed (ViewTracker) —
 					// mirrors the Board's markViewed, patching the row DOM since
 					// this host has no client-side row state to update instead.
-					onViewed: function ( id ) { patchListRowViewed( id ); },
+					onViewed: function ( id, payload ) {
+						patchListRowViewed( id );
+						// A drawer opened with no name (a deep link to a row not
+						// on this page) takes the one its own GET loaded, so the
+						// stage-move prompt and "Try again" name the candidate.
+						var fetched = payload && payload.application ? payload.application.candidate_name || '' : '';
+						if ( fetched && openIdRef.current === id && ! openNameRef.current ) {
+							setOpenItem( { id: id, name: fetched } );
+						}
+					},
 						onOpenRelated: function ( id ) {
 							// Same person's other application, opened in place over
 							// the list; keep the person's name as the drawer title.
@@ -3938,6 +4006,13 @@
 							return;
 						}
 						patchListNameEmail( payload.application.id, payload.application.candidate_name, payload.application.email );
+						// The open drawer's name feeds the stage-move prompt and
+						// its "Try again"; after a rename they must use the new
+						// one. Only for the application still open (the save can
+						// land after a step to another).
+						if ( openIdRef.current && Number( payload.application.id ) === openIdRef.current ) {
+							setOpenItem( { id: openIdRef.current, name: payload.application.candidate_name || '' } );
+						}
 					},
 					// A stale-move conflict banner, but only if it's for THIS open
 					// app (belt-and-suspenders: handleMoveConflict already gates on

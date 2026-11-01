@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.3
+Stable tag: 1.3.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,11 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.4 =
+* Changed: the CV storage warning matches the risk. On a new site, before any job takes applications or any CV is stored, it is a setup step you can postpone; once a job is live or a CV exists, it cannot be dismissed (red when the folder is open to the web) and stays until the server rule is in place. It offers the rule to copy, a note to send your host and a Check again button, the setup checklist and Site Health show the same state, and the job editor warns you when you publish.
+* Fixed: on a phone, a long job title in the Applications job filter no longer makes the page scroll sideways.
+* Fixed: the List view names the candidate in its prompts after a direct link, a rename, or in the People grouping, and phone fields read left to right in Hebrew.
+
 = 1.3.3 =
 * Fixed: the Cloudflare Turnstile check loads wherever the apply form is shown, including the apply-form shortcode, and a check that fails or cannot run says so next to the button instead of failing quietly.
 * Fixed: emails no longer show an unknown merge tag such as {salary}: saved templates leave it out and warn you on save, an empty tag leaves no gap, and a "Phone:" line with no phone is left out.
@@ -235,11 +240,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 = 1.3.2 =
 * Fixed: a phone number or source longer than 64 characters now gets a clear message naming the field and the limit, in the drawer and on Add application, instead of a general save error. Imports leave such a phone number out and note it in the import log.
-
-= 1.3.1 =
-* Fixed: duplicating a job keeps backslashes in its title, description and job details, and importing from WP Job Manager keeps a backslash in the company name.
-* Fixed: the setup wizard keeps every backslash on a careers page it connects or creates. Connecting an existing page no longer removes embeds, scripts or attributes it holds when your account cannot post unfiltered HTML, for example a site admin on multisite.
-* Fixed: the setup wizard checks page permissions. Adding the jobs list to a page needs permission to edit that page, and creating or restoring the careers page needs permission to publish pages. When it refuses, the step says why.
-* Fixed: with **Page layout** set to "My theme's template", the setup wizard, the WordPress 6.7 notice and Site Health no longer promise the Vakanssi job layout.
-* Fixed: a theme or plugin that renders a job page early, while WordPress is still choosing the template, no longer takes the job details, the apply form, a refused application's reason or an expired job's closed notice away from the page that follows.
 
