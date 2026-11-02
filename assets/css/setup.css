@@ -579,8 +579,10 @@
 	color: var(--hp-muted);
 }
 
-/* Careers page row: whether visitors can reach the page, and the one fix. */
-.hp-reach a {
+/* Careers page row: whether visitors can reach the page, the one fix, and
+   when the checks ran. */
+.hp-reach a,
+.hp-checked a {
 	color: var(--hp-accent);
 }
 

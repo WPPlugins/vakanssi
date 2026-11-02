@@ -140,7 +140,8 @@ final class AddApplicationPage {
 						<tr>
 							<th scope="row"><label for="vak-add-source"><?php esc_html_e( 'Source', 'vakanssi' ); ?></label></th>
 							<td>
-								<input type="text" id="vak-add-source" name="source" class="regular-text" value="manual" />
+								<?php // The name, not the stored key; handle() maps a name back to its key. ?>
+								<input type="text" id="vak-add-source" name="source" class="regular-text" value="<?php echo esc_attr( ApplicationShape::source_field( 'manual' ) ); ?>" />
 								<p class="description"><?php esc_html_e( 'Where this candidate came from (e.g. referral, email, LinkedIn).', 'vakanssi' ); ?></p>
 							</td>
 						</tr>
@@ -166,7 +167,10 @@ final class AddApplicationPage {
 		check_admin_referer( self::ACTION );
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verified above.
-		$source = isset( $_POST['source'] ) ? sanitize_text_field( wp_unslash( $_POST['source'] ) ) : '';
+		// The field shows a source by name, so a known name (the untouched
+		// "Added manually" included) is stored as its key, exactly as the
+		// drawer's Edit details does; anything else as typed.
+		$source = isset( $_POST['source'] ) ? ApplicationShape::source_from_input( sanitize_text_field( wp_unslash( $_POST['source'] ) ), 'manual' ) : '';
 
 		// The email is read twice, through each of WordPress's two sanitisers,
 		// and kept only when they agree. sanitize_email() strips invalid bytes

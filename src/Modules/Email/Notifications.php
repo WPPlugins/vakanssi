@@ -230,7 +230,10 @@ class Notifications {
 
 	/**
 	 * The name a person reads for a stored `source` value ("Careers page" for
-	 * `native`), in the site's language.
+	 * `native`), in the site's language. One application's own source, so it
+	 * reads as the drawer shows it ({@see ApplicationShape::source_field()}):
+	 * free text exactly as stored, never de-slugged. `{source}` reaches the
+	 * team only; candidate emails leave it blank (EmailTemplates::STAFF_ONLY_TAGS).
 	 *
 	 * This context is built before the send, outside the locale switch that
 	 * Mailer::send() puts around rendering, and a resend runs in wp-admin, in
@@ -244,7 +247,7 @@ class Notifications {
 	private static function source_name( $source ) {
 		return (string) Mailer::in_site_locale(
 			static function () use ( $source ) {
-				return ApplicationShape::source_label( $source );
+				return ApplicationShape::source_field( $source );
 			}
 		);
 	}

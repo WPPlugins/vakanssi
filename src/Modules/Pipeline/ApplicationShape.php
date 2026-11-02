@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Pipeline;
 use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Monogram;
 use Vakanssi\Support\PlainText;
+use Vakanssi\Support\SiteLanguage;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -33,7 +34,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  *    false-defaulted, since the query never actually checked them.
  *
  * Needs no database (only `Monogram`, itself WP-free, and `__()` for the
- * source names) so it stays unit-testable without one.
+ * source names; source_from_input() also reads the site language's
+ * catalogue when the request is in another language) so it stays
+ * unit-testable without one.
  */
 final class ApplicationShape {
 
@@ -246,6 +249,53 @@ final class ApplicationShape {
 	}
 
 	/**
+	 * Every name each known source goes by: its name in the admin's language
+	 * ({@see source_labels()}), in English, and in the site's language when
+	 * the request is in another one. The names a typed source is matched
+	 * against, by {@see source_from_input()} and by any list that merges
+	 * sources by meaning.
+	 *
+	 * @return array<string, array<int, string>> Key => its names, admin's language first.
+	 */
+	public static function source_names() {
+		$english = self::source_names_english();
+		$site    = self::source_names_in_site_language();
+
+		$out = array();
+		foreach ( self::source_labels() as $key => $label ) {
+			$names = array( (string) $label );
+			foreach ( array( $english, $site ) as $more ) {
+				if ( isset( $more[ $key ] ) && ! in_array( $more[ $key ], $names, true ) ) {
+					$names[] = (string) $more[ $key ];
+				}
+			}
+			$out[ $key ] = $names;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The known source names in the site's language, when the request is in
+	 * another one; empty otherwise (source_labels() already holds them).
+	 *
+	 * So an admin who uses English on a Hebrew site, typing the Hebrew name a
+	 * colleague sees, means that source too. Read from the site language's
+	 * catalogue without switching the request's locale
+	 * ({@see SiteLanguage::translate()}).
+	 *
+	 * @return array<string, string>
+	 */
+	private static function source_names_in_site_language() {
+		$site = get_locale();
+		if ( determine_locale() === $site ) {
+			return array();
+		}
+
+		return SiteLanguage::translate( self::source_names_english(), $site );
+	}
+
+	/**
 	 * What the drawer's Edit details Source input shows for a stored value.
 	 *
 	 * A known key ({@see source_labels()}, matched ignoring case and
@@ -272,8 +322,9 @@ final class ApplicationShape {
 	 * A known key is shown by its name, so a client that posts the field back
 	 * unchanged posts the name; that name keeps the stored key, and so does
 	 * any other key with the same name (`careers_page` and `native` both read
-	 * "Careers page"). A name of another known source, translated or in
-	 * English, stores that source's key, the first one with the name. Names
+	 * "Careers page"). A name of another known source, in the admin's
+	 * language, in the site's language or in English, stores that source's
+	 * key, the first one with the name. Names
 	 * are matched ignoring case and surrounding spaces, so any text that reads
 	 * as a known name becomes its key, including old free text such as
 	 * "Careers page" edited to "careers page". Everything else is stored
@@ -294,15 +345,11 @@ final class ApplicationShape {
 		}
 
 		$labels      = self::source_labels();
-		$english     = self::source_names_english();
 		$current_key = strtolower( trim( $current ) );
 
-		foreach ( $labels as $key => $label ) {
-			$names = array( strtolower( $label ) );
-			if ( isset( $english[ $key ] ) ) {
-				$names[] = strtolower( $english[ $key ] );
-			}
-			if ( ! in_array( $folded, $names, true ) ) {
+		foreach ( self::source_names() as $key => $names ) {
+			$label = $labels[ $key ];
+			if ( ! in_array( $folded, array_map( 'strtolower', $names ), true ) ) {
 				continue;
 			}
 

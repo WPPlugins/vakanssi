@@ -133,11 +133,21 @@ final class OnboardingWizard {
 	);
 
 	/**
-	 * Transient caching the careers-page render verification (60s, so the
-	 * done step shows the verdict the final POST just cached instead of
-	 * checking again).
+	 * Transient holding the careers-page render verification, with the time
+	 * it ran, so the done step shows the verdict the final POST stored instead
+	 * of checking again. No expiry: cleared by the saves that can change what
+	 * the careers page renders ({@see CareersPageReach::register_invalidation()}),
+	 * by the wizard's careers-page save and by every import batch
+	 * (ImportRunner). It expired after a minute until 1.3.6, so the receipt
+	 * then said the page had never been checked.
 	 */
 	const VERIFY_TRANSIENT = 'vakanssi_careers_verify';
+
+	/**
+	 * Seconds a stored verdict is reused by {@see verify_careers_page()}
+	 * without $force. An older one is still shown, with its time.
+	 */
+	const VERIFY_FRESH_FOR = MINUTE_IN_SECONDS;
 
 	/**
 	 * Nonce action carried by the redirect after an import batch on step 4.
@@ -1444,8 +1454,9 @@ final class OnboardingWizard {
 	 * and aggressive caches all fail silently otherwise. The rendered output
 	 * carries a `data-vakanssi-jobs="N"` marker (see Shortcodes::render_jobs).
 	 *
-	 * @param bool $force Skip the 60-second result cache.
-	 * @return array{status: string, count: int, page: int} status is one of
+	 * @param bool $force Check even when the stored verdict is under
+	 *                    {@see self::VERIFY_FRESH_FOR} seconds old.
+	 * @return array{status: string, count: int, page: int, checked?: int} status is one of
 	 *               'none' (no published careers page), 'ok', 'missing'
 	 *               (page renders, marker absent), 'unreachable' (loopback
 	 *               failed — NOT proof of a broken page). An 'unreachable'
@@ -1454,7 +1465,8 @@ final class OnboardingWizard {
 	 */
 	public function verify_careers_page( $force = false ) {
 		$verdict = $this->careers_verdict();
-		if ( 'none' === $verdict['status'] || ( ! $force && 'unchecked' !== $verdict['status'] ) ) {
+		$fresh   = isset( $verdict['checked'] ) && (int) $verdict['checked'] > time() - self::VERIFY_FRESH_FOR;
+		if ( 'none' === $verdict['status'] || ( ! $force && 'unchecked' !== $verdict['status'] && $fresh ) ) {
 			return $verdict;
 		}
 		$page_id = (int) $verdict['page'];
@@ -1488,7 +1500,11 @@ final class OnboardingWizard {
 			);
 		}
 
-		set_transient( self::VERIFY_TRANSIENT, $result, MINUTE_IN_SECONDS );
+		$result['checked'] = time();
+		// Deleted first: set_transient() with no expiry keeps an existing
+		// timeout row (1.3.5 and earlier stored this for a minute).
+		delete_transient( self::VERIFY_TRANSIENT );
+		set_transient( self::VERIFY_TRANSIENT, $result );
 
 		return $result;
 	}
@@ -1524,10 +1540,11 @@ final class OnboardingWizard {
 	 * from the final POST before it redirects to the done step, and from the
 	 * done step's nonce-checked check link.
 	 *
-	 * @return array{status: string, count: int, page: int} status is 'none'
-	 *               (no published careers page), 'unchecked' (no verdict is
-	 *               cached for the connected page; the cache lasts a
-	 *               minute), or a cached 'ok', 'missing' or 'unreachable'.
+	 * @return array{status: string, count: int, page: int, checked?: int}
+	 *               status is 'none' (no published careers page), 'unchecked'
+	 *               (no verdict is stored for the connected page), or a
+	 *               stored 'ok', 'missing' or 'unreachable' with `checked`,
+	 *               the Unix time it was measured.
 	 */
 	public function careers_verdict() {
 		$page_id = (int) vakanssi_option( self::CAREERS_OPTION, 0 );
@@ -1592,9 +1609,8 @@ final class OnboardingWizard {
 	 *
 	 * Only handle() calls this, after its nonce and capability checks. On the
 	 * way to the done step it runs the careers-page check and the home-page
-	 * link check first (loopback requests, reused from their minute-long
-	 * caches when fresh), because the done step itself only reads the cached
-	 * verdicts.
+	 * link check first (loopback requests; a result from the last minute is
+	 * reused), because the done step itself only reads the stored verdicts.
 	 *
 	 * @param int                   $step Step number.
 	 * @param array<string, string> $args Extra query args (e.g. error code).
@@ -3004,10 +3020,17 @@ final class OnboardingWizard {
 	 * header location, and only to a user who may edit menus. It is a form of
 	 * its own (the receipt sits outside the step form).
 	 *
-	 * @param int $careers Careers page id.
+	 * Both results are kept until one of the saves
+	 * {@see CareersPageReach::register_invalidation()} lists clears them, so
+	 * when both were measured the row ends with when (the older of the two
+	 * times), and a "Check again" link when the row has no other. With either
+	 * one not measured, the screen already says so and the row shows no time.
+	 *
+	 * @param int                  $careers Careers page id.
+	 * @param array<string, mixed> $verify  The careers-page verdict the row shows.
 	 * @return void
 	 */
-	private function render_careers_reach( $careers ) {
+	private function render_careers_reach( $careers, array $verify ) {
 		$reach     = CareersPageReach::check( $careers );
 		$can_menus = current_user_can( 'edit_theme_options' );
 		$classic   = ! ( function_exists( 'wp_is_block_theme' ) && wp_is_block_theme() );
@@ -3078,6 +3101,24 @@ final class OnboardingWizard {
 			esc_attr( $reach['state'] ),
 			wp_kses( $line, array( 'a' => array( 'href' => true ) ) )
 		);
+
+		// Every result the row shows must be a measured one with its time;
+		// "It is your home page" is read live, not measured.
+		$times = array( isset( $verify['checked'] ) ? (int) $verify['checked'] : 0 );
+		if ( 'front' !== $reach['via'] ) {
+			$times[] = (int) $reach['checked'];
+		}
+		if ( 0 < min( $times ) ) {
+			/* translators: %s: date and time the checks ran. */
+			$checked = sprintf( esc_html__( 'Last checked %s.', 'vakanssi' ), esc_html( wp_date( vakanssi_datetime_format(), min( $times ) ) ) );
+			if ( CareersPageReach::UNREACHABLE !== $reach['state'] ) { // That line has its own "Try again".
+				$checked .= ' ' . $link( $this->recheck_url(), __( 'Check again', 'vakanssi' ) );
+			}
+			printf(
+				'<span class="hp-ledger-sub hp-checked">%s</span>',
+				wp_kses( $checked, array( 'a' => array( 'href' => true ) ) )
+			);
+		}
 
 		if ( $button ) {
 			?>
@@ -3194,11 +3235,10 @@ final class OnboardingWizard {
 			$value = '<span class="hp-url">' . $this->url_pill( (string) get_permalink( $careers ), '' ) . '</span>';
 			$sub   = '';
 			if ( 'ok' === $verify['status'] ) {
+				// No count: the verdict is kept until a listed save clears it,
+				// and the number of open roles changes with every job published.
 				$value .= '<span class="hp-pill-ok">' . esc_html__( 'Verified', 'vakanssi' ) . '</span>';
-				$sub    = 0 < $verify['count']
-					/* translators: %s: number of open roles the list counts (every page of it). */
-					? sprintf( esc_html( _n( 'The jobs list renders and counts %s open role.', 'The jobs list renders and counts %s open roles.', $verify['count'], 'vakanssi' ) ), esc_html( number_format_i18n( $verify['count'] ) ) )
-					: esc_html__( 'The jobs list renders and fills in as you publish roles.', 'vakanssi' );
+				$sub    = esc_html__( 'The jobs list renders and fills in as you publish roles.', 'vakanssi' );
 			}
 			$rows[] = array(
 				'label'  => __( 'Careers page', 'vakanssi' ),
@@ -3339,7 +3379,7 @@ final class OnboardingWizard {
 						<?php
 						echo wp_kses_post( $row['value'] );
 						if ( ! empty( $row['reach'] ) ) {
-							$this->render_careers_reach( $careers );
+							$this->render_careers_reach( $careers, $verify );
 						}
 						?>
 					</dd>

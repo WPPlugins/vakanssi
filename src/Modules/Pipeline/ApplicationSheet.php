@@ -153,7 +153,9 @@ final class ApplicationSheet {
 			__( 'Stage', 'vakanssi' )    => $stage ? (string) $stage['name'] : '—',
 			__( 'Status', 'vakanssi' )   => ApplicationShape::status_label( (string) $application['status'] ),
 			_x( 'Applied', 'date the candidate applied', 'vakanssi' ) => (string) $applied,
-			__( 'Source', 'vakanssi' )   => '' !== (string) $application['source'] ? ApplicationShape::source_label( (string) $application['source'] ) : '—',
+			// As the drawer that prints this sheet shows it (source_field()):
+			// a known source by name, anything else exactly as stored.
+			__( 'Source', 'vakanssi' )   => '' !== (string) $application['source'] ? ApplicationShape::source_field( (string) $application['source'] ) : '—',
 			__( 'Email', 'vakanssi' )    => $candidate && $candidate['email'] ? (string) $candidate['email'] : '—',
 			__( 'Phone', 'vakanssi' )    => $candidate && $candidate['phone'] ? (string) $candidate['phone'] : '—',
 		);

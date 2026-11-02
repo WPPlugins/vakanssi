@@ -31,7 +31,18 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Like the careers-page check, the loopback runs only from the wizard's final
  * POST, the Finish screen's nonce-checked check link, and the "Add to menu"
- * POST; a plain GET of the Finish screen only reads the cached result.
+ * POST; a plain GET of the Finish screen only reads the stored result.
+ *
+ * A measured result is stored with the time it was measured, which the
+ * Finish screen shows, and is cleared by the saves listed in
+ * {@see self::register_invalidation()}. Some changes are not on that list (a
+ * page builder header saved as a post type of its own, a page template set
+ * by writing its post meta directly, a post moved to another post type, an
+ * edited theme file, a plugin or theme update); the result then stays, with
+ * its time, until "Check again". It
+ * used to expire after a minute, so the Finish screen then said the home page
+ * had never been checked (1.3.5 QA: "Visitors can reach it", ten minutes
+ * later "We haven't checked").
  *
  * Theme internals are still read for one decision only: which classic menu
  * the "Add to menu" button may append to ({@see self::header_menu()}), and
@@ -55,7 +66,8 @@ final class CareersPageReach {
 	const UNLINKED = 'unlinked';
 
 	/**
-	 * Nothing measured for this page yet (or the minute-long cache expired).
+	 * Nothing measured for this page yet, or the result was cleared by one of
+	 * the saves {@see self::register_invalidation()} lists.
 	 */
 	const UNCHECKED = 'unchecked';
 
@@ -65,9 +77,45 @@ final class CareersPageReach {
 	const UNREACHABLE = 'unreachable';
 
 	/**
-	 * Cached measurement, same lifetime as the careers-page check's.
+	 * Stored measurement. No expiry: kept until {@see self::forget()} deletes
+	 * it (also called through {@see self::forget_both()}).
 	 */
 	const TRANSIENT = 'vakanssi_careers_reach';
+
+	/**
+	 * Options whose save can change both stored checks: what the home page
+	 * and the posts page are (a careers page made the posts page lists posts
+	 * instead of jobs), and the addresses links point to.
+	 */
+	const BOTH_OPTIONS = array(
+		'show_on_front',
+		'page_on_front',
+		'page_for_posts',
+		'permalink_structure',
+		'home',
+	);
+
+	/**
+	 * Post types whose published posts can change both what the careers page
+	 * renders and what the home page links to: pages (the careers page
+	 * itself, a parent a page list nests it under), synced patterns,
+	 * templates, template parts and navigation menus.
+	 */
+	const RENDER_AND_LINK_TYPES = array( 'page', 'wp_block', 'wp_template', 'wp_template_part', 'wp_navigation' );
+
+	/**
+	 * Post types whose published posts can change only what the home page
+	 * links to: posts (a latest-posts home page, or a Latest Posts block,
+	 * lists them) and classic menu items.
+	 */
+	const LINK_TYPES = array( 'post', 'nav_menu_item' );
+
+	/**
+	 * Seconds a stored measurement is reused by {@see self::measure()} without
+	 * $force. An older one is still shown, with its time, but measured again
+	 * by the paths that measure.
+	 */
+	const FRESH_FOR = MINUTE_IN_SECONDS;
 
 	/**
 	 * Theme locations that hold a site's main (header) menu, in the order
@@ -98,10 +146,11 @@ final class CareersPageReach {
 	 *
 	 * For UNLINKED on a classic theme, also names the menu the "Add to menu"
 	 * button would append to (`menu_id`, `menu_name`), or, when that menu
-	 * already holds the page, says so (`in_menu`).
+	 * already holds the page, says so (`in_menu`). `checked` is when a stored
+	 * result was measured (a Unix time), 0 when nothing was measured.
 	 *
 	 * @param int $page_id Careers page id.
-	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool}
+	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool, checked: int}
 	 */
 	public static function check( $page_id ) {
 		$page_id = (int) $page_id;
@@ -117,11 +166,12 @@ final class CareersPageReach {
 			return self::result( self::UNCHECKED );
 		}
 
+		$checked = isset( $cached['checked'] ) ? (int) $cached['checked'] : 0;
 		if ( self::UNLINKED !== $cached['state'] ) {
-			return self::result( (string) $cached['state'], isset( $cached['via'] ) ? (string) $cached['via'] : '' );
+			return self::result( (string) $cached['state'], isset( $cached['via'] ) ? (string) $cached['via'] : '', $checked );
 		}
 
-		$result = self::result( self::UNLINKED );
+		$result = self::result( self::UNLINKED, '', $checked );
 		$menu   = self::header_menu();
 		if ( null !== $menu ) {
 			$result['menu_id']   = (int) $menu->term_id;
@@ -141,9 +191,10 @@ final class CareersPageReach {
 	 * `$loopback_failed` records "couldn't load" without fetching.
 	 *
 	 * @param int  $page_id         Careers page id.
-	 * @param bool $force           Skip the minute-long cache.
+	 * @param bool $force           Measure even when the stored result is
+	 *                              under {@see self::FRESH_FOR} seconds old.
 	 * @param bool $loopback_failed A loopback to this site just failed at transport level.
-	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool}
+	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool, checked: int}
 	 */
 	public static function measure( $page_id, $force = false, $loopback_failed = false ) {
 		$page_id = (int) $page_id;
@@ -151,7 +202,7 @@ final class CareersPageReach {
 		if ( in_array( $current['state'], array( self::NO_PAGE ), true ) || 'front' === $current['via'] ) {
 			return $current;
 		}
-		if ( ! $force && self::UNCHECKED !== $current['state'] ) {
+		if ( ! $force && self::UNCHECKED !== $current['state'] && $current['checked'] > time() - self::FRESH_FOR ) {
 			return $current;
 		}
 
@@ -162,14 +213,18 @@ final class CareersPageReach {
 			$state = self::html_links_to( (string) wp_remote_retrieve_body( $response ), $page_id ) ? self::LINKED : self::UNLINKED;
 		}
 
+		// Deleted first: set_transient() with no expiry keeps an existing
+		// timeout row (a result stored by 1.3.5 or earlier expired after a
+		// minute), and the new result would then expire with it.
+		delete_transient( self::TRANSIENT );
 		set_transient(
 			self::TRANSIENT,
 			array(
-				'page'  => $page_id,
-				'state' => $state,
-				'via'   => self::LINKED === $state ? 'home' : '',
-			),
-			MINUTE_IN_SECONDS
+				'page'    => $page_id,
+				'state'   => $state,
+				'via'     => self::LINKED === $state ? 'home' : '',
+				'checked' => time(),
+			)
 		);
 
 		return self::check( $page_id );
@@ -190,52 +245,89 @@ final class CareersPageReach {
 	}
 
 	/**
-	 * Clear the cached measurement whenever the home page's links may have
-	 * changed, so the Finish screen rarely describes a site that has moved on
-	 * (a menu edited in another tab within the minute the result is cached).
-	 * Anything else that changes the home page's links can leave a result up
-	 * to a minute stale; "Check now" forces a fresh measurement.
+	 * Forget the stored careers-page render check
+	 * ({@see OnboardingWizard::verify_careers_page()}): something that can
+	 * change what the careers page renders was saved.
+	 *
+	 * @return void
+	 */
+	public static function forget_render() {
+		delete_transient( OnboardingWizard::VERIFY_TRANSIENT );
+	}
+
+	/**
+	 * Forget both stored checks: the home-page link check and the
+	 * careers-page render check.
+	 *
+	 * @return void
+	 */
+	public static function forget_both() {
+		self::forget();
+		self::forget_render();
+	}
+
+	/**
+	 * Clear the stored checks whenever what they measured may have changed,
+	 * so the Finish screen rarely describes a site that has moved on (a menu
+	 * edited in another tab, the careers page's content replaced). One list
+	 * for both checks: a save that can change both clears both, a save that
+	 * can change one clears that one. A change not listed here leaves the
+	 * result as it was, shown with the time it was measured; "Check again"
+	 * measures it again. Imports clear the render check themselves
+	 * (ImportRunner, after every batch). A careers page that is no longer
+	 * published, or a different page set as the careers page, needs no hook:
+	 * both stored results name their page and are read only while it is the
+	 * published careers page.
+	 *
+	 * Posts follow one rule ({@see self::forget_for_post()}): a change clears
+	 * the checks when it can change what a visitor sees, that is when the
+	 * post's type is in {@see self::RENDER_AND_LINK_TYPES} or
+	 * {@see self::LINK_TYPES} and the post was published before the change or
+	 * is published after it (a published post deleted outright included).
+	 * Drafts, auto-drafts (Add New), autosaves (revisions) and Save draft
+	 * never clear them.
+	 *
+	 * Known limits: activating a plugin network-wide clears only the site
+	 * the request runs on; plugin and theme updates, edited theme files, a
+	 * page template written straight to post meta and a post moved to another
+	 * post type fire none of these hooks (a type change is judged by the new
+	 * type only). The Finish screen shows when each result was
+	 * measured, so a result left standing reads as what it is.
 	 *
 	 * Runs on every request type: menus and navigation are also saved over
 	 * REST and from the Customizer. Only callbacks are registered here; each
-	 * one is a single transient delete when its hook fires.
+	 * one is one or two transient deletes when its hook fires.
 	 *
 	 * @return void
 	 */
 	public static function register_invalidation() {
 		// Hook names are literals so the inventory tests can read them.
 		$forget = array( __CLASS__, 'forget' );
+		$both   = array( __CLASS__, 'forget_both' );
 
-		// Classic menus: menu saves, item saves, deletions.
+		// Both checks. Theme and Customizer: the templates both pages render with.
+		add_action( 'switch_theme', $both, 10, 0 );
+		add_action( 'customize_save_after', $both, 10, 0 );
+		// What the home page and the posts page are, and the addresses links
+		// point to: {@see self::BOTH_OPTIONS}, on add as well as update.
+		add_action( 'added_option', array( __CLASS__, 'forget_on_site_options' ), 10, 1 );
+		add_action( 'updated_option', array( __CLASS__, 'forget_on_site_options' ), 10, 1 );
+		// Posts of the two type sets, by the one rule: a status change, an
+		// edit (the post as it was and as it is), a deletion (the post as it
+		// was before it went).
+		add_action( 'transition_post_status', array( __CLASS__, 'forget_on_post_status' ), 10, 3 );
+		add_action( 'post_updated', array( __CLASS__, 'forget_on_post_updated' ), 10, 3 );
+		add_action( 'deleted_post', array( __CLASS__, 'forget_on_deleted_post' ), 10, 2 );
+		// A plugin switched on or off can change any page's output.
+		add_action( 'activated_plugin', $both, 10, 0 );
+		add_action( 'deactivated_plugin', $both, 10, 0 );
+
+		// The home-page link check only. Classic menus: menu saves, item
+		// saves, deletions.
 		add_action( 'wp_update_nav_menu', $forget, 10, 0 );
 		add_action( 'wp_update_nav_menu_item', $forget, 10, 0 );
 		add_action( 'wp_add_nav_menu_item', $forget, 10, 0 );
 		add_action( 'wp_delete_nav_menu', $forget, 10, 0 );
-		// Theme and Customizer.
-		add_action( 'switch_theme', $forget, 10, 0 );
-		add_action( 'customize_save_after', $forget, 10, 0 );
-		// What the home page is, and the addresses links point to.
-		add_action( 'update_option_show_on_front', $forget, 10, 0 );
-		add_action( 'update_option_page_on_front', $forget, 10, 0 );
-		add_action( 'update_option_permalink_structure', $forget, 10, 0 );
-		add_action( 'update_option_home', $forget, 10, 0 );
-		// Any page: the careers page itself (trashed, unpublished, slug
-		// changed) or a parent that a page list nests it under.
-		add_action( 'save_post_page', $forget, 10, 0 );
-		// Block themes: navigation menus, header parts, synced patterns.
-		add_action( 'save_post_wp_navigation', $forget, 10, 0 );
-		add_action( 'save_post_wp_template_part', $forget, 10, 0 );
-		add_action( 'save_post_wp_template', $forget, 10, 0 );
-		add_action( 'save_post_wp_block', $forget, 10, 0 );
-		// A post entering or leaving "published": a latest-posts home page
-		// (or a Latest Posts block on a static one) lists it. Posts only.
-		// A published post deleted outright (a forced delete skips the
-		// trash, so no status changes) is not covered: the result then
-		// waits out its minute, or "Check now" re-measures.
-		add_action( 'transition_post_status', array( __CLASS__, 'forget_on_post_status' ), 10, 3 );
-		// A menu item deleted with no menu save: REST and WP-CLI deletes call
-		// only wp_delete_post(). Menu items only.
-		add_action( 'deleted_post', array( __CLASS__, 'forget_on_deleted_menu_item' ), 10, 2 );
 
 		// Menu location assignments live in `theme_mods_{stylesheet}`. Matched
 		// by prefix, not by the stylesheet read at boot (a theme switch, or
@@ -247,6 +339,19 @@ final class CareersPageReach {
 		// `widget_{id_base}` option per widget type (`widget_block` for blocks).
 		add_action( 'added_option', array( __CLASS__, 'forget_on_widgets' ), 10, 1 );
 		add_action( 'updated_option', array( __CLASS__, 'forget_on_widgets' ), 10, 1 );
+	}
+
+	/**
+	 * Forget both stored checks when one of {@see self::BOTH_OPTIONS} was
+	 * added or saved. A string comparison for every other option.
+	 *
+	 * @param string $option Option name.
+	 * @return void
+	 */
+	public static function forget_on_site_options( $option ) {
+		if ( in_array( (string) $option, self::BOTH_OPTIONS, true ) ) {
+			self::forget_both();
+		}
 	}
 
 	/**
@@ -266,11 +371,30 @@ final class CareersPageReach {
 	}
 
 	/**
-	 * Forget the cached measurement when a post is published or unpublished.
-	 * Not for any other post type (pages and the block-theme types have their
-	 * own hooks above), and not for a save that stays in or out of
-	 * "published": editing a post that is already published is not covered
-	 * (it could still change the home page's links; "Check now" re-measures).
+	 * The one rule for posts: forget both checks for a post of
+	 * {@see self::RENDER_AND_LINK_TYPES}, the link check for one of
+	 * {@see self::LINK_TYPES}, and nothing unless the post was published
+	 * before the change or is published after it.
+	 *
+	 * @param mixed $post          The post (as it was, for a deletion).
+	 * @param bool  $was_published Published before the change.
+	 * @param bool  $is_published  Published after the change.
+	 * @return void
+	 */
+	public static function forget_for_post( $post, $was_published, $is_published ) {
+		if ( ! $post instanceof \WP_Post || ( ! $was_published && ! $is_published ) ) {
+			return;
+		}
+		if ( in_array( $post->post_type, self::RENDER_AND_LINK_TYPES, true ) ) {
+			self::forget_both();
+		} elseif ( in_array( $post->post_type, self::LINK_TYPES, true ) ) {
+			self::forget();
+		}
+	}
+
+	/**
+	 * A status change (publish, unpublish, trash, a scheduled post going
+	 * live). A first save as an auto-draft or a draft publishes nothing.
 	 *
 	 * @param string   $new_status New status.
 	 * @param string   $old_status Old status.
@@ -278,22 +402,42 @@ final class CareersPageReach {
 	 * @return void
 	 */
 	public static function forget_on_post_status( $new_status, $old_status, $post ) {
-		if ( $post instanceof \WP_Post && 'post' === $post->post_type && $new_status !== $old_status && ( 'publish' === $new_status || 'publish' === $old_status ) ) {
-			self::forget();
+		if ( $new_status !== $old_status ) {
+			self::forget_for_post( $post, 'publish' === $old_status, 'publish' === $new_status );
 		}
 	}
 
 	/**
-	 * Forget the cached measurement when a menu item was deleted. Not for any
-	 * other post type.
+	 * An edit through wp_update_post() (the editor, Quick Edit, a revision
+	 * restore), with the post as it was and as it is. An autosave of a
+	 * published post is a revision, a type on neither list; an autosave of a
+	 * draft stays a draft, so it clears nothing either.
 	 *
-	 * @param int      $post_id Deleted post id.
-	 * @param \WP_Post $post    Deleted post.
+	 * @param int      $post_id     Post id.
+	 * @param \WP_Post $post_after  The post after the edit.
+	 * @param \WP_Post $post_before The post before the edit.
 	 * @return void
 	 */
-	public static function forget_on_deleted_menu_item( $post_id, $post ) {
-		if ( $post instanceof \WP_Post && 'nav_menu_item' === $post->post_type ) {
-			self::forget();
+	public static function forget_on_post_updated( $post_id, $post_after, $post_before ) {
+		if ( $post_after instanceof \WP_Post && $post_before instanceof \WP_Post ) {
+			self::forget_for_post( $post_after, 'publish' === $post_before->post_status, 'publish' === $post_after->post_status );
+		}
+	}
+
+	/**
+	 * A deletion. wp_delete_post() hands `deleted_post` the post as it was
+	 * read before it was deleted, so its status is the one it had: a
+	 * published post deleted outright (a forced delete skips the trash), a
+	 * template or template part reset, a synced pattern or navigation menu
+	 * deleted.
+	 *
+	 * @param int      $post_id Deleted post id.
+	 * @param \WP_Post $post    The post as it was.
+	 * @return void
+	 */
+	public static function forget_on_deleted_post( $post_id, $post ) {
+		if ( $post instanceof \WP_Post ) {
+			self::forget_for_post( $post, 'publish' === $post->post_status, false );
 		}
 	}
 
@@ -668,17 +812,19 @@ final class CareersPageReach {
 	/**
 	 * Build a result array.
 	 *
-	 * @param string $state State constant.
-	 * @param string $via   For LINKED: 'home' or 'front'.
-	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool}
+	 * @param string $state   State constant.
+	 * @param string $via     For LINKED: 'home' or 'front'.
+	 * @param int    $checked When the stored result was measured, or 0.
+	 * @return array{state: string, via: string, menu_id: int, menu_name: string, in_menu: bool, checked: int}
 	 */
-	private static function result( $state, $via = '' ) {
+	private static function result( $state, $via = '', $checked = 0 ) {
 		return array(
 			'state'     => $state,
 			'via'       => $via,
 			'menu_id'   => 0,
 			'menu_name' => '',
 			'in_menu'   => false,
+			'checked'   => (int) $checked,
 		);
 	}
 }

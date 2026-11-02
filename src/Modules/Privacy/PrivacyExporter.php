@@ -15,6 +15,7 @@ use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Database\Repositories\EmailRepository;
 use Vakanssi\Database\Repositories\InterviewRepository;
 use Vakanssi\Database\Repositories\NoteRepository;
+use Vakanssi\Modules\Pipeline\ApplicationShape;
 use Vakanssi\Modules\Pipeline\PersonEnrichment;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Security\ProtectedStorage;
@@ -391,7 +392,9 @@ class PrivacyExporter {
 				),
 				array(
 					'name'  => __( 'Status', 'vakanssi' ),
-					'value' => $application['status'],
+					// By name, in the export's language, as the drawer and the
+					// printed sheet show it; never the stored value.
+					'value' => ApplicationShape::status_label( (string) $application['status'] ),
 				),
 				array(
 					'name'  => _x( 'Applied', 'date the candidate applied', 'vakanssi' ),

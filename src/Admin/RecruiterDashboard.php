@@ -10,6 +10,7 @@ namespace Vakanssi\Admin;
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\InterviewRepository;
 use Vakanssi\Modules\Intake\CaptureService;
+use Vakanssi\Modules\Pipeline\ApplicationShape;
 use Vakanssi\Modules\Pipeline\DashboardFunnel;
 use Vakanssi\Modules\Pipeline\InboxPage;
 use Vakanssi\Modules\Pipeline\PipelineStats;
@@ -699,7 +700,8 @@ final class RecruiterDashboard {
 	 * Recent-activity feed: the latest applications, from
 	 * `ApplicationRepository::recent()`, whatever has become of them since. One
 	 * that reached an outcome says which after its job ("Engineer · Hired"), so
-	 * a hire is not mistaken for a new arrival waiting on someone.
+	 * a hire is not mistaken for a new arrival waiting on someone. The names
+	 * are {@see ApplicationShape::status_label()}'s, the drawer's own.
 	 *
 	 * @return void
 	 */
@@ -714,12 +716,6 @@ final class RecruiterDashboard {
 			return;
 		}
 
-		$outcomes = array(
-			'hired'     => __( 'Hired', 'vakanssi' ),
-			'rejected'  => __( 'Rejected', 'vakanssi' ),
-			'withdrawn' => __( 'Withdrawn', 'vakanssi' ),
-		);
-
 		$now = time();
 		echo '<ul class="vakanssi-activity">';
 		foreach ( $recent as $row ) {
@@ -727,8 +723,12 @@ final class RecruiterDashboard {
 			$ts   = strtotime( $row['created_at'] . ' UTC' );
 			$ago  = $ts ? sprintf( /* translators: %s: human time difference, e.g. "2 hours". */ __( '%s ago', 'vakanssi' ), human_time_diff( $ts, $now ) ) : '';
 			$meta = JobTitle::for_job( $row['job_title'], $row['job_id'] );
-			if ( isset( $outcomes[ $row['status'] ] ) ) {
-				$meta .= ' · ' . $outcomes[ $row['status'] ];
+			// Every status but `active` (still in the pipeline) is something
+			// that happened to the application, named as the drawer and the
+			// printed sheet name it.
+			$status = strtolower( trim( (string) $row['status'] ) );
+			if ( '' !== $status && 'active' !== $status ) {
+				$meta .= ' · ' . ApplicationShape::status_label( (string) $row['status'] );
 			}
 			printf(
 				'<li><a class="vakanssi-activity-row" href="%s"><span class="vakanssi-activity-name">%s</span><span class="vakanssi-activity-meta">%s</span><span class="vakanssi-activity-time">%s</span></a></li>',

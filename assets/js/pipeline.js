@@ -1324,9 +1324,7 @@
 				/* translators: 1: applied date, 2: source. */
 				__( 'Applied %1$s · via %2$s', 'vakanssi' ),
 				appliedDate,
-				// source_label is the people-facing name ("Careers page" for the
-				// stored `native`); older PHP behind a cached page has only source.
-				data.application.source_label || data.application.source || '—'
+				sourceHeaderName( data.application ) || '—'
 			);
 
 			var pctx = data.related_summary || {};
@@ -2626,6 +2624,24 @@
 		if ( ! application ) { return ''; }
 		if ( 'string' === typeof application.source_field ) { return application.source_field; }
 		return application.source || '';
+	}
+
+	/**
+	 * The source in the drawer header's "via …": the same text the Edit
+	 * details input shows (`source_field`), so the header and the field
+	 * below it never disagree. A known source reads by name ("Careers page"
+	 * for `native`); anything else reads exactly as stored, never de-slugged
+	 * (a typed `LinkedIn-Ads` stays `LinkedIn-Ads`). Older PHP behind a
+	 * cached page sends no source_field: its source_label, then the stored
+	 * value.
+	 *
+	 * @param {?Object} application The drawer payload's `application`.
+	 * @return {string} The name, or '' when there is no source.
+	 */
+	function sourceHeaderName( application ) {
+		if ( ! application ) { return ''; }
+		if ( 'string' === typeof application.source_field ) { return application.source_field; }
+		return application.source_label || application.source || '';
 	}
 
 	// The details-form fields EditForm edits — single source of truth for

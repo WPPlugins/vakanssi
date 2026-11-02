@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.5
+Stable tag: 1.3.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,12 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.6 =
+* Fixed: the setup wizard's receipt no longer says your careers page was never checked a minute after it was checked. The result stays until something that can change it is saved, and the receipt shows when the checks ran, with a link to check again.
+* Fixed: the personal-data export a candidate receives names each application's status (Active, Hired, Rejected, Withdrawn), and Hiring HQ's Latest applications names every status other than Active.
+* Fixed: Add application shows the source by name ("Added manually"), and a typed source name such as "Referral" is saved as that source, also when it is typed in the site's language by an admin who uses another language.
+* Changed: one application's own views (the drawer header, the printed sheet and the team's new-application email) show a typed source exactly as typed, for example "LinkedIn-Ads".
+
 = 1.3.5 =
 * Fixed: the printed application shows its status by name (Active, Hired, Rejected, Withdrawn).
 * Fixed: Edit details in the candidate drawer shows a source by its name, for example Careers page, and keeps a source you typed exactly as you typed it. Saving without changes leaves the source alone, and typing the name of a known source saves it as that source.
@@ -233,12 +239,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Changed: the CV storage warning matches the risk. On a new site, before any job takes applications or any CV is stored, it is a setup step you can postpone; once a job is live or a CV exists, it cannot be dismissed (red when the folder is open to the web) and stays until the server rule is in place. It offers the rule to copy, a note to send your host and a Check again button, the setup checklist and Site Health show the same state, and the job editor warns you when you publish.
 * Fixed: on a phone, a long job title in the Applications job filter no longer makes the page scroll sideways.
 * Fixed: the List view names the candidate in its prompts after a direct link, a rename, or in the People grouping, and phone fields read left to right in Hebrew.
-
-= 1.3.3 =
-* Fixed: the Cloudflare Turnstile check loads wherever the apply form is shown, including the apply-form shortcode, and a check that fails or cannot run says so next to the button instead of failing quietly.
-* Fixed: emails no longer show an unknown merge tag such as {salary}: saved templates leave it out and warn you on save, an empty tag leaves no gap, and a "Phone:" line with no phone is left out.
-* Fixed: interview emails use the site's language for dates and default interview names, say "rescheduled" or "details updated" when something changes, name the interview mode, and are not sent to the candidate for staff-only edits.
-* Fixed: the first pipeline stage must be an Open stage, because new applications land there.
-* Fixed: on a phone or narrow window the board, the candidate drawer and settings tables stay inside the screen, and Hebrew admin screens show dates, phone numbers and arrows the right way round.
-* Changed: CSV exports start with a UTF-8 byte order mark, so Excel opens Hebrew and accented names correctly. Scripts should read them as utf-8-sig.
 
