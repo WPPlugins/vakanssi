@@ -466,29 +466,49 @@
 	border-end-start-radius: 0;
 }
 
-/* Withdrawn applications: dim the card and badge it, so a withdrawn candidate
-   is distinguishable at a glance in the board and list (not just the drawer). */
-.vakanssi-card--withdrawn {
+/* Withdrawn applications: dim the card's content and badge it, so a withdrawn
+   candidate is distinguishable at a glance in the board and list (not just the
+   drawer). The dimming skips the badge itself: at 0.72 opacity its muted
+   text on white drops from 5.2:1 to about 3.0:1, under the AA floor for
+   11px text. */
+.vakanssi-card--withdrawn > .vakanssi-monogram,
+.vakanssi-card--withdrawn .vakanssi-card-main > :not(.vakanssi-card-withdrawn) {
 	opacity: 0.72;
 }
 
+/* The drawer's Withdrawn status pill (.vakanssi-rail-status with
+   .vakanssi-status--withdrawn), so one status has one look on every screen:
+   fully rounded, 11px semibold, muted text on white inside a hairline border
+   (5.2:1, AA for small text). Neutral on purpose: red is Rejected on the
+   profile and in the drawer. Fixed tokens only, so the admin colour scheme
+   never changes it. */
 .vakanssi-card-withdrawn,
 .vakanssi-row-withdrawn {
-	display: inline-block;
-	margin-inline-start: 6px;
-	padding: 0 6px;
-	border-radius: 3px;
-	background: var(--vakanssi-badge-bg, #eaf4f1);
-	color: var(--vakanssi-danger, #b42318);
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border: 1px solid var(--vakanssi-border, #d5e5e1);
+	border-radius: var(--vak-radius-pill, 999px);
+	background: var(--vakanssi-surface, #fff);
+	color: var(--vakanssi-muted, #55736e);
 	font-size: 11px;
 	font-weight: 600;
-	text-transform: uppercase;
-	letter-spacing: 0.03em;
+	line-height: 1.5;
+	white-space: nowrap;
 	vertical-align: middle;
 }
 
+/* On the card it gets its own line under the job title, flush with the
+   title's start edge (no indent), sized to its text. */
 .vakanssi-card-withdrawn {
-	margin-block-start: 2px;
+	display: flex;
+	inline-size: fit-content;
+	margin-block-start: 6px;
+}
+
+/* In the List it follows the name on the same line, after a space. */
+.vakanssi-row-withdrawn {
+	margin-inline-start: 2px;
 }
 
 .vakanssi-card--new:hover {

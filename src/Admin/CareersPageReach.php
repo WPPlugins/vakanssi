@@ -37,9 +37,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Finish screen shows, and is cleared by the saves listed in
  * {@see self::register_invalidation()}. Some changes are not on that list (a
  * page builder header saved as a post type of its own, a page template set
- * by writing its post meta directly, a post moved to another post type, an
- * edited theme file, a plugin or theme update); the result then stays, with
- * its time, until "Check again". It
+ * by writing its post meta directly, a post type changed with
+ * set_post_type(), an edited theme file, a plugin or theme update); the
+ * result then stays, with its time, until "Check again". It
  * used to expire after a minute, so the Finish screen then said the home page
  * had never been checked (1.3.5 QA: "Visitors can reach it", ten minutes
  * later "We haven't checked").
@@ -281,17 +281,20 @@ final class CareersPageReach {
 	 *
 	 * Posts follow one rule ({@see self::forget_for_post()}): a change clears
 	 * the checks when it can change what a visitor sees, that is when the
-	 * post's type is in {@see self::RENDER_AND_LINK_TYPES} or
-	 * {@see self::LINK_TYPES} and the post was published before the change or
-	 * is published after it (a published post deleted outright included).
-	 * Drafts, auto-drafts (Add New), autosaves (revisions) and Save draft
-	 * never clear them.
+	 * post as it was before the change was published with a type in
+	 * {@see self::RENDER_AND_LINK_TYPES} or {@see self::LINK_TYPES}, or the
+	 * post as it is after the change is (a published post deleted outright
+	 * included). Each side is judged by its own type, so a published page
+	 * moved to another post type clears both checks. Drafts, auto-drafts
+	 * (Add New), autosaves (revisions) and Save draft never clear them.
 	 *
 	 * Known limits: activating a plugin network-wide clears only the site
 	 * the request runs on; plugin and theme updates, edited theme files, a
-	 * page template written straight to post meta and a post moved to another
-	 * post type fire none of these hooks (a type change is judged by the new
-	 * type only). The Finish screen shows when each result was
+	 * page template written straight to post meta, a post type changed
+	 * with set_post_type() (a direct database write), and a published post
+	 * turned into an attachment through wp_update_post() (core fires the
+	 * attachment hooks then, not `transition_post_status` or
+	 * `post_updated`) fire none of these hooks. The Finish screen shows when each result was
 	 * measured, so a result left standing reads as what it is.
 	 *
 	 * Runs on every request type: menus and navigation are also saved over
@@ -371,30 +374,42 @@ final class CareersPageReach {
 	}
 
 	/**
-	 * The one rule for posts: forget both checks for a post of
-	 * {@see self::RENDER_AND_LINK_TYPES}, the link check for one of
-	 * {@see self::LINK_TYPES}, and nothing unless the post was published
-	 * before the change or is published after it.
+	 * The one rule for posts: for the post as it was before the change and
+	 * as it is after it, each judged by its own type, forget both checks for
+	 * a published post of {@see self::RENDER_AND_LINK_TYPES}, the link check
+	 * for a published post of {@see self::LINK_TYPES}, and nothing for a side
+	 * that is not published.
 	 *
-	 * @param mixed $post          The post (as it was, for a deletion).
-	 * @param bool  $was_published Published before the change.
-	 * @param bool  $is_published  Published after the change.
+	 * @param string $type_before   Post type before the change.
+	 * @param bool   $was_published Published before the change.
+	 * @param string $type_after    Post type after the change.
+	 * @param bool   $is_published  Published after the change.
 	 * @return void
 	 */
-	public static function forget_for_post( $post, $was_published, $is_published ) {
-		if ( ! $post instanceof \WP_Post || ( ! $was_published && ! $is_published ) ) {
-			return;
+	public static function forget_for_post( $type_before, $was_published, $type_after, $is_published ) {
+		$types = array();
+		if ( $was_published ) {
+			$types[] = (string) $type_before;
 		}
-		if ( in_array( $post->post_type, self::RENDER_AND_LINK_TYPES, true ) ) {
-			self::forget_both();
-		} elseif ( in_array( $post->post_type, self::LINK_TYPES, true ) ) {
-			self::forget();
+		if ( $is_published ) {
+			$types[] = (string) $type_after;
+		}
+		foreach ( array_unique( $types ) as $type ) {
+			if ( in_array( $type, self::RENDER_AND_LINK_TYPES, true ) ) {
+				self::forget_both();
+			} elseif ( in_array( $type, self::LINK_TYPES, true ) ) {
+				self::forget();
+			}
 		}
 	}
 
 	/**
 	 * A status change (publish, unpublish, trash, a scheduled post going
-	 * live). A first save as an auto-draft or a draft publishes nothing.
+	 * live). A first save as an auto-draft or a draft publishes nothing. This
+	 * hook knows the post's type after the change only; a type change made
+	 * through wp_update_post() also fires `post_updated`, which knows both
+	 * (except a change to an attachment: see the known limits in
+	 * {@see self::register_invalidation()}).
 	 *
 	 * @param string   $new_status New status.
 	 * @param string   $old_status Old status.
@@ -402,16 +417,17 @@ final class CareersPageReach {
 	 * @return void
 	 */
 	public static function forget_on_post_status( $new_status, $old_status, $post ) {
-		if ( $new_status !== $old_status ) {
-			self::forget_for_post( $post, 'publish' === $old_status, 'publish' === $new_status );
+		if ( $new_status !== $old_status && $post instanceof \WP_Post ) {
+			self::forget_for_post( $post->post_type, 'publish' === $old_status, $post->post_type, 'publish' === $new_status );
 		}
 	}
 
 	/**
 	 * An edit through wp_update_post() (the editor, Quick Edit, a revision
-	 * restore), with the post as it was and as it is. An autosave of a
-	 * published post is a revision, a type on neither list; an autosave of a
-	 * draft stays a draft, so it clears nothing either.
+	 * restore, a plugin that switches a post's type), with the post as it was
+	 * and as it is, type included. An autosave of a published post is a
+	 * revision, a type on neither list; an autosave of a draft stays a draft,
+	 * so it clears nothing either.
 	 *
 	 * @param int      $post_id     Post id.
 	 * @param \WP_Post $post_after  The post after the edit.
@@ -420,7 +436,7 @@ final class CareersPageReach {
 	 */
 	public static function forget_on_post_updated( $post_id, $post_after, $post_before ) {
 		if ( $post_after instanceof \WP_Post && $post_before instanceof \WP_Post ) {
-			self::forget_for_post( $post_after, 'publish' === $post_before->post_status, 'publish' === $post_after->post_status );
+			self::forget_for_post( $post_before->post_type, 'publish' === $post_before->post_status, $post_after->post_type, 'publish' === $post_after->post_status );
 		}
 	}
 
@@ -437,7 +453,7 @@ final class CareersPageReach {
 	 */
 	public static function forget_on_deleted_post( $post_id, $post ) {
 		if ( $post instanceof \WP_Post ) {
-			self::forget_for_post( $post, 'publish' === $post->post_status, false );
+			self::forget_for_post( $post->post_type, 'publish' === $post->post_status, $post->post_type, false );
 		}
 	}
 

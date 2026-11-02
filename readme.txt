@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.6
+Stable tag: 1.3.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,12 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.7 =
+* Changed: the Withdrawn badge on board cards and List rows is now a clear pill that matches the drawer's Withdrawn status.
+* Fixed: screen readers now announce everything on a board card: the candidate, job, Withdrawn status, whether it is new, when they applied, the rating, a CV on file and their other applications.
+* Fixed: the drawer and the board, including cards added by live updates, show application dates in your site's time zone and date format, matching the printed sheet.
+* Fixed: the setup wizard's careers checks are cleared when a published page is moved to another post type.
+
 = 1.3.6 =
 * Fixed: the setup wizard's receipt no longer says your careers page was never checked a minute after it was checked. The result stays until something that can change it is saved, and the receipt shows when the checks ran, with a link to check again.
 * Fixed: the personal-data export a candidate receives names each application's status (Active, Hired, Rejected, Withdrawn), and Hiring HQ's Latest applications names every status other than Active.

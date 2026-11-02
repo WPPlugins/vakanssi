@@ -255,6 +255,33 @@ function vakanssi_datetime_format() {
 }
 
 /**
+ * A stored UTC datetime as a date in the site's time zone, ready to print.
+ *
+ * Admin screens built in the browser show dates from this, sent in their
+ * REST payloads, rather than formatting the raw UTC value themselves: a
+ * browser only knows its own time zone, so an application stored at 21:30
+ * UTC read as the next day in a browser at +07 while the printed sheet, in
+ * the site's zone, showed the day before.
+ *
+ * @param string $mysql_utc A `Y-m-d H:i:s` value in UTC, as the plugin stores it.
+ * @param string $format    Date format. Default: {@see vakanssi_date_format()}.
+ * @return string The formatted date, or '' when there is no usable value.
+ */
+function vakanssi_site_date( $mysql_utc, $format = '' ) {
+	$mysql_utc = trim( (string) $mysql_utc );
+	if ( '' === $mysql_utc || 0 === strpos( $mysql_utc, '0000-00-00' ) ) {
+		return '';
+	}
+
+	$ts = strtotime( $mysql_utc . ' UTC' );
+	if ( false === $ts ) {
+		return '';
+	}
+
+	return (string) wp_date( '' === (string) $format ? vakanssi_date_format() : (string) $format, $ts );
+}
+
+/**
  * URL of a page on the public docs site.
  *
  * @param string $path Docs path relative to the site root, with an optional

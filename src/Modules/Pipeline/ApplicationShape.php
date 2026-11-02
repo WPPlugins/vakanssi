@@ -33,10 +33,10 @@ if ( ! defined( 'ABSPATH' ) ) {
  *    three keys) — they are omitted from the output entirely rather than
  *    false-defaulted, since the query never actually checked them.
  *
- * Needs no database (only `Monogram`, itself WP-free, and `__()` for the
- * source names; source_from_input() also reads the site language's
- * catalogue when the request is in another language) so it stays
- * unit-testable without one.
+ * Needs no database (only `Monogram`, itself WP-free, `__()` for the
+ * source names and `wp_date()` for the display date; source_from_input()
+ * also reads the site language's catalogue when the request is in another
+ * language) so it stays unit-testable without one.
  */
 final class ApplicationShape {
 
@@ -53,24 +53,29 @@ final class ApplicationShape {
 		$name = trim( ( isset( $row['first_name'] ) ? $row['first_name'] : '' ) . ' ' . ( isset( $row['last_name'] ) ? $row['last_name'] : '' ) );
 
 		$shaped = array(
-			'id'             => (int) $row['id'],
-			'job_id'         => (int) $row['job_id'],
+			'id'                 => (int) $row['id'],
+			'job_id'             => (int) $row['job_id'],
 			// Stored as get_the_title() returns it (`&#8217;`); the board and
 			// drawer render this JSON as text, so it is decoded once here.
-			'job_title'      => PlainText::from_html( self::job_title( $row ) ),
-			'candidate_id'   => (int) $row['candidate_id'],
-			'candidate_name' => $name,
-			'email'          => isset( $row['email'] ) ? $row['email'] : '',
-			'stage_id'       => (int) $row['stage_id'],
-			'status'         => isset( $row['status'] ) ? $row['status'] : 'active',
-			'rating'         => (int) $row['rating'],
-			'source'         => isset( $row['source'] ) ? (string) $row['source'] : '',
-			'source_label'   => self::source_label( isset( $row['source'] ) ? (string) $row['source'] : '' ),
+			'job_title'          => PlainText::from_html( self::job_title( $row ) ),
+			'candidate_id'       => (int) $row['candidate_id'],
+			'candidate_name'     => $name,
+			'email'              => isset( $row['email'] ) ? $row['email'] : '',
+			'stage_id'           => (int) $row['stage_id'],
+			'status'             => isset( $row['status'] ) ? $row['status'] : 'active',
+			'rating'             => (int) $row['rating'],
+			'source'             => isset( $row['source'] ) ? (string) $row['source'] : '',
+			'source_label'       => self::source_label( isset( $row['source'] ) ? (string) $row['source'] : '' ),
 			// What the drawer's Edit details Source input shows (source_field()).
-			'source_field'   => self::source_field( isset( $row['source'] ) ? (string) $row['source'] : '' ),
-			'created_at'     => isset( $row['created_at'] ) ? $row['created_at'] : null,
-			'updated_at'     => isset( $row['updated_at'] ) ? $row['updated_at'] : null,
-			'monogram'       => Monogram::for_candidate( (int) $row['candidate_id'], $name ),
+			'source_field'       => self::source_field( isset( $row['source'] ) ? (string) $row['source'] : '' ),
+			'created_at'         => isset( $row['created_at'] ) ? $row['created_at'] : null,
+			// The applied date as the board and the drawer print it, in the
+			// site's time zone and date format (the printed sheet's date).
+			// Here, so every feed of these rows carries it: the list and the
+			// drawer, and the live updates that add a card to the board.
+			'created_at_display' => vakanssi_site_date( isset( $row['created_at'] ) ? (string) $row['created_at'] : '' ),
+			'updated_at'         => isset( $row['updated_at'] ) ? $row['updated_at'] : null,
+			'monogram'           => Monogram::for_candidate( (int) $row['candidate_id'], $name ),
 		);
 
 		// `has_cv` is only present on the JOIN-backed list/delta query; the

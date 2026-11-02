@@ -543,6 +543,10 @@ final class ApplicationsController extends AbstractController {
 			$context                    = ( new CandidateContextService() )->for_application( $id, (int) $application['candidate_id'], (int) $application['job_id'] );
 			$payload['related']         = $context['related'];
 			$payload['related_summary'] = $context['summary'];
+
+			// "first applied Oct 2026" in the drawer: month and year in the
+			// site's time zone, not the browser's.
+			$payload['related_summary']['first_applied_display'] = vakanssi_site_date( (string) $context['summary']['first_applied'], 'M Y' );
 		}
 
 		// Print / save-as-PDF sheet for this application. A JSON value used as a

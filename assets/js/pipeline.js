@@ -1305,9 +1305,10 @@
 				el( Button, { variant: 'secondary', isSmall: true, onClick: load }, __( 'Try again', 'vakanssi' ) )
 			);
 		} else {
-			var appliedDate = data.application.created_at
-				? pageLocaleDate( new Date( data.application.created_at.replace( ' ', 'T' ) + 'Z' ) )
-				: '—';
+			// Printed as the server formatted it: in the site's time zone and
+			// date format, like the printed sheet. Never formatted here, where
+			// only the browser's zone is known.
+			var appliedDate = data.application.created_at_display || '—';
 			// Extension slot output computed once: also drives the --single grid
 			// modifier below when no module has anything to add to the right
 			// column.
@@ -1336,8 +1337,8 @@
 				if ( pctx.jobs_count > 1 ) {
 					pBits.push( sprintf( /* translators: %d: distinct jobs applied to. */ __( '%d jobs', 'vakanssi' ), pctx.jobs_count ) );
 				}
-				if ( pctx.first_applied ) {
-					pBits.push( sprintf( /* translators: %s: month and year first applied. */ __( 'first applied %s', 'vakanssi' ), monthYear( pctx.first_applied ) ) );
+				if ( pctx.first_applied_display ) {
+					pBits.push( sprintf( /* translators: %s: month and year first applied. */ __( 'first applied %s', 'vakanssi' ), pctx.first_applied_display ) );
 				}
 			}
 
@@ -1995,68 +1996,39 @@
 	}
 
 	/**
-	 * A date in the admin page's language, not the browser's.
+	 * Human "time ago" for an application: 'today' within a day, '%dd ago' up
+	 * to 30 days, then its date as the server formatted it (site time zone and
+	 * date format, in the admin's language). The age is elapsed time, so the
+	 * browser's zone does not change it; a calendar date would, which is why
+	 * the date itself is never formatted here.
 	 *
-	 * `toLocaleDateString()` with no locale follows the browser, so a Hebrew
-	 * admin in an English browser read "10/30/2026" beside server-rendered
-	 * Hebrew dates. `<html lang>` is what WordPress set for this user. A tag the
-	 * browser refuses (RangeError) falls back to the browser's language rather
-	 * than breaking the screen.
-	 *
-	 * @param {Date}   d       The date.
-	 * @param {Object} options Intl.DateTimeFormat options.
-	 * @return {string} Formatted date.
-	 */
-	function pageLocaleDate( d, options ) {
-		var lang = ( document.documentElement && document.documentElement.lang ) || undefined;
-		try {
-			return d.toLocaleDateString( lang, options );
-		} catch ( e ) {
-			return d.toLocaleDateString( undefined, options );
-		}
-	}
-
-	/**
-	 * Human "time ago" for a UTC 'YYYY-MM-DD HH:MM:SS' timestamp: 'today' for
-	 * same-day, '%dd ago' up to 30 days, then the locale date.
-	 *
-	 * @param {string} utc UTC datetime string.
+	 * @param {Object} app Application row: `created_at` (UTC) and `created_at_display`.
 	 * @return {string} Formatted string, or '' when unparsable.
 	 */
-	function timeAgo( utc ) {
-		var d = new Date( utc.replace( ' ', 'T' ) + 'Z' );
+	function timeAgo( app ) {
+		var d = new Date( String( app.created_at ).replace( ' ', 'T' ) + 'Z' );
 		if ( isNaN( d.getTime() ) ) { return ''; }
 		var days = Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
 		if ( days <= 0 ) { return __( 'today', 'vakanssi' ); }
-		if ( days > 30 ) { return pageLocaleDate( d ); }
+		if ( days > 30 ) { return app.created_at_display || ''; }
 		/* translators: %d: days since the application arrived, short ("3d ago"). */
 		return sprintf( _n( '%dd ago', '%dd ago', days, 'vakanssi' ), days );
-	}
-
-	/**
-	 * Short "Mon YYYY" for a UTC timestamp (used in the person-summary line).
-	 *
-	 * @param {string} utc UTC datetime string.
-	 * @return {string} Formatted month + year, or '' when unparsable.
-	 */
-	function monthYear( utc ) {
-		var d = new Date( utc.replace( ' ', 'T' ) + 'Z' );
-		if ( isNaN( d.getTime() ) ) { return ''; }
-		return pageLocaleDate( d, { year: 'numeric', month: 'short' } );
 	}
 
 	/**
 	 * A 0-4 star rating glyph, or null when unrated.
 	 *
 	 * @param {number} rating Rating 0-4.
+	 * @param {string} [id]   Element id, so a card can name itself from it.
 	 * @return {Object|null} Element, or null when unrated.
 	 */
-	function stars( rating ) {
+	function stars( rating, id ) {
 		if ( ! rating ) { return null; }
 		// Filled (amber) + empty (faint) as separate spans so the two read at
 		// different weights; the shape (★ vs ☆) carries the meaning, colour is
-		// secondary. aria-label states the value for assistive tech.
-		return el( 'span', { className: 'vakanssi-stars', 'aria-label': sprintf( /* translators: %d: rating. */ __( 'Rated %d of 4', 'vakanssi' ), rating ) },
+		// secondary. role="img" + aria-label state the value for assistive
+		// tech (a plain span's aria-label is not a name).
+		return el( 'span', { id: id, className: 'vakanssi-stars', role: 'img', 'aria-label': sprintf( /* translators: %d: rating. */ __( 'Rated %d of 4', 'vakanssi' ), rating ) },
 			el( 'span', { className: 'vakanssi-stars-on', 'aria-hidden': 'true' }, '★★★★'.slice( 0, rating ) ),
 			el( 'span', { className: 'vakanssi-stars-off', 'aria-hidden': 'true' }, '☆☆☆☆'.slice( rating ) ) );
 	}
@@ -2179,10 +2151,11 @@
 	 * The card data is whatever `vakanssi/rest/applications_payload` left on the
 	 * row, so a module adds its field there and renders it here.
 	 *
-	 * A descriptor's optional `label` is plain text appended to the card's
-	 * accessible name. It is not decoration: the card carries an `aria-label`,
-	 * which REPLACES its inner text for assistive tech, so a marker rendered
-	 * only as a node is invisible to a screen reader however prominent it looks.
+	 * A descriptor's optional `label` is plain text announced in place of the
+	 * marker's node: the card is named from its rendered parts (see Card), so
+	 * with a label the node is hidden from assistive tech and the label is
+	 * read; without one the node's own text is read, and an icon-only node
+	 * says nothing.
 	 *
 	 * @param {Object} app One shaped application row.
 	 * @return {Array} `{ id, node, label }` descriptors.
@@ -2200,10 +2173,57 @@
 	function Card( props ) {
 		var app = props.app;
 		var markers = cardMarkers( app );
-		var markerLabels = markers
-			.map( function ( m ) { return m.label || ''; } )
-			.filter( Boolean )
-			.join( ', ' );
+		// The card is a button, and a button's accessible name replaces its
+		// content for assistive tech. A hand-built aria-label kept dropping
+		// parts of the card (the "new" marker, the date, the rating, the CV and
+		// "+N" signals), so the name is taken from the rendered parts instead:
+		// every part that carries meaning has an id, listed in reading order in
+		// aria-labelledby, and purely visual glyphs are aria-hidden. A part
+		// added to the card without an id here is simply not announced, never
+		// announced wrongly.
+		var idBase = 'vakanssi-card-' + app.id + '-';
+		var parts = [];
+		function partId( name ) {
+			var id = idBase + name;
+			parts.push( id );
+			return id;
+		}
+		var nameId = partId( 'name' );
+		var jobId = partId( 'job' );
+		var withdrawn = 'withdrawn' === app.status
+			? el( 'span', { id: partId( 'status' ), className: 'vakanssi-card-withdrawn' }, __( 'Withdrawn', 'vakanssi' ) )
+			: null;
+		var markerEls = markers.map( function ( m, i ) {
+			// A marker with a label is announced by that label; its visual node
+			// is hidden from assistive tech so it is not read twice.
+			return el( 'span', { key: m.id || ( 'marker-' + i ), id: partId( 'marker-' + i ), className: 'vakanssi-card-marker' },
+				m.label ? el( 'span', { 'aria-hidden': 'true' }, m.node ) : m.node,
+				m.label ? el( 'span', { className: 'screen-reader-text' }, m.label ) : null
+			);
+		} );
+		// Unviewed is shown visually via the .vakanssi-card--new tint + accent
+		// edge (see CSS); this stays for screen readers only.
+		var newMarker = app.is_new
+			? el( 'span', { id: partId( 'new' ), className: 'screen-reader-text' }, __( 'New, not yet viewed', 'vakanssi' ) )
+			: null;
+		var dateText = app.created_at ? timeAgo( app ) : '';
+		var dateEl = el( 'span', { id: dateText ? partId( 'date' ) : undefined, className: 'vakanssi-card-date' }, dateText );
+		var ratingEl = app.rating ? stars( app.rating, partId( 'rating' ) ) : null;
+		var cvEl = app.has_cv
+			? el( 'span', { id: partId( 'cv' ), className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
+			: null;
+		var relatedLabel = app.related_count
+			? sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count )
+			: '';
+		var relatedEl = app.related_count
+			? el( 'span', {
+				id: partId( 'related' ),
+				className: 'vakanssi-card-related',
+				title: relatedLabel,
+				'aria-label': relatedLabel,
+			}, '+' + app.related_count )
+			: null;
+
 		return el(
 			'div',
 			{
@@ -2224,42 +2244,23 @@
 				},
 				tabIndex: 0,
 				role: 'button',
-				// An aria-label REPLACES the element's inner text for assistive
-				// tech, so anything a marker renders inside the card has to be
-				// restated here or a screen reader never hears it.
-				'aria-label': ( app.candidate_name || __( '(no name)', 'vakanssi' ) ) + ( jobLabel( app ) ? ', ' + jobLabel( app ) : '' ) + ( markerLabels ? ', ' + markerLabels : '' ),
+				'aria-labelledby': parts.join( ' ' ),
 			},
 			monogram( app.monogram ),
 			el( 'div', { className: 'vakanssi-card-main' },
-			el( 'div', { className: 'vakanssi-card-name' }, app.candidate_name || __( '(no name)', 'vakanssi' ) ),
-			el( 'div', { className: 'vakanssi-card-meta' }, jobLabel( app ) ),
-			'withdrawn' === app.status ? el( 'span', { className: 'vakanssi-card-withdrawn' }, __( 'Withdrawn', 'vakanssi' ) ) : null,
-			markers.map( function ( m, i ) {
-				// aria-hidden: the text is already in the card's aria-label, and
-				// a screen reader announcing it twice is worse than once.
-				return el( 'span', { key: m.id || ( 'marker-' + i ), className: 'vakanssi-card-marker', 'aria-hidden': m.label ? 'true' : null }, m.node );
-			} ),
+			el( 'div', { id: nameId, className: 'vakanssi-card-name' }, app.candidate_name || __( '(no name)', 'vakanssi' ) ),
+			el( 'div', { id: jobId, className: 'vakanssi-card-meta' }, jobLabel( app ) ),
+			withdrawn,
+			markerEls,
 			el(
 				'div',
 				{ className: 'vakanssi-card-facts' },
-				// Unviewed is shown visually via the .vakanssi-card--new tint + accent
-				// edge (see CSS); this stays for screen readers only.
-				app.is_new
-					? el( 'span', { className: 'screen-reader-text' }, __( 'New, not yet viewed', 'vakanssi' ) )
-					: null,
-				el( 'span', { className: 'vakanssi-card-date' }, app.created_at ? timeAgo( app.created_at ) : '' ),
+				newMarker,
+				dateEl,
 					el( 'span', { className: 'vakanssi-card-signals' },
-						stars( app.rating ),
-						app.has_cv
-							? el( 'span', { className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
-							: null,
-						app.related_count
-							? el( 'span', {
-								className: 'vakanssi-card-related',
-								title: sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count ),
-								'aria-label': sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count ),
-							}, '+' + app.related_count )
-							: null
+						ratingEl,
+						cvEl,
+						relatedEl
 					)
 			)
 			)
