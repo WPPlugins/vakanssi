@@ -524,6 +524,22 @@
 
 	/* ---------- live readiness checklist ---------- */
 
+	// Whether a Y-m-d closing date has passed, judged like
+	// JobEligibility::is_expired(): the job stays open through the end of that
+	// day in the SITE's time zone. The browser's own zone can be a day off (an
+	// editor in Bangkok on a Helsinki site), so today's date comes from the
+	// site's UTC offset the server hands over (JobFields::localize_readiness()).
+	// Without it, or for a value that is not Y-m-d, keep the browser's end of
+	// day as before.
+	function closingDatePassed( vt ) {
+		var offset = ( cfg().rules || {} ).siteUtcOffset;
+		if ( 'number' === typeof offset && isFinite( offset ) && /^\d{4}-\d{2}-\d{2}$/.test( vt ) ) {
+			var siteToday = new Date( Date.now() + ( offset * 1000 ) ).toISOString().slice( 0, 10 );
+			return vt < siteToday;
+		}
+		return new Date( vt + 'T23:59:59' ) < new Date();
+	}
+
 	// Mirror of JobEligibility::evaluate(). Each item's `tab` maps a failing
 	// required check to a tab dot; `req` marks it as gating eligibility
 	// (optional items never count against the total).
@@ -569,7 +585,7 @@
 
 		var vt = fieldVal( 'vakanssi_valid_through' );
 		if ( vt ) {
-			var expired = new Date( vt + 'T23:59:59' ) < new Date();
+			var expired = closingDatePassed( vt );
 			items.push( { key: 'close', tab: 'app', req: expired, ok: ! expired, title: t.closeTitle, sub: expired ? t.closeTodo : t.closeOk } );
 		}
 

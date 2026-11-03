@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.7
+Stable tag: 1.3.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -225,6 +225,19 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.8 =
+* Changed: a withdrawn application on the board sits flat on a pale card with full-contrast text, and its Withdrawn label (board and List) has a small leaving icon.
+* Changed: screen readers hear a board card's candidate, job and status first, then its date, rating, CV and other applications as its description.
+* Changed: on the careers page the sort control sits next to the open-role count and stays level with it at every screen width; picked filters show beside or below the count, and long team names are shortened.
+* New: the job page has an "Apply for this position" button under the title that jumps to the application form or opens the external apply link.
+* Fixed: the careers search box lines up with the other filters on every theme.
+* Fixed: the consent checkbox on the application form is larger and lines up with the first line of its text.
+* Fixed: salaries no longer break between the currency and the amount, and job details wrap between items.
+* Fixed: "+N other applications" reads correctly in right-to-left languages and uses the right plural, on the board and in the List.
+* Fixed: a card you just moved stays highlighted while the pointer is over it.
+* Fixed: the job editor's closing-date check uses your site's time zone.
+* Developers: the careers sort moved from .vakanssi-jobs-bar to .vakanssi-jobs-meta (count and chips are in .vakanssi-jobs-summary); salary markup passed to vakanssi/jobs/listing_row and vakanssi/jobs/details_markup includes a vakanssi-salary-amount span; a vakanssi/pipeline/candidate_context filter that removes keys no longer causes warnings.
+
 = 1.3.7 =
 * Changed: the Withdrawn badge on board cards and List rows is now a clear pill that matches the drawer's Withdrawn status.
 * Fixed: screen readers now announce everything on a board card: the candidate, job, Withdrawn status, whether it is new, when they applied, the rating, a CV on file and their other applications.
@@ -240,9 +253,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 = 1.3.5 =
 * Fixed: the printed application shows its status by name (Active, Hired, Rejected, Withdrawn).
 * Fixed: Edit details in the candidate drawer shows a source by its name, for example Careers page, and keeps a source you typed exactly as you typed it. Saving without changes leaves the source alone, and typing the name of a known source saves it as that source.
-
-= 1.3.4 =
-* Changed: the CV storage warning matches the risk. On a new site, before any job takes applications or any CV is stored, it is a setup step you can postpone; once a job is live or a CV exists, it cannot be dismissed (red when the folder is open to the web) and stays until the server rule is in place. It offers the rule to copy, a note to send your host and a Check again button, the setup checklist and Site Health show the same state, and the job editor warns you when you publish.
-* Fixed: on a phone, a long job title in the Applications job filter no longer makes the page scroll sideways.
-* Fixed: the List view names the candidate in its prompts after a direct link, a rename, or in the People grouping, and phone fields read left to right in Hebrew.
 

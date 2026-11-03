@@ -339,8 +339,34 @@ class JobFields {
 	 * @return string
 	 */
 	public static function salary_summary( array $salary ) {
-		if ( 'hidden' === $salary['mode'] || '' === $salary['currency'] ) {
+		$parts = self::salary_parts( $salary );
+		if ( '' === $parts['amount'] ) {
 			return '';
+		}
+
+		return trim( $parts['amount'] . ( '' !== $parts['unit'] ? ' ' . $parts['unit'] : '' ) );
+	}
+
+	/**
+	 * The salary summary in its two halves: the amount ("EUR 4,000–5,500") and
+	 * the period ("per month"). Both '' when salary_summary() would be ''.
+	 *
+	 * The candidate pages print the amount as one unbreakable chunk, so a narrow
+	 * line can break before the period but never between the currency and its
+	 * number (at 375px the careers row used to end a line on a bare "EUR").
+	 * salary_summary() is built from these, so the joined string and the split
+	 * markup cannot drift apart.
+	 *
+	 * @param array<string, mixed> $salary Salary sub-model from get()['salary'].
+	 * @return array{amount: string, unit: string}
+	 */
+	public static function salary_parts( array $salary ) {
+		$none = array(
+			'amount' => '',
+			'unit'   => '',
+		);
+		if ( 'hidden' === $salary['mode'] || '' === $salary['currency'] ) {
+			return $none;
 		}
 
 		$units = self::salary_units();
@@ -352,10 +378,31 @@ class JobFields {
 		} elseif ( '' !== $salary['min'] && '' !== $salary['max'] ) {
 			$amount = $cur . ' ' . number_format_i18n( (float) $salary['min'] ) . '–' . number_format_i18n( (float) $salary['max'] );
 		} else {
+			return $none;
+		}
+
+		return array(
+			'amount' => trim( $amount ),
+			'unit'   => $unit,
+		);
+	}
+
+	/**
+	 * Escaped salary markup for a candidate page: the amount wrapped in a
+	 * `vakanssi-salary-amount` span (styled `white-space: nowrap`), then the
+	 * period as plain text. '' when there is no salary to show.
+	 *
+	 * @param array<string, mixed> $salary Salary sub-model from get()['salary'].
+	 * @return string
+	 */
+	public static function salary_html( array $salary ) {
+		$parts = self::salary_parts( $salary );
+		if ( '' === $parts['amount'] ) {
 			return '';
 		}
 
-		return trim( $amount . ( '' !== $unit ? ' ' . $unit : '' ) );
+		return '<span class="vakanssi-salary-amount">' . esc_html( $parts['amount'] ) . '</span>'
+			. ( '' !== $parts['unit'] ? ' ' . esc_html( $parts['unit'] ) : '' );
 	}
 
 	/**
@@ -859,6 +906,10 @@ class JobFields {
 			// constants rather than copied into the script.
 			'rules'    => array(
 				'minDescription' => JobEligibility::MIN_DESCRIPTION,
+				// The site's UTC offset right now, in seconds, so the closing
+				// date row works out today's date in the site's time zone
+				// (as JobEligibility::is_expired() does), not the browser's.
+				'siteUtcOffset'  => (int) wp_timezone()->getOffset( new \DateTimeImmutable( 'now' ) ),
 			),
 			'i18n'     => array(
 				'title'            => __( 'Google for Jobs readiness', 'vakanssi' ),

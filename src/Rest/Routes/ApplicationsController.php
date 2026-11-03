@@ -540,13 +540,20 @@ final class ApplicationsController extends AbstractController {
 		// at the decision moment. Built here, not through the payload filter
 		// below. Object-scoped inside the service.
 		if ( ! empty( $application['candidate_id'] ) ) {
-			$context                    = ( new CandidateContextService() )->for_application( $id, (int) $application['candidate_id'], (int) $application['job_id'] );
-			$payload['related']         = $context['related'];
-			$payload['related_summary'] = $context['summary'];
+			// The context has been through the public candidate_context
+			// filter, so a callback may have dropped or replaced any key: read
+			// each one guarded, and keep both halves arrays.
+			$context = ( new CandidateContextService() )->for_application( $id, (int) $application['candidate_id'], (int) $application['job_id'] );
+			$summary = isset( $context['summary'] ) && is_array( $context['summary'] ) ? $context['summary'] : array();
+
+			$payload['related']         = isset( $context['related'] ) && is_array( $context['related'] ) ? $context['related'] : array();
+			$payload['related_summary'] = $summary;
 
 			// "first applied Oct 2026" in the drawer: month and year in the
 			// site's time zone, not the browser's.
-			$payload['related_summary']['first_applied_display'] = vakanssi_site_date( (string) $context['summary']['first_applied'], 'M Y' );
+			$first_applied = isset( $summary['first_applied'] ) && is_scalar( $summary['first_applied'] ) ? (string) $summary['first_applied'] : '';
+
+			$payload['related_summary']['first_applied_display'] = vakanssi_site_date( $first_applied, 'M Y' );
 		}
 
 		// Print / save-as-PDF sheet for this application. A JSON value used as a

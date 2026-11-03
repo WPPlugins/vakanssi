@@ -386,17 +386,33 @@ class CandidatesListTable extends \WP_List_Table {
 		}
 
 		if ( 'withdrawn' === ( isset( $item['status'] ) ? (string) $item['status'] : '' ) ) {
-			$name_html .= ' <span class="vakanssi-row-withdrawn">' . esc_html__( 'Withdrawn', 'vakanssi' ) . '</span>';
+			// The same pill as the board card, leaving arrow included (see
+			// withdrawnIcon() in assets/js/pipeline.js), so the status is not
+			// told by its words and colour alone.
+			$name_html .= ' <span class="vakanssi-row-withdrawn">'
+				. '<svg class="vakanssi-withdrawn-icon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="M16 17l5-5-5-5"></path><path d="M21 12H9"></path></svg>'
+				. esc_html__( 'Withdrawn', 'vakanssi' ) . '</span>';
 		}
 
 		// Cross-application hint: this person has other applications. Quiet marker
 		// only — the interaction (opening those applications) lives in the drawer.
 		$related = isset( $item['related_count'] ) ? (int) $item['related_count'] : 0;
 		if ( $related > 0 ) {
-			$name_html .= sprintf(
-				' <span class="vakanssi-row-related" title="%s">%s</span>',
+			$related_label = sprintf(
 				/* translators: %d: number of other applications by this person. */
-				esc_attr( sprintf( _n( '%d other application by this person', '%d other applications by this person', $related, 'vakanssi' ), $related ) ),
+				_n( '%d other application by this person', '%d other applications by this person', $related, 'vakanssi' ),
+				$related
+			);
+
+			// Named like the board card's "+N": role="img" makes the
+			// aria-label its name (a screen reader otherwise hears only
+			// "+2"), and the title stays as the tooltip. The inner dir="ltr"
+			// keeps "+N" from showing as "N+" on a right-to-left page, while
+			// the styled span keeps the page's direction (the same pattern as
+			// the board card's "+N").
+			$name_html .= sprintf(
+				' <span class="vakanssi-row-related" role="img" aria-label="%1$s" title="%1$s"><span dir="ltr">%2$s</span></span>',
+				esc_attr( $related_label ),
 				esc_html( sprintf( '+%d', $related ) )
 			);
 		}

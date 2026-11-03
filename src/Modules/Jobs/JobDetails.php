@@ -69,6 +69,19 @@ class JobDetails {
 	private static $details_placed = array();
 
 	/**
+	 * Jobs whose apply FORM (an element with id="vakanssi-apply", not the
+	 * post-submission panel) a visible render has already put on the page this
+	 * request, keyed by job id IN RENDER ORDER: the first key is the form a
+	 * `#vakanssi-apply` link lands on, because the browser jumps to the first
+	 * element with that id. The jump link under a job's title prints only when
+	 * that first form is the job's own. Static for the same reason as
+	 * {@see $apply_rendered}.
+	 *
+	 * @var array<int, bool>
+	 */
+	private static $apply_anchor = array();
+
+	/**
 	 * Constructor.
 	 *
 	 * @param JobFields $fields Field reader.
@@ -248,8 +261,19 @@ class JobDetails {
 			// and iframes an author with unfiltered_html put there.
 			// tests/Integration/JobPageKsesTest.php proves the allowlist lossless
 			// on the fullest appended block.
-			return $sample . $content . wp_kses(
-				Svg::strip_unsafe_elements( $details . $this->apply_html( $post_id ) . $related . $this->back_link_html() ),
+			// The jump to the form goes BEFORE the description: on a phone the
+			// form starts below the whole description and the details box, and
+			// this is the one way to reach it without scrolling past both.
+			// Built from the same apply_state() as the form itself, so it shows
+			// only when the page really takes applications.
+			// The apply block is built first, so the jump can tell whether a
+			// form target exists on this page (in this block, or rendered
+			// earlier by the body or a widget).
+			$apply = $this->apply_html( $post_id );
+			$jump  = wp_kses( $this->apply_jump_html( $post_id, $apply ), Svg::apply_form() );
+
+			return $sample . $jump . $content . wp_kses(
+				Svg::strip_unsafe_elements( $details . $apply . $related . $this->back_link_html() ),
 				Svg::apply_form()
 			);
 		} finally {
@@ -581,7 +605,14 @@ class JobDetails {
 				if ( '' === $label && '' === $value ) {
 					continue;
 				}
-				$html .= '<div class="vakanssi-detail"><dt>' . esc_html( $label ) . '</dt><dd>' . esc_html( $value ) . '</dd></div>';
+				// The salary row keeps its currency and amount on one line, the
+				// same as the careers row. Only while the row still holds the
+				// summary this method built: a value a details_rows callback
+				// rewrote is printed as the plain text it gave.
+				$value_html = ( isset( $row['key'] ) && 'salary' === $row['key'] && $value === $salary )
+					? JobFields::salary_html( $f['salary'] )
+					: esc_html( $value );
+				$html      .= '<div class="vakanssi-detail"><dt>' . esc_html( $label ) . '</dt><dd>' . $value_html . '</dd></div>';
 			}
 			$html .= '</dl>';
 		}
@@ -684,7 +715,110 @@ class JobDetails {
 		 */
 		$default = '<p class="vakanssi-apply vakanssi-apply--soon">' . esc_html__( 'Online applications for this position open soon.', 'vakanssi' ) . '</p>';
 
-		return (string) apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id );
+		$html = (string) apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id );
+
+		if ( ! isset( self::$apply_anchor[ $post_id ] ) && self::render_is_visible() && self::is_apply_form_target( $html ) ) {
+			self::$apply_anchor[ $post_id ] = true;
+		}
+
+		return $html;
+	}
+
+	/**
+	 * Whether apply markup carries the form target the jump link points at, as
+	 * it will PRINT: every producer prints apply markup through
+	 * wp_kses( Svg::strip_unsafe_elements( ... ), Svg::apply_form() ), so the
+	 * check runs on that same output, read with core's tag processor rather
+	 * than a pattern over the raw string. Text that only looks like the id (in a
+	 * comment, a <textarea>, a removed <script type="text/template">, or a
+	 * data-id attribute) does not count; an unquoted or spaced id="..." does.
+	 *
+	 * True when a tag's id is exactly "vakanssi-apply" and no tag carries
+	 * data-hp-apply-sent (the "Application received" panel that replaces the
+	 * form after a submission uses the same id). A `vakanssi/jobs/apply_markup`
+	 * callback that returns its own form without that id gets no jump link.
+	 *
+	 * @param string $html Apply markup, unescaped.
+	 * @return bool
+	 */
+	private static function is_apply_form_target( $html ) {
+		$html = (string) $html;
+		if ( false === stripos( $html, 'vakanssi-apply' ) ) {
+			return false;
+		}
+
+		$tags  = new \WP_HTML_Tag_Processor( wp_kses( Svg::strip_unsafe_elements( $html ), Svg::apply_form() ) );
+		$found = false;
+		while ( $tags->next_tag() ) {
+			if ( null !== $tags->get_attribute( 'data-hp-apply-sent' ) ) {
+				return false;
+			}
+			if ( 'vakanssi-apply' === $tags->get_attribute( 'id' ) ) {
+				$found = true;
+			}
+		}
+
+		return $found;
+	}
+
+	/**
+	 * The "Apply for this position" link printed under the job's title.
+	 *
+	 * - An external apply URL ({@see JobEligibility::apply_state()} says
+	 *   external): that URL, in a new tab, like the apply button below.
+	 * - Otherwise `#vakanssi-apply`, but only when the FIRST form carrying
+	 *   that id on this page is this job's own: in `$apply` (the apply block
+	 *   this append prints), or rendered by a visible earlier pass (a
+	 *   [vakanssi_job_apply] in the body, an Apply widget above the content).
+	 *   Another job's form placed first means no link, since the browser
+	 *   would land on that one. careers.js scrolls there,
+	 *   smoothly only without prefers-reduced-motion, and moves focus to the
+	 *   form's heading; with no script it is a plain in-page jump.
+	 * - Nothing otherwise: a closed job, one not taking applications yet, a
+	 *   sample job, a callback's own form without that id, and the page that
+	 *   shows "Application received" after a submission. A shortcut to a form
+	 *   that is not there would be a dead link at the top of the page.
+	 *
+	 * The label is the form heading's own words, so the link reads as what it
+	 * lands on.
+	 *
+	 * @param int    $post_id Job id.
+	 * @param string $apply   The apply markup this append is about to print.
+	 * @return string Escaped markup, or ''.
+	 */
+	private function apply_jump_html( $post_id, $apply ) {
+		$post_id = (int) $post_id;
+		if ( SampleJobs::is_sample( $post_id ) ) {
+			return '';
+		}
+
+		if ( JobEligibility::APPLY_EXTERNAL === ( new JobEligibility( $this->fields ) )->apply_state( $post_id ) ) {
+			$f = $this->fields->get( $post_id );
+
+			return sprintf(
+				'<p class="vakanssi-apply vakanssi-apply--jump"><a class="vakanssi-apply-button" href="%1$s" target="_blank" rel="noopener noreferrer">%2$s<span class="screen-reader-text"> %3$s</span></a></p>',
+				esc_url( $f['apply_url'] ),
+				esc_html__( 'Apply for this position', 'vakanssi' ),
+				esc_html__( '(opens in a new tab)', 'vakanssi' )
+			);
+		}
+
+		// The first form on the page is the one `#vakanssi-apply` lands on. A
+		// visible render before this one (a [vakanssi_job_apply id="..."] in a
+		// widget, say) may have placed ANOTHER job's form first; then this
+		// job's jump would land there, so it prints nothing. With nothing
+		// recorded (a template_redirect render records nothing), this append's
+		// own apply block decides.
+		$first = self::$apply_anchor ? (int) array_key_first( self::$apply_anchor ) : 0;
+		if ( $first ? $first === $post_id : self::is_apply_form_target( $apply ) ) {
+			return sprintf(
+				'<p class="vakanssi-apply vakanssi-apply--jump"><a class="vakanssi-apply-button" href="#vakanssi-apply" data-hp-apply-jump>%1$s%2$s</a></p>',
+				esc_html__( 'Apply for this position', 'vakanssi' ),
+				'<svg class="vakanssi-apply-jump-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>'
+			);
+		}
+
+		return '';
 	}
 
 	/**

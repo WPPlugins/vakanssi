@@ -417,7 +417,7 @@ class Shortcodes {
 			echo wp_kses_post( SampleJobs::staff_notice( 'listing' ) );
 		}
 
-		// Command bar (search / team / remote / sort). Progressive enhancement,
+		// Command bar (search / team / remote). Progressive enhancement,
 		// but the bar ships *visible* and is NOT revealed from JS: revealing it
 		// from careers.js happened after first paint and pushed the whole list
 		// down (a measured 0.034 CLS). It used to be hidden for no-JS visitors by
@@ -429,7 +429,13 @@ class Shortcodes {
 		// degradation: the listing is fully server-rendered, every role is in
 		// the DOM, and the controls are a native input and selects that simply
 		// do nothing.
-		if ( $show_filters ) {
+		// Sort orders the results, so it sits on the results line below with
+		// the count it orders, not in this bar. In a narrow theme column it
+		// used to wrap onto a row of its own here. The bar is printed only
+		// when a filtering control is left for it, so a sort-only placement
+		// does not leave an empty bar (and its hairline) above the count.
+		$bar_controls = array_values( array_diff( $controls, array( 'sort' ) ) );
+		if ( $show_filters && $bar_controls ) {
 			echo '<div class="vakanssi-jobs-bar" data-hp-filters>';
 
 			// Search — grows to own the row.
@@ -467,27 +473,16 @@ class Shortcodes {
 				);
 			}
 
-			// Sort — client-side reordering of the rendered rows.
-			if ( in_array( 'sort', $controls, true ) ) {
-				echo '<span class="vakanssi-jobs-select vakanssi-jobs-select--sort">';
-				printf(
-					'<select class="vakanssi-jobs-select-input" data-hp-sort-select aria-label="%s">',
-					esc_attr__( 'Sort roles', 'vakanssi' )
-				);
-				printf( '<option value="newest">%s</option>', esc_html__( 'Newest', 'vakanssi' ) );
-				printf( '<option value="az">%s</option>', esc_html__( 'A–Z', 'vakanssi' ) );
-				printf( '<option value="team">%s</option>', esc_html__( 'By team', 'vakanssi' ) );
-				echo '</select>';
-				echo wp_kses( $this->chevron_icon(), Svg::icons() );
-				echo '</span>';
-			}
-
 			echo '</div>';
 		}
 
-		// Meta line: the live open-role count (always present; works with no JS)
-		// and the removable active-filter chips careers.js fills in.
+		// Meta line: the live open-role count (always present; works with no JS),
+		// the removable active-filter chips careers.js fills in, and the sort.
+		// The count and the chips share one wrapper: careers.css lays the line
+		// out as two grid columns, the wrapper (where the chips wrap under the
+		// count) and the sort, so the sort can never wrap onto a line of its own.
 		echo '<div class="vakanssi-jobs-meta">';
+		echo '<div class="vakanssi-jobs-summary">';
 		if ( $closed > 0 ) {
 			// include_expired="true" put closed roles in this list, so calling
 			// every row an "open role" would be untrue on a page candidates
@@ -533,6 +528,24 @@ class Shortcodes {
 			/* translators: %s: name of the filter being cleared (a team, or "Remote only"). */
 			esc_attr__( 'Clear %s filter', 'vakanssi' )
 		);
+		echo '</div>';
+
+		// Sort: client-side reordering of the rendered rows. Last in the meta
+		// line, so it follows the count and the chips in keyboard order, and
+		// sits in the line's second column (left in RTL), level with the count.
+		if ( in_array( 'sort', $controls, true ) ) {
+			echo '<span class="vakanssi-jobs-select vakanssi-jobs-select--sort">';
+			printf(
+				'<select class="vakanssi-jobs-select-input" data-hp-sort-select aria-label="%s">',
+				esc_attr__( 'Sort roles', 'vakanssi' )
+			);
+			printf( '<option value="newest">%s</option>', esc_html__( 'Newest', 'vakanssi' ) );
+			printf( '<option value="az">%s</option>', esc_html__( 'A–Z', 'vakanssi' ) );
+			printf( '<option value="team">%s</option>', esc_html__( 'By team', 'vakanssi' ) );
+			echo '</select>';
+			echo wp_kses( $this->chevron_icon(), Svg::icons() );
+			echo '</span>';
+		}
 		echo '</div>';
 
 		// $rows is already escaped: render_job_row() prints each row, the
@@ -1230,7 +1243,9 @@ class Shortcodes {
 			$facts .= '<span class="vakanssi-job-fact">' . esc_html( $type ) . '</span>';
 		}
 		if ( '' !== $salary ) {
-			$facts .= '<span class="vakanssi-job-fact vakanssi-job-fact--salary">' . esc_html( $salary ) . '</span>';
+			// salary_html() escapes both halves and keeps the currency and the
+			// amount together on one line (see JobFields::salary_parts()).
+			$facts .= '<span class="vakanssi-job-fact vakanssi-job-fact--salary">' . JobFields::salary_html( $f['salary'] ) . '</span>';
 		}
 
 		// The optional Apply control owns the right-hand column when it renders,

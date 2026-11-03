@@ -466,7 +466,64 @@
 		}
 	}
 
+	/**
+	 * The "Apply for this position" link under a job's title
+	 * (JobDetails::apply_jump_html()) is a plain `#vakanssi-apply` link, so it
+	 * works with no script. This adds what a bare fragment jump does not do:
+	 * keyboard and screen-reader focus lands on the form's heading (a fragment
+	 * jump only moves the sequential-navigation start point, and says nothing),
+	 * and the scroll is smooth, except for a visitor who asked for reduced
+	 * motion. A link whose target is missing (a theme or builder that left the
+	 * form off the page) is left to the browser.
+	 *
+	 * @param {HTMLAnchorElement} link The jump link.
+	 */
+	function initApplyJump( link ) {
+		if ( link.hasAttribute( 'data-hp-jump-ready' ) ) {
+			return;
+		}
+		link.setAttribute( 'data-hp-jump-ready', '1' );
+
+		link.addEventListener( 'click', function ( event ) {
+			var hash = link.getAttribute( 'href' ) || '';
+			var target = '#' === hash.charAt( 0 ) ? document.getElementById( hash.slice( 1 ) ) : null;
+			if ( ! target ) {
+				return;
+			}
+			event.preventDefault();
+
+			// 'instant', not 'auto': 'auto' follows the page's CSS
+			// scroll-behavior, so a theme or Custom CSS with
+			// `html { scroll-behavior: smooth }` would still animate the jump
+			// for a visitor who asked for reduced motion. A browser that
+			// rejects 'instant' gets the plain jump.
+			var reduce = !! ( window.matchMedia && window.matchMedia( '(prefers-reduced-motion: reduce)' ).matches );
+			if ( target.scrollIntoView ) {
+				try {
+					target.scrollIntoView( { behavior: reduce ? 'instant' : 'smooth', block: 'start' } );
+				} catch ( e ) {
+					target.scrollIntoView( true );
+				}
+			}
+
+			var heading = target.querySelector( 'h2, h3' ) || target;
+			if ( ! heading.hasAttribute( 'tabindex' ) ) {
+				heading.setAttribute( 'tabindex', '-1' );
+			}
+			try {
+				heading.focus( { preventScroll: true } );
+			} catch ( e ) {
+				heading.focus();
+			}
+		} );
+	}
+
 	ready( function () {
+		var jumps = document.querySelectorAll( '[data-hp-apply-jump]' );
+		for ( var k = 0; k < jumps.length; k++ ) {
+			initApplyJump( jumps[ k ] );
+		}
+
 		var sent = document.querySelector( '[data-hp-apply-sent]' );
 		if ( sent ) {
 			initApplySent( sent );

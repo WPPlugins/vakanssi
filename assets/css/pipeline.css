@@ -466,26 +466,44 @@
 	border-end-start-radius: 0;
 }
 
-/* Withdrawn applications: dim the card's content and badge it, so a withdrawn
-   candidate is distinguishable at a glance in the board and list (not just the
-   drawer). The dimming skips the badge itself: at 0.72 opacity its muted
-   text on white drops from 5.2:1 to about 3.0:1, under the AA floor for
-   11px text. */
-.vakanssi-card--withdrawn > .vakanssi-monogram,
-.vakanssi-card--withdrawn .vakanssi-card-main > :not(.vakanssi-card-withdrawn) {
-	opacity: 0.72;
+/* Withdrawn applications: the card is set aside, not faded. It sits flat (no
+   shadow, no hover lift) on the Paper tint instead of white, so in a column
+   of white cards it reads as "out of the running" from across the board. Its
+   text keeps full contrast: the old 0.72 opacity fade put the muted text at
+   about 3.0:1, under AA. The pill below names the status in words and with a
+   leaving arrow, so neither colour nor surface carries it alone. After
+   --new, so a withdrawn unviewed card keeps the accent edge but not the teal
+   fill; before --moved, whose success ring and tint win while they show,
+   under the pointer too.
+   Fixed tokens only, so the admin colour scheme never changes it. */
+.vakanssi-card--withdrawn {
+	background: var(--vak-canvas, #f4faf8);
+	box-shadow: none;
 }
 
-/* The drawer's Withdrawn status pill (.vakanssi-rail-status with
-   .vakanssi-status--withdrawn), so one status has one look on every screen:
-   fully rounded, 11px semibold, muted text on white inside a hairline border
-   (5.2:1, AA for small text). Neutral on purpose: red is Rejected on the
-   profile and in the drawer. Fixed tokens only, so the admin colour scheme
-   never changes it. */
+/* Still answers the pointer (stronger edge, white surface), without the lift.
+   A state ring (moved, below, or one a module adds in its own stylesheet)
+   has its own :hover/:active rule after this one, so it still shows under
+   the pointer. */
+.vakanssi-card--withdrawn:hover,
+.vakanssi-card--withdrawn:active {
+	transform: none;
+	background: var(--vakanssi-surface, #fff);
+	box-shadow: none;
+}
+
+/* The shape and colours of the drawer's Withdrawn status pill
+   (.vakanssi-rail-status with .vakanssi-status--withdrawn): fully rounded,
+   11px semibold, muted text inside a hairline border (5.2:1 on white). The
+   board and List add the leaving arrow; the drawer's status pill, shared by
+   every status, has none. Neutral on purpose: red is Rejected on the profile
+   and in the drawer. The fill stays white on the Paper card, so the pill
+   reads as a label on it. */
 .vakanssi-card-withdrawn,
 .vakanssi-row-withdrawn {
 	display: inline-flex;
 	align-items: center;
+	gap: 4px;
 	padding: 2px 8px;
 	border: 1px solid var(--vakanssi-border, #d5e5e1);
 	border-radius: var(--vak-radius-pill, 999px);
@@ -496,6 +514,21 @@
 	line-height: 1.5;
 	white-space: nowrap;
 	vertical-align: middle;
+}
+
+/* The leaving arrow. It points out of the door, toward the line's end, so
+   right-to-left pages mirror it. */
+.vakanssi-withdrawn-icon {
+	flex: 0 0 auto;
+	inline-size: 12px;
+	block-size: 12px;
+	width: 12px;
+	height: 12px;
+	margin-inline-start: -1px;
+}
+
+[dir="rtl"] .vakanssi-withdrawn-icon {
+	transform: scaleX( -1 );
 }
 
 /* On the card it gets its own line under the job title, flush with the
@@ -527,8 +560,15 @@
 	animation: hp-card-moved 700ms ease-out 2;
 }
 
-.vakanssi-card--moved:hover {
+/* The ring and tint win under the pointer as well: .vakanssi-card:hover and
+   :active (and the withdrawn card's flat hover) would otherwise replace them
+   with the lift shadow. Every state ring follows this rule. */
+.vakanssi-card--moved:hover,
+.vakanssi-card--moved:active {
 	border-color: var(--vakanssi-success, #1a7f37);
+	background: #eef7f0;
+	background: color-mix( in srgb, var(--vakanssi-success, #1a7f37) 8%, var(--vakanssi-surface, #fff) );
+	box-shadow: 0 0 0 2px rgba( 26, 127, 55, 0.5 );
 }
 
 @keyframes hp-card-moved {

@@ -2152,10 +2152,11 @@
 	 * row, so a module adds its field there and renders it here.
 	 *
 	 * A descriptor's optional `label` is plain text announced in place of the
-	 * marker's node: the card is named from its rendered parts (see Card), so
-	 * with a label the node is hidden from assistive tech and the label is
-	 * read; without one the node's own text is read, and an icon-only node
-	 * says nothing.
+	 * marker's node: the card's description is built from its rendered parts
+	 * (see Card; since 1.3.8 markers are read in the description, after the
+	 * card's name), so with a label the node is hidden from assistive tech and
+	 * the label is read; without one the node's own text is read, and an
+	 * icon-only node says nothing.
 	 *
 	 * @param {Object} app One shaped application row.
 	 * @return {Array} `{ id, node, label }` descriptors.
@@ -2170,33 +2171,63 @@
 		} );
 	}
 
+	/**
+	 * The small "leaving" arrow on the Withdrawn pill (Lucide log-out), so the
+	 * status is not told by the pill's words and colour alone. Decorative: the
+	 * pill's text is the label. It points out of the door, so RTL mirrors it
+	 * (see pipeline.css).
+	 *
+	 * @return {Object} SVG element.
+	 */
+	function withdrawnIcon() {
+		return el( 'svg', {
+			className: 'vakanssi-withdrawn-icon',
+			viewBox: '0 0 24 24',
+			width: 12,
+			height: 12,
+			fill: 'none',
+			stroke: 'currentColor',
+			strokeWidth: 2.2,
+			strokeLinecap: 'round',
+			strokeLinejoin: 'round',
+			'aria-hidden': 'true',
+			focusable: 'false',
+		},
+		el( 'path', { d: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4' } ),
+		el( 'path', { d: 'M16 17l5-5-5-5' } ),
+		el( 'path', { d: 'M21 12H9' } ) );
+	}
+
 	function Card( props ) {
 		var app = props.app;
 		var markers = cardMarkers( app );
 		// The card is a button, and a button's accessible name replaces its
 		// content for assistive tech. A hand-built aria-label kept dropping
-		// parts of the card (the "new" marker, the date, the rating, the CV and
-		// "+N" signals), so the name is taken from the rendered parts instead:
-		// every part that carries meaning has an id, listed in reading order in
-		// aria-labelledby, and purely visual glyphs are aria-hidden. A part
-		// added to the card without an id here is simply not announced, never
-		// announced wrongly.
+		// parts of the card, so both the name and the description are taken
+		// from the rendered parts instead: every part that carries meaning has
+		// an id, and purely visual glyphs are aria-hidden. The NAME is who and
+		// what (the person, the job, Withdrawn), so moving through a column
+		// reads one short identity per card; everything else (markers, "new",
+		// the date, the rating, the CV and "+N" signals) is the DESCRIPTION,
+		// which a screen reader reads after a pause. A part added to the card
+		// without an id here is simply not announced, never announced wrongly.
 		var idBase = 'vakanssi-card-' + app.id + '-';
-		var parts = [];
-		function partId( name ) {
+		var nameParts = [];
+		var descParts = [];
+		function partId( list, name ) {
 			var id = idBase + name;
-			parts.push( id );
+			list.push( id );
 			return id;
 		}
-		var nameId = partId( 'name' );
-		var jobId = partId( 'job' );
+		var nameId = partId( nameParts, 'name' );
+		var jobId = partId( nameParts, 'job' );
 		var withdrawn = 'withdrawn' === app.status
-			? el( 'span', { id: partId( 'status' ), className: 'vakanssi-card-withdrawn' }, __( 'Withdrawn', 'vakanssi' ) )
+			? el( 'span', { id: partId( nameParts, 'status' ), className: 'vakanssi-card-withdrawn' }, withdrawnIcon(), __( 'Withdrawn', 'vakanssi' ) )
 			: null;
 		var markerEls = markers.map( function ( m, i ) {
 			// A marker with a label is announced by that label; its visual node
 			// is hidden from assistive tech so it is not read twice.
-			return el( 'span', { key: m.id || ( 'marker-' + i ), id: partId( 'marker-' + i ), className: 'vakanssi-card-marker' },
+			return el( 'span', { key: m.id || ( 'marker-' + i ), id: partId( descParts, 'marker-' + i ), className: 'vakanssi-card-marker' },
 				m.label ? el( 'span', { 'aria-hidden': 'true' }, m.node ) : m.node,
 				m.label ? el( 'span', { className: 'screen-reader-text' }, m.label ) : null
 			);
@@ -2204,24 +2235,36 @@
 		// Unviewed is shown visually via the .vakanssi-card--new tint + accent
 		// edge (see CSS); this stays for screen readers only.
 		var newMarker = app.is_new
-			? el( 'span', { id: partId( 'new' ), className: 'screen-reader-text' }, __( 'New, not yet viewed', 'vakanssi' ) )
+			? el( 'span', { id: partId( descParts, 'new' ), className: 'screen-reader-text' }, __( 'New, not yet viewed', 'vakanssi' ) )
 			: null;
 		var dateText = app.created_at ? timeAgo( app ) : '';
-		var dateEl = el( 'span', { id: dateText ? partId( 'date' ) : undefined, className: 'vakanssi-card-date' }, dateText );
-		var ratingEl = app.rating ? stars( app.rating, partId( 'rating' ) ) : null;
+		var dateEl = el( 'span', { id: dateText ? partId( descParts, 'date' ) : undefined, className: 'vakanssi-card-date' }, dateText );
+		var ratingEl = app.rating ? stars( app.rating, partId( descParts, 'rating' ) ) : null;
 		var cvEl = app.has_cv
-			? el( 'span', { id: partId( 'cv' ), className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
+			? el( 'span', { id: partId( descParts, 'cv' ), className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
 			: null;
-		var relatedLabel = app.related_count
-			? sprintf( /* translators: %d: number of other applications by this person. */ __( '%d other application(s) by this person', 'vakanssi' ), app.related_count )
+		var relatedCount = parseInt( app.related_count, 10 ) || 0;
+		var relatedLabel = relatedCount
+			? sprintf(
+				/* translators: %d: number of other applications by this person. */
+				_n( '%d other application by this person', '%d other applications by this person', relatedCount, 'vakanssi' ),
+				relatedCount
+			)
 			: '';
-		var relatedEl = app.related_count
+		// role="img": a plain span's aria-label is not a name (ARIA prohibits
+		// it on a generic element), so without a role the label is not
+		// reliably announced. The inner dir="ltr" span isolates the "+N" so a
+		// right-to-left page does not reorder it to "N+". The pill itself keeps
+		// the page's direction, like every element around it, so an element
+		// with one-sided logical spacing never has that spacing flipped.
+		var relatedEl = relatedCount
 			? el( 'span', {
-				id: partId( 'related' ),
+				id: partId( descParts, 'related' ),
 				className: 'vakanssi-card-related',
+				role: 'img',
 				title: relatedLabel,
 				'aria-label': relatedLabel,
-			}, '+' + app.related_count )
+			}, el( 'span', { dir: 'ltr' }, '+' + relatedCount ) )
 			: null;
 
 		return el(
@@ -2244,7 +2287,8 @@
 				},
 				tabIndex: 0,
 				role: 'button',
-				'aria-labelledby': parts.join( ' ' ),
+				'aria-labelledby': nameParts.join( ' ' ),
+				'aria-describedby': descParts.length ? descParts.join( ' ' ) : undefined,
 			},
 			monogram( app.monogram ),
 			el( 'div', { className: 'vakanssi-card-main' },

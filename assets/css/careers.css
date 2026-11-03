@@ -255,6 +255,32 @@ html:has(.vakanssi-jobs-board) {
 	border-radius: var(--vakanssi-radius, 6px);
 }
 
+/* The search box and the remote switch are <label>s, and themes style bare
+   `label`: Twenty Twenty-One gives every label a 10px bottom margin, its form
+   font size and a 500 weight. That margin made the search field's margin box
+   taller than the selects', so the centred row put its border 4px above
+   theirs. These (0,2,0) rules restate only what a label reset reaches;
+   everything else stays on the single-class rules, where a site's Custom CSS
+   can still restyle it.
+
+   The label's font size is the one the selects use, and the input inherits it
+   (1em below), so the field's padding (0.5em) and line box (1.4) resolve
+   against the same size as a select's, and the two come out the same height
+   whatever size the theme's label rule asks for. */
+.vakanssi-jobs-bar .vakanssi-jobs-search {
+	margin: 0;
+	font-size: 0.875em;
+	font-size: var(--vakanssi-text-sm, 0.875em);
+	font-weight: 400;
+	line-height: 1.4;
+}
+
+.vakanssi-jobs-bar .vakanssi-jobs-remote {
+	margin: 0;
+	font-weight: 400;
+	line-height: 1.4;
+}
+
 .vakanssi-jobs-search:focus-within {
 	border-color: #0f766e;
 	border-color: var(--vakanssi-accent, #0f766e);
@@ -296,8 +322,7 @@ html:has(.vakanssi-jobs-board) {
 	margin: 0;
 	padding: 0;
 	font: inherit;
-	font-size: 0.875em;
-	font-size: var(--vakanssi-text-sm, 0.875em);
+	font-size: 1em;
 	line-height: 1.4;
 	color: #1e2936;
 	color: var(--vakanssi-ink, #1e2936);
@@ -317,15 +342,17 @@ html:has(.vakanssi-jobs-board) {
 	outline: none;
 }
 
-/* Styled native selects (team + sort) — the native arrow is replaced by our
-   own chevron so both controls match the search field. */
+/* Styled native selects (team in the bar, sort on the meta line): the native
+   arrow is replaced by our own chevron so both controls match the search
+   field. */
 .vakanssi-jobs-select {
 	position: relative;
 	display: inline-flex;
 	align-items: center;
 }
 
-.vakanssi-jobs-bar .vakanssi-jobs-select-input {
+.vakanssi-jobs-bar .vakanssi-jobs-select-input,
+.vakanssi-jobs-meta .vakanssi-jobs-select-input {
 	box-sizing: border-box;
 	margin: 0;
 	font: inherit;
@@ -355,7 +382,8 @@ html:has(.vakanssi-jobs-board) {
 	appearance: none;
 }
 
-.vakanssi-jobs-bar .vakanssi-jobs-select-input:focus {
+.vakanssi-jobs-bar .vakanssi-jobs-select-input:focus,
+.vakanssi-jobs-meta .vakanssi-jobs-select-input:focus {
 	outline: none;
 	border-color: #0f766e;
 	border-color: var(--vakanssi-accent, #0f766e);
@@ -453,25 +481,70 @@ html:has(.vakanssi-jobs-board) {
 	outline-offset: 2px;
 }
 
-/* Meta line — the live open-role count plus removable active-filter chips.
-   Always visible (the count works with no JS); chips are added by careers.js. */
+/* Meta line — the live open-role count, the removable active-filter chips,
+   and the sort. Always visible (the count works with no JS); chips are added
+   by careers.js.
+
+   Two grid columns: the count and its chips (.vakanssi-jobs-summary) take
+   what is left, the sort takes its own width. Grid columns do not wrap, so
+   the sort stays level with the count whatever the theme's column width, the
+   language, or the chips: two earlier flex layouts each found a width where
+   the sort fell onto a line of its own. In RTL the columns flow from the
+   right, so the sort sits on the left. */
 .vakanssi-jobs-meta {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: 0.5rem 0.85rem;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: start;
+	column-gap: 0.85rem;
 	/* Reserve the active-filter chip's height so selecting a team or toggling
-	   remote surfaces a chip without growing the row (and shifting the list).
-	   The chip pins its own line-height below, so its height is known here
-	   (~1.55em) whatever line-height the theme gives inline text; 1.75em
-	   leaves a little to spare. Content-box on purpose: under a theme's `* { box-sizing:
-	   border-box }` (Tailwind preflight, every normalize descendant) the
-	   reservation would have to cover the row's own top padding and border
-	   too, and the chip outgrew what was left. */
+	   remote surfaces a chip without growing the row (and shifting the list),
+	   as long as it fits beside the count. The chip pins its own line-height
+	   below, so its height is known here (~1.55em) whatever line-height the
+	   theme gives inline text; 1.75em leaves a little to spare. Content-box
+	   on purpose: under a theme's `* { box-sizing: border-box }` (Tailwind
+	   preflight, every normalize descendant) the reservation would have to
+	   cover the row's own top padding and border too, and the chip outgrew
+	   what was left. */
 	box-sizing: content-box;
 	min-height: 1.75em;
 	min-block-size: 1.75em;
 	margin-block-end: 1.1rem;
+}
+
+/* Column 1: the count, then each chip, wrapping under the count when they do
+   not fit beside it. `min-inline-size: 0` down this chain lets a long chip
+   shrink to the column and end in an ellipsis (below) instead of widening
+   the page. Chips sit 0.4rem apart; the count keeps a little more room
+   before the first one. */
+.vakanssi-jobs-meta .vakanssi-jobs-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem;
+	min-inline-size: 0;
+}
+
+/* The count's line is as tall as the sort (its 1.4 line, 0.3em padding top
+   and bottom, and a 1px border, all at the same text size), with the text
+   centred in it: the sort's top edge and the count's first line start level,
+   and the text reads centred on the control. The text may wrap inside the
+   column on a very narrow screen rather than push the sort. */
+.vakanssi-jobs-meta .vakanssi-jobs-count {
+	display: flex;
+	align-items: center;
+	min-block-size: calc(2em + 2px);
+	min-inline-size: 0;
+	margin-inline-end: 0.45rem;
+}
+
+/* Column 2: the sort, at the line's end. */
+.vakanssi-jobs-meta .vakanssi-jobs-select--sort {
+	grid-column: 2;
+	grid-row: 1;
+}
+
+.vakanssi-jobs-meta .vakanssi-jobs-select-input {
+	padding-block: 0.3em;
 }
 
 .vakanssi-jobs-count {
@@ -642,6 +715,20 @@ html:has(.vakanssi-jobs-board) {
 	gap: 0.4rem;
 }
 
+/* On the results line the chip container drops its own box, so each chip is
+   an item of the summary column next to the count: the first chip can sit
+   beside the count while a second wraps under it, and with no chips there is
+   no box to cost the column a gap. Clicks still reach the container
+   (careers.js delegates the clear buttons to it); only its box is gone. */
+.vakanssi-jobs-meta .vakanssi-jobs-activefilters {
+	display: contents;
+}
+
+.vakanssi-jobs-meta .vakanssi-jobs-activefilter {
+	min-inline-size: 0;
+	max-inline-size: 100%;
+}
+
 .vakanssi-jobs-activefilter {
 	display: inline-flex;
 	align-items: center;
@@ -665,7 +752,13 @@ html:has(.vakanssi-jobs-board) {
 	line-height: 1.4;
 }
 
+/* A long team name ends in an ellipsis inside its chip rather than running
+   past its column and widening the page. The full name stays in the clear
+   button's aria-label and in the team picker above. */
 .vakanssi-jobs-activefilter-text {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
@@ -855,7 +948,10 @@ html:has(.vakanssi-jobs-board) {
 /* Meta: one quiet line beneath the title — no pills. Salary carries weight,
    "Remote" a subtle accent; middot separators are added in CSS (RTL-safe). */
 .vakanssi-job-meta {
-	display: block;
+	display: flex;
+	flex-wrap: wrap;
+	column-gap: 1.25em;
+	overflow: hidden;
 	margin-block-start: 0.4rem;
 	color: #5f6b7a;
 	color: var(--vakanssi-muted, #5f6b7a);
@@ -864,9 +960,28 @@ html:has(.vakanssi-jobs-board) {
 	line-height: 1.5;
 }
 
-.vakanssi-job-fact + .vakanssi-job-fact::before {
+/* The facts wrap as whole units: on a phone the line breaks between facts,
+   never inside a short one ("Full-" / "time"). A fact longer than the whole
+   line wraps inside itself: `min-inline-size: 0` lets the flex item shrink
+   below its longest word, and `overflow-wrap: anywhere` breaks a single
+   unbroken word (a long location typed without spaces) rather than letting
+   the meta box clip it.
+
+   Each fact's separator sits in the gap before it. On the first fact of a
+   line that gap is outside the meta box, where `overflow: hidden` above clips
+   it, so no line opens with a stray dot. Logical inset, so it mirrors in RTL. */
+.vakanssi-job-fact {
+	position: relative;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.vakanssi-job-fact::before {
 	content: "\00B7";
-	margin-inline: 0.5em;
+	position: absolute;
+	inset-inline-start: -1.25em;
+	inline-size: 1.25em;
+	text-align: center;
 	color: #98a2b0;
 	color: var(--vakanssi-faint, #98a2b0);
 }
@@ -883,6 +998,12 @@ html:has(.vakanssi-jobs-board) {
 	color: var(--vakanssi-ink, #1e2936);
 	font-weight: 600;
 	font-variant-numeric: tabular-nums;
+}
+
+/* Currency and amount stay on one line ("EUR 4,000–5,500"); the period after
+   them may wrap. Used in the careers row and the job page's details box. */
+.vakanssi-salary-amount {
+	white-space: nowrap;
 }
 
 .vakanssi-job-go {
@@ -1329,6 +1450,36 @@ html:has(.vakanssi-jobs-board) {
 	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba(20, 30, 45, 0.05));
 }
 
+/* The jump to the form under the job's title. It reuses the apply button's
+   look (and any Custom CSS a site wrote for `.vakanssi-apply
+   .vakanssi-apply-button`), so the page has one apply style. It sits between
+   the title and the description, so it takes less air than the CTA block. */
+.vakanssi-apply.vakanssi-apply--jump {
+	margin: 0 0 1.5rem;
+	margin-block: 0 1.5rem;
+	margin-inline: 0;
+}
+
+.vakanssi-apply--jump .vakanssi-apply-button {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45em;
+}
+
+.vakanssi-apply--jump .vakanssi-apply-jump-icon {
+	flex: none;
+	inline-size: 1em;
+	block-size: 1em;
+}
+
+/* Where the jump lands: keep the form's top edge off the very top of the
+   window. The admin bar logged-in staff see needs nothing extra here: core's
+   admin-bar.css already gives the page `scroll-padding-top` of the bar's
+   height, and a jump adds that to this margin. */
+.vakanssi-apply-form {
+	scroll-margin-block-start: 1.5rem;
+}
+
 .vakanssi-apply--soon {
 	color: #5f6b7a;
 	color: var(--vakanssi-muted, #5f6b7a);
@@ -1545,8 +1696,15 @@ html:has(.vakanssi-jobs-board) {
    like text (never as its own far-side column). The checkbox centers on the
    FIRST text line whatever font/line-height the host theme brings: 1lh is
    the label's line box (line-height: inherit guards against theme input
-   resets like normalize's 1.15); the static 0.25em stays as the fallback
-   for browsers without the lh unit. */
+   resets like normalize's 1.15); the static 0.15em stays as the fallback
+   for browsers without the lh unit.
+
+   `font-size: inherit` is what makes the em sizes below mean the label's
+   text. Form controls do not inherit font size: the browser gives an input
+   its own 13.33px, so on a theme that leaves inputs alone (Twenty
+   Twenty-Five) the old `1em` box rendered 13px beside 16px text, and its
+   `1lh` was the input's line, not the label's. At 1.25em of the label's
+   0.875em the box is about 20px on an 18px body. */
 .vakanssi-consent label {
 	display: flex;
 	gap: 0.6em;
@@ -1560,13 +1718,23 @@ html:has(.vakanssi-jobs-board) {
 
 .vakanssi-apply-form .vakanssi-consent input[type="checkbox"] {
 	flex: 0 0 auto;
-	inline-size: 1em;
-	block-size: 1em;
+	font-size: inherit;
+	inline-size: 1.25em;
+	block-size: 1.25em;
 	line-height: inherit;
-	margin: 0.25em 0 0;
-	margin-block: 0.25em 0;
+	margin: 0.15em 0 0;
+	margin-block: 0.15em 0;
 	margin-inline: 0;
-	margin-block-start: calc( ( 1lh - 1em ) / 2 );
+	margin-block-start: calc( ( 1lh - 1.25em ) / 2 );
+	cursor: pointer;
+}
+
+/* A theme that sets `outline: none` on inputs would leave the box with no
+   keyboard focus at all; this one is drawn in the brand accent. */
+.vakanssi-apply-form .vakanssi-consent input[type="checkbox"]:focus-visible {
+	outline: 2px solid #0f766e;
+	outline: 2px solid var(--vakanssi-accent, #0f766e);
+	outline-offset: 2px;
 }
 
 .vakanssi-consent-text {
