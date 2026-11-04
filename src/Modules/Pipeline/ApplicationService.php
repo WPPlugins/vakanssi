@@ -399,7 +399,12 @@ class ApplicationService {
 		// Optimistic-concurrency precondition. Absent means legacy
 		// last-write-wins, so existing callers are unaffected.
 		if ( null !== $expected_rating ) {
-			$expected = max( 0, min( 4, (int) $expected_rating ) );
+			// The stored value the caller read, not clamped to the scale: a
+			// row stored outside it (a direct database edit or third-party
+			// code) is claimed by what it holds, or no precondition could ever match
+			// it and every save would be a conflict. The column's own range
+			// (tinyint unsigned) is the only bound.
+			$expected = max( 0, min( 255, (int) $expected_rating ) );
 
 			$conflict = new \WP_Error(
 				'vakanssi_conflict',

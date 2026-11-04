@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.8
+Stable tag: 1.3.9
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -147,15 +147,17 @@ apply button look the same whichever theme you run.
 Yes. Under **Hiring → Settings → Jobs & Careers → Appearance** you can turn off Vakanssi's front-end stylesheet
 entirely, if your theme styles the markup. For your own styling, use WordPress's built-in editor at
 **Appearance → Customize → Additional CSS**, which adds no extra request. Vakanssi keeps its own
-selectors deliberately low-weight and its class names stable. Match their weight, such as
+selectors as light as theme-proofing allows and its class names stable. Match their weight, such as
 `.vakanssi-apply-form .vakanssi-apply-button` for the application form's Submit button or
-`.vakanssi-apply .vakanssi-apply-button` for a job's Apply link, and style `:hover`, `:focus` and
+`:root p.vakanssi-apply a.vakanssi-apply-button` for a job's Apply link, and style `:hover`, `:focus` and
 `:active` as well, since Vakanssi sets those too. On most pages that is enough without `!important`.
 
 The same `vakanssi-` class names are on the careers and job pages under block themes and classic
-themes alike, so one rule covers both. On a block theme your theme keeps control of the page width
-and spacing and Vakanssi adds no styling of its own to those wrappers, so your rules apply exactly
-as you write them.
+themes alike, so one rule covers both. On a block theme your theme keeps control of the spacing,
+and Vakanssi sets only the column the careers page, the jobs archive and a job share: override it with
+`.vakanssi-careers-page { --wp--style--global--content-size: 1100px; --wp--style--global--wide-size: 1100px; }`
+(the same on `.vakanssi-careers-archive` and `.vakanssi-single-job`). The job list keeps a 960px reading
+width inside that column; add `--vakanssi-measure: 1100px;` to the same rule to widen the list too.
 
 = Do I need any special server setup for a production site? =
 
@@ -225,6 +227,21 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.9 =
+* Changed: the careers page, job pages and apply form use a calmer text size on every theme, with spacing that scales with it. The job description keeps your theme's own text style.
+* Changed: on block themes the careers page title and job list share one column and job pages use the same width; on wide classic themes the list keeps a comfortable reading width.
+* Changed: form field borders are easier to see, and clicking a link or button no longer draws a box around it. Keyboard users still see a clear focus ring.
+* New: a setting (Settings > Jobs & Careers > Job page) and the vakanssi/jobs/apply_jump_markup filter remove the Apply button at the top of a job page.
+* Changed: the apply form lists every problem at once, links each one to its field and moves focus to the list. Name, email, phone and file messages say exactly what to fix.
+* Fixed: a page left open too long or sent too quickly no longer clears what the candidate typed.
+* Fixed: a phone number with letters is no longer dropped silently, and numbers pasted with hidden characters or unusual dashes are saved cleanly.
+* Changed: the CV field states its size limit, checks the size before uploading and shows the chosen file with a Remove button.
+* Fixed: country names can be translated, and Hebrew pages show questions, file sizes and the required mark in the right order.
+* Fixed: nothing on the careers or job pages scrolls sideways on narrow screens, Twenty Twenty-One's focused Apply button is readable, and Astra no longer underlines job rows.
+* Fixed: board animations stop when reduced motion is on, moved cards keep an outline in high-contrast mode, "today" follows the site's calendar day, ratings above four show as four, and an application no longer shows twice while the board loads.
+* Changed: the setup wizard names both likely causes when the careers page shows no jobs.
+* Developers: Custom CSS for the Apply button should use :root p.vakanssi-apply a.vakanssi-apply-button (rules written for 1.3.8 may no longer win). vakanssi/intake/validate may return a WP_Error, vakanssi/intake/form_fields gets a third argument, and the REST expected_rating accepts the stored value.
+
 = 1.3.8 =
 * Changed: a withdrawn application on the board sits flat on a pale card with full-contrast text, and its Withdrawn label (board and List) has a small leaving icon.
 * Changed: screen readers hear a board card's candidate, job and status first, then its date, rating, CV and other applications as its description.
@@ -237,20 +254,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: a card you just moved stays highlighted while the pointer is over it.
 * Fixed: the job editor's closing-date check uses your site's time zone.
 * Developers: the careers sort moved from .vakanssi-jobs-bar to .vakanssi-jobs-meta (count and chips are in .vakanssi-jobs-summary); salary markup passed to vakanssi/jobs/listing_row and vakanssi/jobs/details_markup includes a vakanssi-salary-amount span; a vakanssi/pipeline/candidate_context filter that removes keys no longer causes warnings.
-
-= 1.3.7 =
-* Changed: the Withdrawn badge on board cards and List rows is now a clear pill that matches the drawer's Withdrawn status.
-* Fixed: screen readers now announce everything on a board card: the candidate, job, Withdrawn status, whether it is new, when they applied, the rating, a CV on file and their other applications.
-* Fixed: the drawer and the board, including cards added by live updates, show application dates in your site's time zone and date format, matching the printed sheet.
-* Fixed: the setup wizard's careers checks are cleared when a published page is moved to another post type.
-
-= 1.3.6 =
-* Fixed: the setup wizard's receipt no longer says your careers page was never checked a minute after it was checked. The result stays until something that can change it is saved, and the receipt shows when the checks ran, with a link to check again.
-* Fixed: the personal-data export a candidate receives names each application's status (Active, Hired, Rejected, Withdrawn), and Hiring HQ's Latest applications names every status other than Active.
-* Fixed: Add application shows the source by name ("Added manually"), and a typed source name such as "Referral" is saved as that source, also when it is typed in the site's language by an admin who uses another language.
-* Changed: one application's own views (the drawer header, the printed sheet and the team's new-application email) show a typed source exactly as typed, for example "LinkedIn-Ads".
-
-= 1.3.5 =
-* Fixed: the printed application shows its status by name (Active, Hired, Rejected, Withdrawn).
-* Fixed: Edit details in the candidate drawer shows a source by its name, for example Careers page, and keeps a source you typed exactly as you typed it. Saving without changes leaves the source alone, and typing the name of a known source saves it as that source.
 

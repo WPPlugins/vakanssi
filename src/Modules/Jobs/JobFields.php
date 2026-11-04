@@ -392,6 +392,12 @@ class JobFields {
 	 * `vakanssi-salary-amount` span (styled `white-space: nowrap`), then the
 	 * period as plain text. '' when there is no salary to show.
 	 *
+	 * A range is two unbreakable parts inside that span, "EUR 4,000–" and
+	 * "5,500" (class `vakanssi-salary-part`), so the only place it can break
+	 * is after the dash, and only when the whole range is wider than the
+	 * line: a 9-digit range was clipped in a 320px grid card. The text is
+	 * the same.
+	 *
 	 * @param array<string, mixed> $salary Salary sub-model from get()['salary'].
 	 * @return string
 	 */
@@ -401,8 +407,12 @@ class JobFields {
 			return '';
 		}
 
-		return '<span class="vakanssi-salary-amount">' . esc_html( $parts['amount'] ) . '</span>'
-			. ( '' !== $parts['unit'] ? ' ' . esc_html( $parts['unit'] ) : '' );
+		$dash   = strpos( $parts['amount'], '–' );
+		$amount = false === $dash
+			? '<span class="vakanssi-salary-amount">' . esc_html( $parts['amount'] ) . '</span>'
+			: '<span class="vakanssi-salary-amount vakanssi-salary-amount--range"><span class="vakanssi-salary-part">' . esc_html( substr( $parts['amount'], 0, $dash + strlen( '–' ) ) ) . '</span><span class="vakanssi-salary-part">' . esc_html( substr( $parts['amount'], $dash + strlen( '–' ) ) ) . '</span></span>';
+
+		return $amount . ( '' !== $parts['unit'] ? ' ' . esc_html( $parts['unit'] ) : '' );
 	}
 
 	/**

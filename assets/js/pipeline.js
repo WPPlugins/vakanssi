@@ -26,6 +26,7 @@
 	var __ = wp.i18n.__;
 	var sprintf = wp.i18n.sprintf;
 	var _n = wp.i18n._n;
+	var _nx = wp.i18n._nx;
 	var Components = wp.components || {};
 	var Spinner = Components.Spinner || function () { return el( 'span', null, '…' ); };
 	var Button = Components.Button || 'button';
@@ -961,7 +962,7 @@
 		// left, straight over the top of them. The guard therefore has to come
 		// before the load(), not just before the setState.
 		function setRating( n ) {
-			var next = ( ( data.application.rating || 0 ) === n ) ? 0 : n; // click the current top star to clear
+			var next = ( ratingValue( data.application.rating ) === n ) ? 0 : n; // click the current top star to clear
 			setActionErr( '' );
 			// The optimistic patch runs before the request, so only the failure
 			// path can land on the wrong record.
@@ -1060,7 +1061,7 @@
 		}
 
 		function ratingWidget() {
-			var current = data.application.rating || 0;
+			var current = ratingValue( data.application.rating );
 			// `canRate` (EVALUATE_APPLICATION) is what the /rating route
 			// requires; `canEdit` is a different capability that the Hiring
 			// Manager role does not hold.
@@ -2008,7 +2009,16 @@
 	function timeAgo( app ) {
 		var d = new Date( String( app.created_at ).replace( ' ', 'T' ) + 'Z' );
 		if ( isNaN( d.getTime() ) ) { return ''; }
-		var days = Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
+		// Calendar days in the site's time zone: the day the server says the
+		// application arrived (`created_day`) against today there, from the
+		// site's current UTC offset (PipelinePage). Counting whole 24-hour
+		// periods called an application from 23:30 yesterday "today" until
+		// 23:30 today. Without both values, elapsed time as before.
+		var today = siteToday();
+		var day = String( app.created_day || '' );
+		var days = today && /^\d{4}-\d{2}-\d{2}$/.test( day )
+			? Math.round( ( Date.parse( today + 'T00:00:00Z' ) - Date.parse( day + 'T00:00:00Z' ) ) / 86400000 )
+			: Math.floor( ( Date.now() - d.getTime() ) / 86400000 );
 		if ( days <= 0 ) { return __( 'today', 'vakanssi' ); }
 		if ( days > 30 ) { return app.created_at_display || ''; }
 		/* translators: %d: days since the application arrived, short ("3d ago"). */
@@ -2016,14 +2026,45 @@
 	}
 
 	/**
-	 * A 0-4 star rating glyph, or null when unrated.
+	 * Today's date (Y-m-d) in the site's time zone, from the UTC offset the
+	 * server localized (a string, as wp_localize_script() prints scalars), or
+	 * '' without one.
+	 *
+	 * @return {string} Date, or ''.
+	 */
+	function siteToday() {
+		var offset = parseInt( settings.siteUtcOffset, 10 );
+		if ( ! /^-?\d+$/.test( String( settings.siteUtcOffset ) ) || ! isFinite( offset ) ) { return ''; }
+		return new Date( Date.now() + ( offset * 1000 ) ).toISOString().slice( 0, 10 );
+	}
+
+	/**
+	 * A stored rating as the 0-4 scale every reader here shows and compares:
+	 * the card, the drawer's stars and the click that clears them. The rating
+	 * route refuses a value outside 0-4 and the service clamps one, but a
+	 * direct database edit or third-party code can store more, so it is
+	 * capped at 4 (as the List column and the profile do) and anything below
+	 * one is unrated.
+	 *
+	 * @param {*} rating Stored rating.
+	 * @return {number} 0-4.
+	 */
+	function ratingValue( rating ) {
+		var n = parseInt( rating, 10 ) || 0;
+		return n < 0 ? 0 : Math.min( 4, n );
+	}
+
+	/**
+	 * A 0-4 star rating glyph, or null when unrated. Reads the rating through
+	 * ratingValue(), so a card never says "Rated 5 of 4".
 	 *
 	 * @param {number} rating Rating 0-4.
 	 * @param {string} [id]   Element id, so a card can name itself from it.
 	 * @return {Object|null} Element, or null when unrated.
 	 */
 	function stars( rating, id ) {
-		if ( ! rating ) { return null; }
+		rating = ratingValue( rating );
+		if ( rating < 1 ) { return null; }
 		// Filled (amber) + empty (faint) as separate spans so the two read at
 		// different weights; the shape (★ vs ☆) carries the meaning, colour is
 		// secondary. role="img" + aria-label state the value for assistive
@@ -2239,7 +2280,7 @@
 			: null;
 		var dateText = app.created_at ? timeAgo( app ) : '';
 		var dateEl = el( 'span', { id: dateText ? partId( descParts, 'date' ) : undefined, className: 'vakanssi-card-date' }, dateText );
-		var ratingEl = app.rating ? stars( app.rating, partId( descParts, 'rating' ) ) : null;
+		var ratingEl = ratingValue( app.rating ) ? stars( app.rating, partId( descParts, 'rating' ) ) : null;
 		var cvEl = app.has_cv
 			? el( 'span', { id: partId( descParts, 'cv' ), className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
 			: null;
@@ -3236,6 +3277,11 @@
 					setApps( first.items );
 
 					var loaded = first.items.length;
+					// Ids this load has already added, so a row a later page
+					// repeats is neither shown twice nor counted twice in the
+					// "Loaded N of M" notice.
+					var loadedIds = {};
+					first.items.forEach( function ( a ) { loadedIds[ a.id ] = true; } );
 					var pagesToLoad = Math.min( first.totalPages, MAX_LOAD_PAGES );
 					var chain = Promise.resolve();
 					for ( var page = 2; page <= pagesToLoad; page++ ) {
@@ -3244,8 +3290,27 @@
 								if ( ! stillCurrent() ) { return null; }
 								return fetchAppsPage( myJobId, p ).then( function ( res ) {
 									if ( ! stillCurrent() ) { return; }
-									loaded += res.items.length;
-									setApps( function ( cur ) { return ( cur || [] ).concat( res.items ); } );
+									// Pages are read one after another, newest
+									// first: an application that arrives in
+									// between pushes the list down, so this
+									// page can start with cards already shown.
+									// Keep the first copy of each, and count
+									// only the rows this page adds.
+									var fresh = res.items.filter( function ( a ) {
+										if ( loadedIds[ a.id ] ) { return false; }
+										loadedIds[ a.id ] = true;
+										return true;
+									} );
+									loaded += fresh.length;
+									setApps( function ( cur ) {
+										var seen = {};
+										( cur || [] ).forEach( function ( a ) { seen[ a.id ] = true; } );
+										return ( cur || [] ).concat( fresh.filter( function ( a ) {
+											if ( seen[ a.id ] ) { return false; }
+											seen[ a.id ] = true;
+											return true;
+										} ) );
+									} );
 								} );
 							} );
 						}( page ) );

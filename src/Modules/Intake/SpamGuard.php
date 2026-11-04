@@ -316,8 +316,12 @@ class SpamGuard {
 		// closed, so a scripted post cannot forge an old value.
 		$started = $this->verify_token( isset( $request[ self::TIMESTAMP ] ) ? $request[ self::TIMESTAMP ] : '' );
 		$age     = $started > 0 ? time() - $started : -1;
+		// The error data says whether the token itself was genuine. A signed
+		// token sent too soon is a person (or a password manager) that filled
+		// the form fast; a missing or forged one is not. SubmissionHandler
+		// keeps the typing for the first only.
 		if ( $started <= 0 || $age < $this->min_seconds() ) {
-			return new \WP_Error( 'vakanssi_too_fast', __( 'Your submission was sent too quickly. Please try again.', 'vakanssi' ) );
+			return new \WP_Error( 'vakanssi_too_fast', __( 'Your submission was sent too quickly. Please try again.', 'vakanssi' ), array( 'signed' => $started > 0 ) );
 		}
 		if ( $age > $this->max_seconds() ) {
 			// Counted, not just refused: see STALE_KEY. Site Health reads this
@@ -325,7 +329,7 @@ class SpamGuard {
 			// something the owner can see.
 			RateCounter::increment( self::STALE_KEY, self::STALE_WINDOW );
 
-			return new \WP_Error( 'vakanssi_too_slow', __( 'This page has been open too long. Please reload and try again.', 'vakanssi' ) );
+			return new \WP_Error( 'vakanssi_too_slow', __( 'This page had been open too long, so your application was not sent. Please submit it again.', 'vakanssi' ) );
 		}
 
 		// Rate limit per IP.

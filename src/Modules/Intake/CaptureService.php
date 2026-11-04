@@ -266,15 +266,21 @@ class CaptureService {
 	 * abuse counters. Delegates to this instance's storage so an injected
 	 * storage double is honoured, exactly as `capture()` does.
 	 *
-	 * @param array<string, mixed>|null $cv A single $_FILES entry, or null.
+	 * With `$veto` false the `vakanssi/storage/validate_file` veto is left
+	 * out ({@see ProtectedStorage::check_upload()}), so the public form can
+	 * report a wrong file with the other field problems without calling a
+	 * site's veto callback for a submission its own checks refuse.
+	 *
+	 * @param array<string, mixed>|null $cv   A single $_FILES entry, or null.
+	 * @param bool                      $veto Whether to run the extension veto. Default true.
 	 * @return \WP_Error|null Error when the file is unusable, null otherwise.
 	 */
-	public function invalid_upload( $cv ) {
+	public function invalid_upload( $cv, $veto = true ) {
 		if ( ! is_array( $cv ) || empty( $cv['name'] ) ) {
 			return null;
 		}
 
-		$check = $this->storage->validate_upload( $cv );
+		$check = $veto ? $this->storage->validate_upload( $cv ) : $this->storage->check_upload( $cv );
 
 		return is_wp_error( $check ) ? $check : null;
 	}
@@ -325,6 +331,13 @@ class CaptureService {
 		$too_long = self::over_length( $data );
 		if ( $too_long ) {
 			return $too_long;
+		}
+
+		// The phone number as it is stored, so the `vakanssi/application/created`
+		// payload (which the recruiter email reads) carries the same value as the
+		// candidate record, not the raw text the record dropped.
+		if ( isset( $data['phone'] ) ) {
+			$data['phone'] = Sanitizer::without_null_bytes( self::normalized_phone( (string) $data['phone'] ) );
 		}
 
 		// 1. Validate + store the CV first, so a bad file fails before any DB write.
@@ -954,18 +967,122 @@ class CaptureService {
 	 * @return string
 	 */
 	private function normalize_phone( $raw ) {
-		$phone = sanitize_text_field( $raw );
-		$phone = preg_replace( '/[^0-9+ ().\-]/', '', $phone );
-		$phone = preg_replace( '/\s+/', ' ', trim( (string) $phone ) );
+		return self::normalized_phone( $raw );
+	}
 
-		$digits = preg_replace( '/\D/', '', (string) $phone );
-		$count  = strlen( (string) $digits );
+	/**
+	 * The phone rule, in four regular expressions that PHP's `u` mode and
+	 * JavaScript's `u` mode read the same way. careers.js gets them from the
+	 * tel input (data-hp-phone-format, -dashes, -spaces, -pattern) and runs
+	 * the same steps before submit; tests/fixtures/phone-rule.json holds both
+	 * sides to the same answers.
+	 *
+	 * A number is normalised by Unicode class FIRST and judged after, so what
+	 * the candidate cannot see never refuses their number:
+	 *  1. PHONE_FORMAT is removed: every format character (`\p{Cf}`), which
+	 *     covers direction marks and isolates (a number pasted from a
+	 *     right-to-left page carries them), zero-width characters and the
+	 *     soft hyphen.
+	 *  2. PHONE_DASHES become "-": every dash (`\p{Pd}`, the en and em dash,
+	 *     U+2010/2011 hyphens included), the minus sign U+2212 and the slash.
+	 *  3. Each run of PHONE_SPACES (every space separator, `\p{Zs}`, and ASCII
+	 *     whitespace) becomes one space, and leading and trailing spaces go.
+	 *  4. What is left must match PHONE_PATTERN: 4 to 20 digits, and only
+	 *     digits, spaces and + ( ) . - otherwise. A letter ("ext 12") or any
+	 *     other visible symbol is still refused.
+	 * The stored value is that normalised text.
+	 */
+	const PHONE_FORMAT = '\p{Cf}';
 
-		if ( $count < 4 || $count > 20 ) {
-			return '';
+	/** Step 2 of the phone rule: see {@see PHONE_FORMAT}. */
+	const PHONE_DASHES = "[\\p{Pd}\u{2212}/]";
+
+	/** Step 3 of the phone rule: see {@see PHONE_FORMAT}. */
+	const PHONE_SPACES = '[\p{Zs}\t\n\r\f]+';
+
+	/** Step 4 of the phone rule, anchored by callers: see {@see PHONE_FORMAT}. */
+	const PHONE_PATTERN = '(?=(?:[^0-9]*[0-9]){4,20}[^0-9]*$)[0-9+ ().\-]+';
+
+	/**
+	 * Whether a phone number the applicant typed breaks the phone rule
+	 * ({@see PHONE_FORMAT}). Blank is never a problem: the field is optional.
+	 *
+	 * The stored value used to drop a number that broke it silently, so the
+	 * record said one thing and the recruiter email, which printed the typed
+	 * value, another. The public form now refuses such a number and names the
+	 * rule instead ({@see SubmissionHandler::handle()}).
+	 *
+	 * @param string $raw The phone number as submitted.
+	 * @return bool
+	 */
+	public static function phone_problem( $raw ) {
+		$phone = self::phone_text( $raw );
+		if ( '' === $phone ) {
+			return false;
 		}
 
-		return (string) $phone;
+		return 1 !== preg_match( '~^(?:' . self::PHONE_PATTERN . ')$~u', $phone );
+	}
+
+	/**
+	 * What the applicant is told about a phone number {@see phone_problem()}
+	 * refuses. The apply form gives careers.js the same sentence.
+	 *
+	 * @return string
+	 */
+	public static function phone_message() {
+		return __( 'Please check your phone number: use only digits, spaces, brackets, dots, dashes, slashes and a plus sign (4 to 20 digits), or leave it blank.', 'vakanssi' );
+	}
+
+	/**
+	 * The phone number as it is stored: steps 1-3 of the phone rule
+	 * ({@see PHONE_FORMAT}).
+	 *
+	 * The public form refuses a number that then breaks step 4, so only the
+	 * other writers (the staff Add Application screen) reach the fallback,
+	 * which keeps what 1.3.8 kept: anything but digits and + ( ) . - and
+	 * spaces is dropped, and fewer than 4 or more than 20 digits store ''.
+	 *
+	 * @param string $raw Raw submitted phone value.
+	 * @return string
+	 */
+	public static function normalized_phone( $raw ) {
+		$phone = self::phone_text( $raw );
+		if ( '' === $phone || 1 === preg_match( '~^(?:' . self::PHONE_PATTERN . ')$~u', $phone ) ) {
+			return $phone;
+		}
+
+		$phone  = trim( (string) preg_replace( '/ +/', ' ', (string) preg_replace( '/[^0-9+ ().\-]/', '', $phone ) ), ' ' );
+		$digits = strlen( (string) preg_replace( '/\D/', '', $phone ) );
+
+		return $digits >= 4 && $digits <= 20 ? $phone : '';
+	}
+
+	/**
+	 * Steps 1-3 of the phone rule ({@see PHONE_FORMAT}), after WordPress's
+	 * own text sanitising.
+	 *
+	 * @param string $raw Raw submitted phone value.
+	 * @return string
+	 */
+	private static function phone_text( $raw ) {
+		$phone = sanitize_text_field( (string) $raw );
+		foreach (
+			array(
+				'~' . self::PHONE_FORMAT . '~u' => '',
+				'~' . self::PHONE_DASHES . '~u' => '-',
+				'~' . self::PHONE_SPACES . '~u' => ' ',
+			) as $pattern => $replacement
+		) {
+			$next = preg_replace( $pattern, $replacement, $phone );
+			// Null only for invalid UTF-8, which sanitize_text_field() never
+			// returns; such a value is then judged as it stands.
+			$phone = null === $next ? $phone : $next;
+		}
+
+		// Spaces only: step 3 has already made every space separator one,
+		// and careers.js trims exactly the same way.
+		return trim( $phone, ' ' );
 	}
 
 	/**

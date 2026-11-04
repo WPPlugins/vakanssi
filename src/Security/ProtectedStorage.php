@@ -1262,6 +1262,67 @@ class ProtectedStorage {
 	}
 
 	/**
+	 * Whether validate_upload() is running for check_upload(), which leaves
+	 * the extension veto out.
+	 *
+	 * @var bool
+	 */
+	private $veto_paused = false;
+
+	/**
+	 * Every built-in check {@see validate_upload()} makes (a genuine upload,
+	 * the size cap, the type and its signature), without the
+	 * `vakanssi/storage/validate_file` veto.
+	 *
+	 * The public apply form reports a wrong file together with the applicant's
+	 * other field problems, and must not call a site's veto callback for a
+	 * submission its own checks are about to refuse. It runs the veto, through
+	 * validate_upload(), only once every built-in check has passed.
+	 *
+	 * @param array<string, mixed> $file A single $_FILES entry.
+	 * @return array{ext: string, type: string}|\WP_Error Resolved ext/type, or an error.
+	 */
+	public function check_upload( array $file ) {
+		$this->veto_paused = true;
+		try {
+			return $this->validate_upload( $file );
+		} finally {
+			$this->veto_paused = false;
+		}
+	}
+
+	/**
+	 * A size as the candidate reads it ("5 MB"), wrapped in Unicode
+	 * left-to-right isolate marks, so it keeps its order inside a
+	 * right-to-left sentence ("MB 5" otherwise). Plain text, so it works in a
+	 * notice, an attribute and the browser's own validation message alike.
+	 *
+	 * @param int $bytes Size in bytes.
+	 * @return string
+	 */
+	public static function size_label( $bytes ) {
+		return "\u{2066}" . size_format( (int) $bytes ) . "\u{2069}";
+	}
+
+	/**
+	 * The refusal for a file over {@see max_upload_size()}, naming the limit
+	 * the way the apply form's label and its oversized-request notice do.
+	 *
+	 * @return \WP_Error
+	 */
+	private function too_large_error() {
+		return new \WP_Error(
+			'vakanssi_file_size',
+			sprintf(
+				/* translators: %s: the size limit, e.g. "5 MB". */
+				__( 'That file is larger than the %s limit.', 'vakanssi' ),
+				self::size_label( $this->max_upload_size() )
+			),
+			array( 'reason' => 'too_large' )
+		);
+	}
+
+	/**
 	 * Validate an uploaded CV without storing anything.
 	 *
 	 * Confirms it is a genuine PHP upload, enforces the size cap, whitelists the
@@ -1280,16 +1341,31 @@ class ProtectedStorage {
 	 * @return array{ext: string, type: string}|\WP_Error Resolved ext/type, or an error.
 	 */
 	public function validate_upload( array $file ) {
-		if ( ! isset( $file['tmp_name'], $file['name'] ) || '' === $file['tmp_name'] || ! $this->is_genuine_upload( (string) $file['tmp_name'] ) ) {
-			return new \WP_Error( 'vakanssi_no_file', __( 'No file was uploaded.', 'vakanssi' ) );
+		// The error code first. A file over PHP's own upload limit arrives with
+		// UPLOAD_ERR_INI_SIZE (or FORM_SIZE) and an EMPTY tmp_name, so checking
+		// the temporary file first called it "No file was uploaded." It is too
+		// large, and gets the size message rather than "please try again",
+		// which cannot help.
+		$error = isset( $file['error'] ) ? (int) $file['error'] : UPLOAD_ERR_OK;
+		if ( UPLOAD_ERR_INI_SIZE === $error || UPLOAD_ERR_FORM_SIZE === $error ) {
+			return $this->too_large_error();
 		}
-		if ( isset( $file['error'] ) && UPLOAD_ERR_OK !== (int) $file['error'] ) {
+		if ( UPLOAD_ERR_OK !== $error && UPLOAD_ERR_NO_FILE !== $error ) {
 			return new \WP_Error( 'vakanssi_upload_error', __( 'The file failed to upload. Please try again.', 'vakanssi' ) );
 		}
+		if ( UPLOAD_ERR_NO_FILE === $error || ! isset( $file['tmp_name'], $file['name'] ) || '' === $file['tmp_name'] || ! $this->is_genuine_upload( (string) $file['tmp_name'] ) ) {
+			return new \WP_Error( 'vakanssi_no_file', __( 'No file was uploaded.', 'vakanssi' ) );
+		}
 
+		// One code for both, so a caller keyed on it is unchanged; the
+		// messages differ, because "empty or larger than the allowed size"
+		// told the applicant neither which problem they had nor the limit.
 		$size = isset( $file['size'] ) ? (int) $file['size'] : 0;
-		if ( $size <= 0 || $size > $this->max_upload_size() ) {
-			return new \WP_Error( 'vakanssi_file_size', __( 'The file is empty or larger than the allowed size.', 'vakanssi' ) );
+		if ( $size <= 0 ) {
+			return new \WP_Error( 'vakanssi_file_size', __( 'That file is empty. Please choose another file.', 'vakanssi' ), array( 'reason' => 'empty' ) );
+		}
+		if ( $size > $this->max_upload_size() ) {
+			return $this->too_large_error();
 		}
 
 		$name    = sanitize_file_name( (string) $file['name'] );
@@ -1314,7 +1390,7 @@ class ProtectedStorage {
 			return new \WP_Error( 'vakanssi_file_content', __( 'The file content does not match an accepted document type.', 'vakanssi' ) );
 		}
 
-		$veto = $this->apply_upload_veto_filter( (string) $file['tmp_name'], $name, (string) $check['type'] );
+		$veto = $this->veto_paused ? null : $this->apply_upload_veto_filter( (string) $file['tmp_name'], $name, (string) $check['type'] );
 		if ( is_wp_error( $veto ) ) {
 			return $veto;
 		}

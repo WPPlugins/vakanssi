@@ -42,6 +42,28 @@ class ApplicationForm {
 	const RETRY_TTL = 900; // 15 minutes.
 
 	/**
+	 * What a field or control key in an error may look like: a built-in field
+	 * name or an extension's control id. Never more than this is put into an
+	 * id, href or aria attribute, and each is escaped there too.
+	 */
+	const FIELD_KEY = '/^[A-Za-z][A-Za-z0-9_-]{0,63}$/';
+
+	/**
+	 * The control id of each built-in field an error can name.
+	 */
+	const FIELD_IDS = array(
+		'first_name'        => 'vakanssi_first_name',
+		'last_name'         => 'vakanssi_last_name',
+		'email'             => 'vakanssi_email',
+		'phone'             => 'vakanssi_phone',
+		'linkedin_url'      => 'vakanssi_linkedin',
+		'applicant_country' => 'vakanssi_country',
+		'vakanssi_cv'       => 'vakanssi_cv',
+		'cover_letter'      => 'vakanssi_cover_letter',
+		'consent'           => 'vakanssi_consent',
+	);
+
+	/**
 	 * Spam guard (supplies the hidden anti-spam fields).
 	 *
 	 * @var SpamGuard
@@ -62,6 +84,14 @@ class ApplicationForm {
 	 * @var bool
 	 */
 	private $is_retry = false;
+
+	/**
+	 * Field problems from the failed submission, field name => message, for
+	 * the fields the form marks invalid. Consumed with the retry payload.
+	 *
+	 * @var array<string, string>
+	 */
+	private $field_errors = array();
 
 	/**
 	 * Whether this request's form already printed the redirect notice.
@@ -192,8 +222,16 @@ class ApplicationForm {
 		}
 		// The joiner is translatable too: a hard-coded " or " leaks English into
 		// an otherwise-localized label (e.g. Hebrew renders "... PDF or Word ...").
-		$cv_formats = implode( _x( ' or ', 'file format list separator', 'vakanssi' ), array_values( array_unique( $cv_labels ) ) );
-		$cv_max_mb  = max( 1, (int) round( ( new ProtectedStorage() )->max_upload_size() / MB_IN_BYTES ) );
+		$cv_formats   = implode( _x( ' or ', 'file format list separator', 'vakanssi' ), array_values( array_unique( $cv_labels ) ) );
+		$cv_max_bytes = ( new ProtectedStorage() )->max_upload_size();
+		$cv_max_size  = size_format( $cv_max_bytes );
+		/* translators: %s: the name of the file the applicant chose, e.g. "cv.pdf". careers.js fills it in. */
+		$cv_chosen  = __( 'Chosen file: %s', 'vakanssi' );
+		$cv_too_big = sprintf(
+			/* translators: %s: the size limit, e.g. "5 MB". */
+			__( 'That file is larger than the %s limit.', 'vakanssi' ),
+			ProtectedStorage::size_label( $cv_max_bytes )
+		);
 
 		// Remote roles carry an eligible-country list; ask applicants (optionally)
 		// where they are based so recruiters can spot out-of-region applications.
@@ -212,39 +250,46 @@ class ApplicationForm {
 				<?php wp_nonce_field( 'vakanssi_apply_' . $post_id, 'vakanssi_apply_nonce' ); ?>
 				<?php $this->spam->print_fields(); ?>
 
+				<?php
+				// maxlength is each field's server cap (CaptureService::max_length()),
+				// so the browser stops the typing where the server would refuse it;
+				// the server stays the gate. autocomplete lets the browser offer
+				// the applicant's saved details; the input types already pick the
+				// right on-screen keyboard, so no inputmode is needed.
+				?>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_first_name"><?php esc_html_e( 'First name', 'vakanssi' ); ?> <span aria-hidden="true">*</span></label>
-					<input type="text" id="vakanssi_first_name" name="first_name" value="<?php echo esc_attr( $this->retry_value( 'first_name' ) ); ?>" required />
+					<input type="text" id="vakanssi_first_name" name="first_name" autocomplete="given-name" maxlength="<?php echo esc_attr( (string) CaptureService::max_length( 'first_name' ) ); ?>" value="<?php echo esc_attr( $this->retry_value( 'first_name' ) ); ?>" required<?php $this->field_aria( 'first_name' ); ?> />
 				</p>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_last_name"><?php esc_html_e( 'Last name', 'vakanssi' ); ?> <span aria-hidden="true">*</span></label>
-					<input type="text" id="vakanssi_last_name" name="last_name" value="<?php echo esc_attr( $this->retry_value( 'last_name' ) ); ?>" required />
+					<input type="text" id="vakanssi_last_name" name="last_name" autocomplete="family-name" maxlength="<?php echo esc_attr( (string) CaptureService::max_length( 'last_name' ) ); ?>" value="<?php echo esc_attr( $this->retry_value( 'last_name' ) ); ?>" required<?php $this->field_aria( 'last_name' ); ?> />
 				</p>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_email"><?php esc_html_e( 'Email', 'vakanssi' ); ?> <span aria-hidden="true">*</span></label>
-					<input type="email" id="vakanssi_email" name="email" dir="ltr" value="<?php echo esc_attr( $this->retry_value( 'email' ) ); ?>" required />
+					<input type="email" id="vakanssi_email" name="email" dir="ltr" autocomplete="email" maxlength="<?php echo esc_attr( (string) CaptureService::max_length( 'email' ) ); ?>" value="<?php echo esc_attr( $this->retry_value( 'email' ) ); ?>" required<?php $this->field_aria( 'email' ); ?> />
 				</p>
 				<p class="vakanssi-field vakanssi-field--half">
 					<label for="vakanssi_phone"><?php esc_html_e( 'Phone', 'vakanssi' ); ?></label>
-					<input type="tel" id="vakanssi_phone" name="phone" dir="ltr" value="<?php echo esc_attr( $this->retry_value( 'phone' ) ); ?>" />
+					<input type="tel" id="vakanssi_phone" name="phone" dir="ltr" autocomplete="tel" maxlength="<?php echo esc_attr( (string) CaptureService::max_length( 'phone' ) ); ?>" data-hp-phone-format="<?php echo esc_attr( CaptureService::PHONE_FORMAT ); ?>" data-hp-phone-dashes="<?php echo esc_attr( CaptureService::PHONE_DASHES ); ?>" data-hp-phone-spaces="<?php echo esc_attr( CaptureService::PHONE_SPACES ); ?>" data-hp-phone-pattern="<?php echo esc_attr( CaptureService::PHONE_PATTERN ); ?>" data-hp-phone-message="<?php echo esc_attr( CaptureService::phone_message() ); ?>" value="<?php echo esc_attr( $this->retry_value( 'phone' ) ); ?>"<?php $this->field_aria( 'phone' ); ?> />
 				</p>
 				<?php if ( $show_linkedin ) : ?>
 					<p class="vakanssi-field">
 						<label for="vakanssi_linkedin"><?php esc_html_e( 'LinkedIn profile', 'vakanssi' ); ?></label>
-						<input type="url" id="vakanssi_linkedin" name="linkedin_url" dir="ltr" maxlength="255" placeholder="https://www.linkedin.com/in/…" value="<?php echo esc_attr( $this->retry_value( 'linkedin_url' ) ); ?>" />
+						<input type="url" id="vakanssi_linkedin" name="linkedin_url" dir="ltr" autocomplete="url" maxlength="255" placeholder="https://www.linkedin.com/in/…" value="<?php echo esc_attr( $this->retry_value( 'linkedin_url' ) ); ?>"<?php $this->field_aria( 'linkedin_url' ); ?> />
 					</p>
 				<?php endif; ?>
 				<?php if ( $is_remote ) : ?>
 					<p class="vakanssi-field">
 						<label for="vakanssi_country"><?php esc_html_e( 'Where are you based? (optional)', 'vakanssi' ); ?></label>
-						<select id="vakanssi_country" name="applicant_country">
+						<select id="vakanssi_country" name="applicant_country" autocomplete="country-name"<?php $this->field_aria( 'applicant_country', '' !== $eligible_names ? 'vakanssi_country_note' : '' ); ?>>
 							<option value=""><?php esc_html_e( 'Select country', 'vakanssi' ); ?></option>
 							<?php foreach ( Iso::countries() as $code => $name ) : ?>
 								<option value="<?php echo esc_attr( $code ); ?>" <?php selected( $this->retry_value( 'applicant_country' ), $code ); ?>><?php echo esc_html( $name ); ?></option>
 							<?php endforeach; ?>
 						</select>
 						<?php if ( '' !== $eligible_names ) : ?>
-							<span class="vakanssi-field-note">
+							<span class="vakanssi-field-note" id="vakanssi_country_note">
 								<?php
 								printf(
 									/* translators: %s: comma-separated list of eligible countries. */
@@ -259,30 +304,57 @@ class ApplicationForm {
 				<p class="vakanssi-field">
 					<label for="vakanssi_cv">
 					<?php
-						/* translators: 1: accepted CV formats, e.g. "PDF or Word"; 2: max size in MB. */
-						printf( esc_html__( 'CV / Résumé (%1$s, max %2$d MB)', 'vakanssi' ), esc_html( $cv_formats ), (int) $cv_max_mb );
+						// The size is its own left-to-right run (dir="ltr" isolates
+						// it), so "5 MB" cannot reorder into "MB 5" inside a
+						// right-to-left sentence, and careers.css keeps it on one
+						// line.
+						printf(
+							/* translators: 1: accepted CV formats, e.g. "PDF or Word"; 2: the size limit, e.g. "5 MB". */
+							esc_html__( 'CV / Résumé (%1$s, max %2$s)', 'vakanssi' ),
+							esc_html( $cv_formats ),
+							'<span class="vakanssi-cv-limit" dir="ltr">' . esc_html( $cv_max_size ) . '</span>'
+						);
 					?>
-					<span aria-hidden="true">*</span></label>
-					<input type="file" id="vakanssi_cv" name="vakanssi_cv" accept="<?php echo esc_attr( $cv_accept ); ?>" required />
+					<span aria-hidden="true">*</span><span class="screen-reader-text"> <?php esc_html_e( '(required)', 'vakanssi' ); ?></span></label>
+					<?php
+					// "(required)" in the label, for screen readers only, and
+					// aria-required as well as required: Chrome exposes a file
+					// control as a button and announces neither `required` nor
+					// aria-required for it (measured in its accessibility tree),
+					// so the CV was the one required field a screen reader did
+					// not say was required. The data-hp-* values are
+					// careers.js's size pre-check and chosen-file line; the
+					// server stays the gate. After an error the CV is the one
+					// thing a browser cannot keep, so the note says to attach it
+					// again, next to the control itself.
+					?>
+					<input type="file" id="vakanssi_cv" name="vakanssi_cv" accept="<?php echo esc_attr( $cv_accept ); ?>" required aria-required="true"<?php $this->field_aria( 'vakanssi_cv', $this->is_retry ? 'vakanssi_cv_note' : '' ); ?> data-hp-max-bytes="<?php echo esc_attr( (string) $cv_max_bytes ); ?>" data-hp-too-big="<?php echo esc_attr( $cv_too_big ); ?>" data-hp-empty="<?php echo esc_attr( __( 'That file is empty. Please choose another file.', 'vakanssi' ) ); ?>" data-hp-chosen="<?php echo esc_attr( $cv_chosen ); ?>" data-hp-remove="<?php esc_attr_e( 'Remove', 'vakanssi' ); ?>" data-hp-remove-label="<?php esc_attr_e( 'Remove the chosen file', 'vakanssi' ); ?>" data-hp-removed="<?php esc_attr_e( 'File removed.', 'vakanssi' ); ?>" />
+					<?php if ( $this->is_retry ) : ?>
+						<span class="vakanssi-field-note" id="vakanssi_cv_note"><?php esc_html_e( 'Please attach your CV again.', 'vakanssi' ); ?></span>
+					<?php endif; ?>
 				</p>
 				<p class="vakanssi-field">
 					<label for="vakanssi_cover_letter"><?php esc_html_e( 'Cover letter', 'vakanssi' ); ?></label>
 					<?php // maxlength stops the paste in the browser; CaptureService::over_length() is the real gate, since nothing client-side is a control. ?>
-					<textarea id="vakanssi_cover_letter" name="cover_letter" rows="5" maxlength="<?php echo esc_attr( (string) CaptureService::COVER_LETTER_MAX ); ?>"><?php echo esc_textarea( $this->retry_value( 'cover_letter' ) ); ?></textarea>
+					<textarea id="vakanssi_cover_letter" name="cover_letter" rows="5" maxlength="<?php echo esc_attr( (string) CaptureService::COVER_LETTER_MAX ); ?>"<?php $this->field_aria( 'cover_letter' ); ?>><?php echo esc_textarea( $this->retry_value( 'cover_letter' ) ); ?></textarea>
 				</p>
 
 				<?php
 				// Extra fields added through the form-fields seam are part of the
-				// application content, so they render with the fields above — the
+				// application content, so they render with the fields above; the
 				// consent checkbox stays the final acknowledgement right before the
-				// submit button.
-				do_action( 'vakanssi/intake/form_fields', $post_id, $this->retry_values() );
+				// submit button. The third argument (1.3.9) maps each control a
+				// `vakanssi/intake/validate` message named to the id of that line
+				// in the notice, so the renderer can set aria-invalid and
+				// aria-describedby on it.
+				do_action( 'vakanssi/intake/form_fields', $post_id, $this->retry_values(), $this->extension_field_errors() );
 				?>
 
 				<?php if ( $require ) : ?>
 					<p class="vakanssi-field vakanssi-consent">
 						<label>
-							<input type="checkbox" name="consent" value="1" <?php checked( '' !== $this->retry_value( 'consent' ) ); ?> required />
+							<?php // aria-required and the hidden "(required)" for the same reason as the CV control: the checkbox's `required` was not announced. ?>
+							<input type="checkbox" id="vakanssi_consent" name="consent" value="1" <?php checked( '' !== $this->retry_value( 'consent' ) ); ?> required aria-required="true"<?php $this->field_aria( 'consent' ); ?> />
 							<?php
 							// The span keeps the flex label at exactly two items, so the
 							// privacy-policy link flows inline with the sentence instead
@@ -294,7 +366,7 @@ class ApplicationForm {
 							// <script> or <style> body as visible text, and the
 							// form's outer escape would then see only text.
 							?>
-							<span class="vakanssi-consent-text"><?php echo wp_kses_post( Svg::strip_unsafe_elements( $this->consent_label() ) ); ?></span>
+							<span class="vakanssi-consent-text"><?php echo wp_kses_post( Svg::strip_unsafe_elements( $this->consent_label() ) ); ?><span class="screen-reader-text"> <?php esc_html_e( '(required)', 'vakanssi' ); ?></span></span>
 						</label>
 					</p>
 				<?php endif; ?>
@@ -311,7 +383,9 @@ class ApplicationForm {
 					// beating a site owner's CSS; it skips buttons that carry these.
 					// bin/check-frontend-css.php fails without them.
 					?>
-					<button type="submit" class="vakanssi-apply-button has-background has-text-color" data-hp-busy-text="<?php esc_attr_e( 'Submitting…', 'vakanssi' ); ?>"><?php esc_html_e( 'Submit application', 'vakanssi' ); ?></button>
+					<button type="submit" class="vakanssi-apply-button has-background has-text-color" data-hp-busy-text="<?php esc_attr_e( 'Submitting…', 'vakanssi' ); ?>" data-hp-busy-status="<?php esc_attr_e( 'Sending your application. This can take a moment while your CV uploads.', 'vakanssi' ); ?>"><?php esc_html_e( 'Submit application', 'vakanssi' ); ?></button>
+					<?php // Empty until careers.js announces the busy state; present from the start so the announcement is heard. ?>
+					<span class="vakanssi-form-status" role="status" aria-live="polite"></span>
 					<?php
 					// The optional retention disclosure is fine print beneath the button,
 					// the way sign-up and checkout forms carry their "by continuing" line:
@@ -501,6 +575,7 @@ class ApplicationForm {
 		$this->notice_rendered = false;
 		$this->retry           = array();
 		$this->is_retry        = false;
+		$this->field_errors    = array();
 	}
 
 	/**
@@ -572,10 +647,12 @@ class ApplicationForm {
 		}
 
 		if ( isset( $_GET['vakanssi_apply_error'] ) ) {
-			$retry = $this->consume_retry();
+			$retry  = $this->consume_retry();
+			$errors = array();
 			if ( null !== $retry ) {
 				$this->retry    = $retry['fields'];
 				$this->is_retry = ! empty( $retry['fields'] );
+				$errors         = $retry['errors'];
 				$message        = '' !== $retry['message'] ? $retry['message'] : __( 'Sorry, your application could not be submitted.', 'vakanssi' );
 				// Drop the per-IP fallback copy so it can never resurface later.
 				delete_transient( $this->notice_key() );
@@ -587,7 +664,36 @@ class ApplicationForm {
 
 			$this->notice_rendered = true;
 
-			$html = '<div class="vakanssi-notice vakanssi-notice--error" role="alert"><p>' . esc_html( $message ) . '</p>';
+			foreach ( $errors as $error ) {
+				if ( '' !== $error['field'] && ! isset( $this->field_errors[ $error['field'] ] ) ) {
+					$this->field_errors[ $error['field'] ] = $error['message'];
+				}
+			}
+
+			// careers.js moves focus here on load (data-hp-apply-error): a
+			// role=alert present when the page loads is not reliably
+			// announced, and focus left on the body made a keyboard user hunt
+			// for what went wrong. It sets the tabindex itself, because this
+			// markup goes through wp_kses_post(), which on WordPress 6.6
+			// drops tabindex from a div.
+			$html = '<div class="vakanssi-notice vakanssi-notice--error" role="alert" data-hp-apply-error>';
+			if ( count( $errors ) > 1 ) {
+				$html .= '<p>' . esc_html(
+					sprintf(
+						/* translators: %d: number of problems found in the application, always 2 or more. */
+						_n( 'Please fix %d problem with your application:', 'Please fix %d problems with your application:', count( $errors ), 'vakanssi' ),
+						count( $errors )
+					)
+				) . '</p><ul class="vakanssi-notice__list">';
+				foreach ( $errors as $error ) {
+					$html .= '<li' . $this->error_line_id( $error ) . '>' . $this->error_line( $error ) . '</li>';
+				}
+				$html .= '</ul>';
+			} elseif ( 1 === count( $errors ) ) {
+				$html .= '<p' . $this->error_line_id( $errors[0] ) . '>' . $this->error_line( $errors[0] ) . '</p>';
+			} else {
+				$html .= '<p>' . esc_html( $message ) . '</p>';
+			}
 			if ( $this->is_retry ) {
 				// A browser will not let us refill a file input, so the one thing
 				// the applicant must redo has to be said plainly — otherwise they
@@ -601,6 +707,70 @@ class ApplicationForm {
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		return '';
+	}
+
+	/**
+	 * The id attribute of one notice line: only the first line for a field
+	 * carries it, because that is the line the field's aria-describedby
+	 * names.
+	 *
+	 * @param array{field: string, message: string} $error One error.
+	 * @return string
+	 */
+	private function error_line_id( array $error ) {
+		$id = '' !== $error['field'] && $this->field_errors[ $error['field'] ] === $error['message'] ? $this->error_id( $error['field'] ) : '';
+
+		return '' !== $id ? ' id="' . esc_attr( $id ) . '"' : '';
+	}
+
+	/**
+	 * The id of the control an error names: a built-in field's control, or an
+	 * extension's control named by its own id (any id matching
+	 * {@see FIELD_KEY}, for example `vakanssi_screening_<question>` or
+	 * `acme_q1`), or '' for none.
+	 *
+	 * @param string $field Field name or control id.
+	 * @return string
+	 */
+	private static function control_id( $field ) {
+		if ( isset( self::FIELD_IDS[ $field ] ) ) {
+			return self::FIELD_IDS[ $field ];
+		}
+
+		return 1 === preg_match( self::FIELD_KEY, (string) $field ) ? (string) $field : '';
+	}
+
+	/**
+	 * The errors that name an extension's control, control id => the id of
+	 * its line in the notice, for the `vakanssi/intake/form_fields` renderers.
+	 *
+	 * @return array<string, string>
+	 */
+	public function extension_field_errors() {
+		$out = array();
+		foreach ( array_keys( $this->field_errors ) as $field ) {
+			if ( ! isset( self::FIELD_IDS[ $field ] ) && '' !== self::control_id( $field ) ) {
+				$out[ $field ] = $this->error_id( $field );
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * One notice line: the message, linked to its field when it names one,
+	 * so a keyboard user can jump straight to it.
+	 *
+	 * @param array{field: string, message: string} $error One error.
+	 * @return string
+	 */
+	private function error_line( array $error ) {
+		$target = self::control_id( $error['field'] );
+		if ( '' === $target ) {
+			return esc_html( $error['message'] );
+		}
+
+		return '<a href="#' . esc_attr( $target ) . '">' . esc_html( $error['message'] ) . '</a>';
 	}
 
 	/**
@@ -634,10 +804,16 @@ class ApplicationForm {
 	 *
 	 * @param string               $message Error message.
 	 * @param array<string, mixed> $fields  Sanitised values to repopulate.
+	 * @param array[]              $errors  The field errors behind $message,
+	 *                                      each `field` + `message`, as
+	 *                                      SubmissionHandler builds them (a
+	 *                                      fixed set of field names and this
+	 *                                      plugin's own messages, never
+	 *                                      applicant text). Optional.
 	 * @return string Token, or '' when it could not be stored (including when
 	 *                the retry-storage budget for this IP is exhausted).
 	 */
-	public function store_retry( $message, array $fields ) {
+	public function store_retry( $message, array $fields, array $errors = array() ) {
 		if ( $this->retry_storage_over_limit() ) {
 			return '';
 		}
@@ -653,6 +829,7 @@ class ApplicationForm {
 			array(
 				'message' => (string) $message,
 				'fields'  => $fields,
+				'errors'  => self::clean_errors( $errors ),
 			),
 			self::RETRY_TTL
 		);
@@ -740,7 +917,68 @@ class ApplicationForm {
 		return array(
 			'message' => isset( $payload['message'] ) ? (string) $payload['message'] : '',
 			'fields'  => isset( $payload['fields'] ) && is_array( $payload['fields'] ) ? $payload['fields'] : array(),
+			'errors'  => isset( $payload['errors'] ) && is_array( $payload['errors'] ) ? self::clean_errors( $payload['errors'] ) : array(),
 		);
+	}
+
+	/**
+	 * A list of field errors reduced to its expected shape: each entry a
+	 * `field` (a built-in field name, an extension control's id, or '' for a
+	 * message that names none) and a
+	 * non-empty `message`, at most 60 of them.
+	 *
+	 * @param array $errors Raw list.
+	 * @return array<int, array{field: string, message: string}>
+	 */
+	private static function clean_errors( array $errors ) {
+		$out = array();
+		foreach ( $errors as $error ) {
+			if ( count( $out ) >= 60 ) {
+				break;
+			}
+			if ( ! is_array( $error ) || ! isset( $error['message'] ) || ! is_scalar( $error['message'] ) || '' === (string) $error['message'] ) {
+				continue;
+			}
+			$field = isset( $error['field'] ) && is_string( $error['field'] ) ? $error['field'] : '';
+			$out[] = array(
+				'field'   => 1 === preg_match( self::FIELD_KEY, $field ) ? $field : '',
+				'message' => (string) $error['message'],
+			);
+		}
+
+		return $out;
+	}
+
+	/**
+	 * The id of the notice line that describes a field's error, or '' when
+	 * the field has none.
+	 *
+	 * @param string $field Field name.
+	 * @return string
+	 */
+	private function error_id( $field ) {
+		return isset( $this->field_errors[ $field ] ) ? 'vakanssi-error-' . str_replace( '_', '-', $field ) : '';
+	}
+
+	/**
+	 * The ARIA attributes that tie a field to its error and, optionally, to a
+	 * note of its own: aria-invalid when the last submission named it, and
+	 * aria-describedby listing the error line first, then the note.
+	 *
+	 * Prints them, each with a leading space, or nothing.
+	 *
+	 * @param string $field   Field name.
+	 * @param string $note_id Id of the field's own note, or ''.
+	 * @return void
+	 */
+	private function field_aria( $field, $note_id = '' ) {
+		$ids = array_filter( array( $this->error_id( $field ), $note_id ) );
+		if ( isset( $this->field_errors[ $field ] ) ) {
+			echo ' aria-invalid="true"';
+		}
+		if ( array() !== $ids ) {
+			echo ' aria-describedby="' . esc_attr( implode( ' ', $ids ) ) . '"';
+		}
 	}
 
 	/**

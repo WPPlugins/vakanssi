@@ -277,13 +277,16 @@ class Shortcodes {
 				// "Previous" at page N-1 — as dead as this one. Clamped to one
 				// past the end, "Previous" is the last real page, Next is off,
 				// and no range is claimed (there is nothing on this page).
+				// The same shape as a full board (layout modifier, inner
+				// wrapper, the nav after the board), so careers.css caps a
+				// list's message and nav at the reading width here too.
 				ob_start();
 				printf(
-					'<div class="vakanssi-jobs-board" data-hp-jobs-board data-vakanssi-jobs="0"><p class="vakanssi-jobs-empty">%s</p>',
+					'<div class="vakanssi-jobs-board%s" data-hp-jobs-board data-vakanssi-jobs="0"><div class="vakanssi-jobs-board__inner"><p class="vakanssi-jobs-empty">%s</p></div></div>',
+					'grid' === $atts['layout'] ? ' vakanssi-jobs-board--grid' : '',
 					esc_html__( 'No roles on this page.', 'vakanssi' )
 				);
 				$this->print_pagination( $total_pages, min( $paged, $total_pages + 1 ), 0, $per_page );
-				echo '</div>';
 
 				return (string) ob_get_clean();
 			}
@@ -404,8 +407,15 @@ class Shortcodes {
 		ob_start();
 		// data-vakanssi-jobs carries the rendered count for the wizard's
 		// careers-page verification (and anyone else probing the output).
+		// The modifier says which layout the board holds, so the stylesheet can
+		// cap a list at a reading width while a grid keeps the container's
+		// (careers.css, .vakanssi-jobs-board--grid). A sibling selector cannot
+		// see the list inside the board, and :has() is not everywhere yet.
+		// The board keeps the box the theme or the block layout gives it; the
+		// inner wrapper is what careers.css narrows to a reading width.
 		printf(
-			'<div class="vakanssi-jobs-board" data-hp-jobs-board data-vakanssi-jobs="%d"%s>',
+			'<div class="vakanssi-jobs-board%s" data-hp-jobs-board data-vakanssi-jobs="%d"%s><div class="vakanssi-jobs-board__inner">',
+			'grid' === $atts['layout'] ? ' vakanssi-jobs-board--grid' : '',
 			(int) $count,
 			$page_urls ? ' data-hp-page-urls="' . esc_attr( (string) wp_json_encode( $page_urls, JSON_UNESCAPED_SLASHES ) ) . '"' : ''
 		);
@@ -457,8 +467,11 @@ class Shortcodes {
 					esc_attr__( 'Filter by team', 'vakanssi' )
 				);
 				printf( '<option value="">%s</option>', esc_html__( 'All teams', 'vakanssi' ) );
+				// dir="auto": a team named in another script reads in its own
+				// direction, so a long English name on a right-to-left page
+				// keeps its start when the select is narrower than the name.
 				foreach ( $departments as $slug => $name ) {
-					printf( '<option value="%1$s">%2$s</option>', esc_attr( $slug ), esc_html( $name ) );
+					printf( '<option value="%1$s" dir="auto">%2$s</option>', esc_attr( $slug ), esc_html( $name ) );
 				}
 				echo '</select>';
 				echo wp_kses( $this->chevron_icon(), Svg::icons() );
@@ -483,6 +496,11 @@ class Shortcodes {
 		// count) and the sort, so the sort can never wrap onto a line of its own.
 		echo '<div class="vakanssi-jobs-meta">';
 		echo '<div class="vakanssi-jobs-summary">';
+		// The count is a status line: careers.js rewrites it as filters run,
+		// and role="status" has a screen reader announce the new number, which
+		// nothing did before. Its reading direction is careers.css's job: an
+		// untranslated "96 open roles" on a right-to-left page read "open
+		// roles 96".
 		if ( $closed > 0 ) {
 			// include_expired="true" put closed roles in this list, so calling
 			// every row an "open role" would be untrue on a page candidates
@@ -495,7 +513,7 @@ class Shortcodes {
 			// paginated Page listing CAN reach it, which is why $closed was
 			// widened to every page above before this line.
 			printf(
-				'<p class="vakanssi-jobs-count" data-hp-count data-hp-count-one="%1$s" data-hp-count-many="%2$s" data-hp-count-closed-one="%3$s" data-hp-count-closed-many="%4$s">%5$s</p>',
+				'<p class="vakanssi-jobs-count" role="status" data-hp-count data-hp-count-one="%1$s" data-hp-count-many="%2$s" data-hp-count-closed-one="%3$s" data-hp-count-closed-many="%4$s">%5$s</p>',
 				/* translators: %s: number of open roles. */
 				esc_attr__( '%s open role', 'vakanssi' ),
 				/* translators: %s: number of open roles. */
@@ -515,7 +533,7 @@ class Shortcodes {
 			);
 		} else {
 			printf(
-				'<p class="vakanssi-jobs-count" data-hp-count data-hp-count-one="%1$s" data-hp-count-many="%2$s">%3$s</p>',
+				'<p class="vakanssi-jobs-count" role="status" data-hp-count data-hp-count-one="%1$s" data-hp-count-many="%2$s">%3$s</p>',
 				/* translators: %s: number of open roles. */
 				esc_attr__( '%s open role', 'vakanssi' ),
 				/* translators: %s: number of open roles. */
@@ -566,7 +584,7 @@ class Shortcodes {
 			esc_html__( 'No roles match your filters.', 'vakanssi' )
 		);
 
-		echo '</div>';
+		echo '</div></div>';
 
 		if ( $paginated ) {
 			$this->print_pagination( (int) $query->max_num_pages, $paged, $count, max( 1, (int) $query->get( 'posts_per_page' ) ) );
@@ -623,7 +641,9 @@ class Shortcodes {
 		$from = ( $paged - 1 ) * $per_page + 1;
 		$to   = min( $paged * $per_page, $total );
 
-		echo '<nav class="vakanssi-jobs-pagination" aria-label="' . esc_attr__( 'Jobs pages', 'vakanssi' ) . '">';
+		// The inner wrapper is what careers.css narrows to the list's reading
+		// width; the nav itself keeps the box the theme gives it.
+		echo '<nav class="vakanssi-jobs-pagination" aria-label="' . esc_attr__( 'Jobs pages', 'vakanssi' ) . '"><div class="vakanssi-jobs-pagination__inner">';
 
 		if ( $total > 0 && $from <= $to ) {
 			$range = sprintf(
@@ -669,7 +689,7 @@ class Shortcodes {
 		$this->print_pagination_arrow( 'next', $paged < $total_pages ? get_pagenum_link( $paged + 1 ) : '' );
 		echo '</div>';
 
-		echo '</nav>';
+		echo '</div></nav>';
 	}
 
 	/**
@@ -686,8 +706,12 @@ class Shortcodes {
 		$svg   = $this->pagination_arrow_svg( $direction );
 
 		if ( '' === $url ) {
+			// role="link": ARIA allows aria-label and aria-disabled only on
+			// an element with a role, and a bare span has none, so the label
+			// was not announced. It reads as a link that is off ("Previous
+			// page, link, unavailable"), the state it shows.
 			printf(
-				'<span class="%1$s is-disabled" aria-disabled="true" aria-label="%2$s">%3$s</span>',
+				'<span class="%1$s is-disabled" role="link" aria-disabled="true" aria-label="%2$s">%3$s</span>',
 				esc_attr( $class ),
 				esc_attr( $label ),
 				wp_kses( $svg, Svg::icons() )

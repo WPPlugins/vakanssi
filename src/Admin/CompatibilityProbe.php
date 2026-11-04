@@ -41,20 +41,17 @@ final class CompatibilityProbe {
 	 * @var array<string, string>
 	 */
 	const UNPROBED_APPLY_GATES = array(
-		'attempt_flood'   => 'Per-IP attempt throttle. Deliberately unprobed: tripping it would spend a real applicant\'s quota.',
-		'burst'           => 'Site-wide burst backstop. Same reason as the attempt throttle.',
-		'nonce'           => 'Nonce/session gate. Anonymous submitters fall through it by design; a probe cannot fail it meaningfully.',
-		'spam_check'      => 'Honeypot, signed time-trap and the challenge provider. The challenge half is covered by challenge_probe(); the honeypot and time-trap are covered by the unit and integration suites, which can drive them deterministically.',
-		'required_fields' => 'Required-field validation. Covered by the integration suite.',
-		'consent'         => 'Consent checkbox. Covered by the integration suite.',
-		'cv_present'      => 'CV attached. Covered by the integration suite.',
-		'job_closed'      => 'Job open/closed gate. Covered by the integration suite.',
-		'extra_validate'  => 'The vakanssi/intake/validate seam. Owned by whatever hooks it.',
-		'field_length'    => 'Field lengths (CaptureService::over_length()). Covered by the integration suite (OverLongFieldQuotaTest, ApplyFieldLengthTest).',
-		'cv_single'       => 'CV field posted as a list (vakanssi_cv[]), so no single file. Covered by the integration suite (ApplyNonceAdvisoryTest).',
-		'cv_valid'        => 'CV type/size/signature validation. Covered by the integration suite, and by the storage check this probe already makes.',
-		'rate_limit'      => 'Per-IP submission rate limit. Deliberately unprobed, as above.',
-		'capture'         => 'Persistence. Covered by the integration suite and by the storage check this probe already makes.',
+		'attempt_flood'  => 'Per-IP attempt throttle. Deliberately unprobed: tripping it would spend a real applicant\'s quota.',
+		'burst'          => 'Site-wide burst backstop. Same reason as the attempt throttle.',
+		'nonce'          => 'Nonce/session gate. Anonymous submitters fall through it by design; a probe cannot fail it meaningfully.',
+		'spam_check'     => 'Honeypot, signed time-trap and the challenge provider. The challenge half is covered by challenge_probe(); the honeypot and time-trap are covered by the unit and integration suites, which can drive them deterministically.',
+		'job_closed'     => 'Job open/closed gate. Covered by the integration suite.',
+		'field_errors'   => 'The built-in field checks, reported together in one round trip: name and email, phone, consent, CV present and single, and CV type/size/signature without the extension veto. Covered by the integration suite (ApplyFormSweep139Test, OverLongFieldQuotaTest, ApplyFieldLengthTest, ApplyNonceAdvisoryTest), and by the storage check this probe already makes.',
+		'extra_validate' => 'The vakanssi/intake/validate seam, run once the built-in checks pass. Owned by whatever hooks it; a malformed result is a rejection (ApplyFormSweep139Test).',
+		'field_length'   => 'Field lengths on the filtered data (after vakanssi/intake/data, as in 1.3.8), including a source a filter made too long. Covered by the integration suite (PhoneOrSourceOver64CharactersTest, ApplyFieldLengthTest).',
+		'cv_valid'       => 'The CV through every check including the vakanssi/storage/validate_file veto. Covered by the integration suite, and by the storage check this probe already makes.',
+		'rate_limit'     => 'Per-IP submission rate limit. Deliberately unprobed, as above.',
+		'capture'        => 'Persistence. Covered by the integration suite and by the storage check this probe already makes.',
 	);
 
 	/**

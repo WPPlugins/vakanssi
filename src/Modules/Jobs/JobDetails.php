@@ -50,36 +50,52 @@ class JobDetails {
 
 	/**
 	 * Jobs whose apply markup has already been emitted this request, keyed by
-	 * job id. Static because each producer (content append, shortcode, Elementor
-	 * widget) builds its own JobDetails, so an instance flag would not see them.
+	 * {@see slot()} (site and job id). Static because each producer (content
+	 * append, shortcode, Elementor widget) builds its own JobDetails, so an
+	 * instance flag would not see them.
 	 *
-	 * @var array<int, bool>
+	 * @var array<string, bool>
 	 */
 	private static $apply_rendered = array();
 
 	/**
 	 * Jobs whose details block the page has already placed itself this request
 	 * ([vakanssi_job_details], or the Elementor Job Details widget, which renders
-	 * through that shortcode), keyed by job id. The content append then leaves its
-	 * own copy out, so the page shows the block once. Static for the same reason
-	 * as {@see $apply_rendered}.
+	 * through that shortcode), keyed by {@see slot()}. The content append then
+	 * leaves its own copy out, so the page shows the block once. Static for the
+	 * same reason as {@see $apply_rendered}.
 	 *
-	 * @var array<int, bool>
+	 * @var array<string, bool>
 	 */
 	private static $details_placed = array();
 
 	/**
 	 * Jobs whose apply FORM (an element with id="vakanssi-apply", not the
 	 * post-submission panel) a visible render has already put on the page this
-	 * request, keyed by job id IN RENDER ORDER: the first key is the form a
-	 * `#vakanssi-apply` link lands on, because the browser jumps to the first
-	 * element with that id. The jump link under a job's title prints only when
-	 * that first form is the job's own. Static for the same reason as
+	 * request, keyed by {@see slot()} IN RENDER ORDER: the first key is the
+	 * form a `#vakanssi-apply` link lands on, because the browser jumps to the
+	 * first element with that id. The jump link under a job's title prints only
+	 * when that first form is the job's own. Static for the same reason as
 	 * {@see $apply_rendered}.
 	 *
-	 * @var array<int, bool>
+	 * @var array<string, bool>
 	 */
 	private static $apply_anchor = array();
+
+	/**
+	 * The key the once-per-request records above use: the site AND the job.
+	 *
+	 * Job ids are per site on a network, so a page that renders another site's
+	 * job through switch_to_blog() (a network careers widget, say) used to take
+	 * the slot of this site's job with the same number: that job's form came
+	 * back empty, or its jump link pointed at the other site's form.
+	 *
+	 * @param int $post_id Job id on the current site.
+	 * @return string
+	 */
+	private static function slot( $post_id ) {
+		return get_current_blog_id() . ':' . (int) $post_id;
+	}
 
 	/**
 	 * Constructor.
@@ -247,7 +263,7 @@ class JobDetails {
 			// the body renders at the_content priority 11, before this append at 20,
 			// and a widget above the content renders earlier still. Not during
 			// template_redirect (see above).
-			$details = ( $this->setting_on( 'hide_job_details' ) || ( isset( self::$details_placed[ $post_id ] ) && ! $template_redirect ) ) ? '' : $this->details_html( $post_id );
+			$details = ( $this->setting_on( 'hide_job_details' ) || ( isset( self::$details_placed[ self::slot( $post_id ) ] ) && ! $template_redirect ) ) ? '' : $this->details_html( $post_id );
 
 			// The "Other open roles" cross-links can be turned off too (a pure UX
 			// choice — no structured-data implications).
@@ -269,8 +285,11 @@ class JobDetails {
 			// The apply block is built first, so the jump can tell whether a
 			// form target exists on this page (in this block, or rendered
 			// earlier by the body or a widget).
+			// The jump can be turned off in Settings, which skips it before its
+			// `vakanssi/jobs/apply_jump_markup` filter, as `hide_related` does
+			// for "Other open roles". The form it points at is unaffected.
 			$apply = $this->apply_html( $post_id );
-			$jump  = wp_kses( $this->apply_jump_html( $post_id, $apply ), Svg::apply_form() );
+			$jump  = $this->setting_on( 'hide_apply_jump' ) ? '' : wp_kses( Svg::strip_unsafe_elements( $this->apply_jump_html( $post_id, $apply ) ), Svg::apply_form() );
 
 			return $sample . $jump . $content . wp_kses(
 				Svg::strip_unsafe_elements( $details . $apply . $related . $this->back_link_html() ),
@@ -331,15 +350,27 @@ class JobDetails {
 			return '';
 		}
 
-		$items = '';
+		// Each role is drawn in the careers list's own row language: the
+		// row link, title, facts and chevron classes of a listing row
+		// (Shortcodes::render_job_row()), so the two read as one list and
+		// share one set of type, rule, hover and focus styles. The
+		// vakanssi-related-* classes stay alongside for Custom CSS written
+		// against them. Each fact is its own span, so the list's separator
+		// dots go between them, as in a careers row.
+		$chevron = '<span class="vakanssi-job-go" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M9 6l6 6-6 6"></path></svg></span>';
+		$items   = '';
 		foreach ( $query->posts as $related ) {
-			$rf     = $this->fields->get( $related->ID );
-			$meta   = array_filter( array( $this->location_text( $rf ), $this->employment_text( $rf ) ) );
+			$rf    = $this->fields->get( $related->ID );
+			$facts = '';
+			foreach ( array_filter( array( $this->location_text( $rf ), $this->employment_text( $rf ) ) ) as $fact ) {
+				$facts .= '<span class="vakanssi-job-fact">' . esc_html( $fact ) . '</span>';
+			}
 			$items .= sprintf(
-				'<li class="vakanssi-related-item"><a href="%1$s"><span class="vakanssi-related-role">%2$s</span>%3$s</a></li>',
+				'<li class="vakanssi-related-item"><a class="vakanssi-job-link" href="%1$s"><span class="vakanssi-job-main"><span class="vakanssi-related-role vakanssi-job-title">%2$s</span>%3$s</span>%4$s</a></li>',
 				esc_url( (string) get_permalink( $related ) ),
 				esc_html( get_the_title( $related ) ),
-				$meta ? '<span class="vakanssi-related-meta">' . esc_html( implode( ' · ', $meta ) ) . '</span>' : ''
+				'' !== $facts ? '<span class="vakanssi-related-meta vakanssi-job-meta">' . $facts . '</span>' : '',
+				$chevron
 			);
 		}
 		wp_reset_postdata();
@@ -434,7 +465,7 @@ class JobDetails {
 		// a hidden pass (an SEO plugin reading the content in the head, an
 		// excerpt) that claimed the slot would leave the page with no block.
 		if ( '' !== $html && self::render_is_visible() ) {
-			self::$details_placed[ $post_id ] = true;
+			self::$details_placed[ self::slot( $post_id ) ] = true;
 		}
 
 		return $html;
@@ -679,10 +710,10 @@ class JobDetails {
 		// slot: when an SEO plugin's head render or an excerpt took it, the page
 		// the candidate reads came back with no form at all.
 		if ( self::render_is_visible() ) {
-			if ( isset( self::$apply_rendered[ $post_id ] ) && ! Builders\WidgetContext::is_elementor_edit_mode() ) {
+			if ( isset( self::$apply_rendered[ self::slot( $post_id ) ] ) && ! Builders\WidgetContext::is_elementor_edit_mode() ) {
 				return '';
 			}
-			self::$apply_rendered[ $post_id ] = true;
+			self::$apply_rendered[ self::slot( $post_id ) ] = true;
 		}
 
 		wp_enqueue_style( 'vakanssi-careers' );
@@ -717,8 +748,8 @@ class JobDetails {
 
 		$html = (string) apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id );
 
-		if ( ! isset( self::$apply_anchor[ $post_id ] ) && self::render_is_visible() && self::is_apply_form_target( $html ) ) {
-			self::$apply_anchor[ $post_id ] = true;
+		if ( ! isset( self::$apply_anchor[ self::slot( $post_id ) ] ) && self::render_is_visible() && self::is_apply_form_target( $html ) ) {
+			self::$apply_anchor[ self::slot( $post_id ) ] = true;
 		}
 
 		return $html;
@@ -784,7 +815,8 @@ class JobDetails {
 	 *
 	 * @param int    $post_id Job id.
 	 * @param string $apply   The apply markup this append is about to print.
-	 * @return string Escaped markup, or ''.
+	 * @return string Markup after `vakanssi/jobs/apply_jump_markup` (the caller
+	 *                escapes it), or ''.
 	 */
 	private function apply_jump_html( $post_id, $apply ) {
 		$post_id = (int) $post_id;
@@ -792,33 +824,51 @@ class JobDetails {
 			return '';
 		}
 
+		$html = '';
 		if ( JobEligibility::APPLY_EXTERNAL === ( new JobEligibility( $this->fields ) )->apply_state( $post_id ) ) {
 			$f = $this->fields->get( $post_id );
 
-			return sprintf(
+			$html = sprintf(
 				'<p class="vakanssi-apply vakanssi-apply--jump"><a class="vakanssi-apply-button" href="%1$s" target="_blank" rel="noopener noreferrer">%2$s<span class="screen-reader-text"> %3$s</span></a></p>',
 				esc_url( $f['apply_url'] ),
 				esc_html__( 'Apply for this position', 'vakanssi' ),
 				esc_html__( '(opens in a new tab)', 'vakanssi' )
 			);
+		} else {
+			// The first form on the page is the one `#vakanssi-apply` lands on.
+			// A visible render before this one (a [vakanssi_job_apply id="..."]
+			// in a widget, say) may have placed ANOTHER job's form first; then
+			// this job's jump would land there, so it prints nothing. With
+			// nothing recorded (a template_redirect render records nothing),
+			// this append's own apply block decides.
+			$first = self::$apply_anchor ? (string) array_key_first( self::$apply_anchor ) : '';
+			if ( '' !== $first ? self::slot( $post_id ) === $first : self::is_apply_form_target( $apply ) ) {
+				$html = sprintf(
+					'<p class="vakanssi-apply vakanssi-apply--jump"><a class="vakanssi-apply-button" href="#vakanssi-apply" data-hp-apply-jump>%1$s%2$s</a></p>',
+					esc_html__( 'Apply for this position', 'vakanssi' ),
+					'<svg class="vakanssi-apply-jump-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>'
+				);
+			}
 		}
 
-		// The first form on the page is the one `#vakanssi-apply` lands on. A
-		// visible render before this one (a [vakanssi_job_apply id="..."] in a
-		// widget, say) may have placed ANOTHER job's form first; then this
-		// job's jump would land there, so it prints nothing. With nothing
-		// recorded (a template_redirect render records nothing), this append's
-		// own apply block decides.
-		$first = self::$apply_anchor ? (int) array_key_first( self::$apply_anchor ) : 0;
-		if ( $first ? $first === $post_id : self::is_apply_form_target( $apply ) ) {
-			return sprintf(
-				'<p class="vakanssi-apply vakanssi-apply--jump"><a class="vakanssi-apply-button" href="#vakanssi-apply" data-hp-apply-jump>%1$s%2$s</a></p>',
-				esc_html__( 'Apply for this position', 'vakanssi' ),
-				'<svg class="vakanssi-apply-jump-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M6 13l6 6 6-6"></path></svg>'
-			);
+		// No link means no form to reach: the filter is not asked to add one.
+		if ( '' === $html ) {
+			return '';
 		}
 
-		return '';
+		/**
+		 * Filter the "Apply for this position" button under a job's title.
+		 * Return your own HTML to replace it; an empty string removes it. The
+		 * application form further down the page is not affected. It is printed
+		 * through wp_kses( Svg::strip_unsafe_elements( ... ), Svg::apply_form() ),
+		 * so scripts, iframes and event handlers do not survive. Not called when
+		 * the page shows no button (a closed job, a sample job, the page after a
+		 * submission), nor when the `hide_apply_jump` setting is on.
+		 *
+		 * @param string $html    Default markup (values escaped).
+		 * @param int    $post_id Current job id.
+		 */
+		return (string) apply_filters( 'vakanssi/jobs/apply_jump_markup', $html, $post_id );
 	}
 
 	/**
@@ -885,7 +935,10 @@ class JobDetails {
 		$html    = '<p class="vakanssi-apply vakanssi-apply--closed">' . esc_html__( 'This position is now closed.', 'vakanssi' );
 		$careers = $this->careers_url();
 		if ( '' !== $careers ) {
-			$html .= ' <a href="' . esc_url( $careers ) . '">' . esc_html__( 'View current openings', 'vakanssi' ) . '</a>';
+			// The page's only way on, so it is drawn as a button-style link
+			// with a 44px target (careers.css, .vakanssi-closed-action), not
+			// as a 23px inline text link.
+			$html .= ' <a class="vakanssi-closed-action" href="' . esc_url( $careers ) . '">' . esc_html__( 'View current openings', 'vakanssi' ) . '</a>';
 		}
 
 		return $html . '</p>';

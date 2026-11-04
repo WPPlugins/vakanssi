@@ -2885,8 +2885,33 @@ final class OnboardingWizard {
 			?>
 			<div class="hp-panel" role="status">
 				<p class="hp-panel-title"><?php esc_html_e( 'Your careers page isn’t showing jobs yet', 'vakanssi' ); ?></p>
-				<p><?php esc_html_e( 'We loaded the page and couldn’t find the jobs list in it. This usually means the page’s template doesn’t print the page content, which is common with custom “canvas” templates.', 'vakanssi' ); ?></p>
-				<p><?php esc_html_e( 'Try a different page or template, or paste this where the page builds its content:', 'vakanssi' ); ?> <code>[vakanssi_jobs]</code></p>
+				<?php
+				// Both likely causes, every time. Telling them apart from the
+				// stored content was tried in 1.3.7 and dropped: other plugins'
+				// blocks, patterns and shortcodes can bring the list in, so no
+				// reading of the content says reliably that it is gone.
+				?>
+				<p><?php esc_html_e( 'We loaded the page and couldn’t find the jobs list in it. One of two things usually causes this:', 'vakanssi' ); ?></p>
+				<ul>
+					<li>
+						<?php
+						printf(
+							/* translators: %s: the jobs shortcode, [vakanssi_jobs]. */
+							esc_html__( 'The jobs list was taken off the page. Edit the page and add the Job Listings block, or paste %s.', 'vakanssi' ),
+							'<code>[vakanssi_jobs]</code>'
+						);
+						?>
+					</li>
+					<li>
+						<?php
+						printf(
+							/* translators: %s: the jobs shortcode, [vakanssi_jobs]. */
+							esc_html__( 'The page’s template doesn’t print the page content, which is common with custom “canvas” templates. Choose another template, or paste %s where the page builds its content.', 'vakanssi' ),
+							'<code>[vakanssi_jobs]</code>'
+						);
+						?>
+					</li>
+				</ul>
 				<p>
 					<a href="<?php echo esc_url( (string) get_edit_post_link( $careers ) ); ?>"><?php esc_html_e( 'Edit the page', 'vakanssi' ); ?></a>
 					&nbsp;·&nbsp;

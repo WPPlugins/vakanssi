@@ -88,6 +88,7 @@ class Admin {
 			'hidden_detail_fields',
 			'hide_job_details',
 			'hide_related',
+			'hide_apply_jump',
 			'careers_apply_button',
 			'expired_hide_description',
 			'expired_hide_closing_date',
@@ -1287,6 +1288,7 @@ class Admin {
 			'hidden_detail_fields'        => $hidden_detail_fields,
 			'hide_job_details'            => ! empty( $input['hide_job_details'] ),
 			'hide_related'                => ! empty( $input['hide_related'] ),
+			'hide_apply_jump'             => ! empty( $input['hide_apply_jump'] ),
 			'careers_apply_button'        => ! empty( $input['careers_apply_button'] ),
 			'expired_hide_description'    => ! empty( $input['expired_hide_description'] ),
 			'expired_hide_closing_date'   => ! empty( $input['expired_hide_closing_date'] ),
@@ -1726,7 +1728,7 @@ class Admin {
 			<?php
 			printf(
 				/* translators: %s: link to the WordPress Additional CSS editor. */
-				esc_html__( 'Add your own styles under %s. Match the weight of Vakanssi\'s selectors, such as .vakanssi-apply-form .vakanssi-apply-button for the Submit button or .vakanssi-apply .vakanssi-apply-button for a job\'s Apply link, and style :hover, :focus and :active too, since Vakanssi sets those as well.', 'vakanssi' ),
+				esc_html__( 'Add your own styles under %s. Match the weight of Vakanssi\'s selectors, such as .vakanssi-apply-form .vakanssi-apply-button for the Submit button or :root p.vakanssi-apply a.vakanssi-apply-button for a job\'s Apply link, and style :hover, :focus and :active too, since Vakanssi sets those as well.', 'vakanssi' ),
 				'<a href="' . esc_url( admin_url( 'customize.php?autofocus[section]=custom_css' ) ) . '">' . esc_html__( 'Appearance, Customize, Additional CSS', 'vakanssi' ) . '</a>'
 			);
 			?>
@@ -2084,6 +2086,22 @@ class Admin {
 			<?php esc_html_e( 'Do not show the "Other open roles" cross-links beneath the apply block.', 'vakanssi' ); ?>
 		</label>
 		<p class="description"><?php esc_html_e( 'Display only; structured data is not affected.', 'vakanssi' ); ?></p>
+		<?php
+	}
+
+	/**
+	 * Render the "hide the Apply button at the top of a job page" toggle.
+	 *
+	 * @return void
+	 */
+	public function render_hide_apply_jump_field() {
+		$checked = ! empty( vakanssi_setting( 'hide_apply_jump', false ) );
+		?>
+		<label>
+			<input type="checkbox" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[hide_apply_jump]" value="1" <?php checked( $checked ); ?> />
+			<?php esc_html_e( 'Do not show the "Apply for this position" button under the job title.', 'vakanssi' ); ?>
+		</label>
+		<p class="description"><?php esc_html_e( 'The application form or Apply link further down the page stays.', 'vakanssi' ); ?></p>
 		<?php
 	}
 
@@ -4088,6 +4106,7 @@ class Admin {
 		SettingsUi::row( __( 'Job details', 'vakanssi' ), array( $this, 'render_detail_fields_field' ), 'is-stack' );
 		SettingsUi::row( __( 'Details block', 'vakanssi' ), array( $this, 'render_hide_job_details_field' ), 'is-toggle' );
 		SettingsUi::row( __( 'Other open roles', 'vakanssi' ), array( $this, 'render_hide_related_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Apply button at the top', 'vakanssi' ), array( $this, 'render_hide_apply_jump_field' ), 'is-toggle' );
 		SettingsUi::card_close();
 		echo '</div>';
 

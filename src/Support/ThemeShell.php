@@ -154,6 +154,95 @@ final class ThemeShell {
 	}
 
 	/**
+	 * Known classic themes and the classes that let each size the plugin
+	 * template's column the way it sizes its own page column.
+	 *
+	 * The careers list sits in the theme's page column, at its content start
+	 * edge; the job page and the archive are this plugin's templates, printed
+	 * between the theme's header and footer, and outside that column unless
+	 * the header opened it. With nothing to go on they used to centre their
+	 * own 1000px box, so the job title started 90px right of the list on Neve
+	 * and Hello, 165px on Blocksy. Each theme below sizes its page column
+	 * through a class (or has opened it in its header already, or lays its
+	 * posts out through `entry-content`, which the template prints), so the
+	 * template borrows that class and drops its own box; the reading measure
+	 * still caps the title and the body on the column's start edge.
+	 *
+	 * `main` goes on the template's main element, `article` on the job's
+	 * article and the archive's content box: Kadence and GeneratePress pad a
+	 * page's content inside an article card, and their single posts get the
+	 * same card. `vakanssi-theme-prose` marks the two themes whose
+	 * `.entry-content > *` rule sets the measure (580px / 610px, centred), as
+	 * it does for the careers list on their pages. Keyed by the parent theme,
+	 * so a child theme inherits it. Any other theme keeps the plugin's own
+	 * centred column. Measured at 1440 and 375px on each (review-front139 r3).
+	 *
+	 * A theme's own layout for a post type still applies: Astra boxes single
+	 * posts (and the job page) in a padded card it does not put on pages, so
+	 * there the job title sits 40px in from the careers list, as a post's
+	 * does.
+	 */
+	const COLUMN_CLASSES = array(
+		'twentytwenty'    => array(
+			'main'    => 'vakanssi-theme-prose',
+			'article' => '',
+		),
+		'twentytwentyone' => array(
+			'main'    => 'vakanssi-theme-prose',
+			'article' => '',
+		),
+		'astra'           => array(
+			'main'    => '',
+			'article' => '',
+		),
+		'generatepress'   => array(
+			'main'    => '',
+			'article' => 'inside-article',
+		),
+		'neve'            => array(
+			'main'    => 'container',
+			'article' => '',
+		),
+		'oceanwp'         => array(
+			'main'    => 'container',
+			'article' => '',
+		),
+		'hello-elementor' => array(
+			'main'    => 'site-main',
+			'article' => '',
+		),
+		'blocksy'         => array(
+			'main'    => 'ct-container',
+			'article' => '',
+		),
+		'kadence'         => array(
+			'main'    => 'site-container',
+			'article' => 'entry content-bg single-entry entry-content-wrap',
+		),
+	);
+
+	/**
+	 * Classes for the template's main element or the job's article on the
+	 * active classic theme ({@see self::COLUMN_CLASSES}).
+	 *
+	 * On a theme in the list the main element also carries
+	 * `vakanssi-theme-column`, which tells careers.css to leave its size to
+	 * the theme.
+	 *
+	 * @param string $part `main` or `article`.
+	 * @return string Space-separated classes, '' when there are none.
+	 */
+	public static function column_classes( $part ) {
+		$theme = (string) get_template();
+		if ( ! isset( self::COLUMN_CLASSES[ $theme ][ $part ] ) ) {
+			return '';
+		}
+		$classes = self::COLUMN_CLASSES[ $theme ][ $part ];
+
+		return trim( 'main' === $part ? 'vakanssi-theme-column ' . $classes : $classes );
+	}
+
+	/**
 	 * Does the active theme, or its parent, ship this template file?
 	 *
 	 * Deliberately NOT `locate_template()`: see the class note.

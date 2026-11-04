@@ -421,7 +421,7 @@ final class PeopleListTable extends WP_List_Table {
 				esc_html(
 					sprintf(
 						/* translators: %d: number of further applications not shown. */
-						_n( '+%d more', '+%d more', $more, 'vakanssi' ),
+						_nx( '+%d more', '+%d more', $more, 'further applications', 'vakanssi' ),
 						$more
 					)
 				)

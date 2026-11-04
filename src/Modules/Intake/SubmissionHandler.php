@@ -16,6 +16,7 @@ use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\UploadedFile;
+use Vakanssi\Support\ValidateAnswer;
 use Vakanssi\Support\VisibleText;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -52,11 +53,44 @@ class SubmissionHandler {
 	 * setting, through the `vakanssi/antispam/fail_open` filter) did not let the
 	 * submission through; nothing about the applicant was judged. Both keep the
 	 * applicant's typing and cost no attempt, like a validation error. A token
-	 * the provider rejected is {@see self::KEEP_TYPING_SPAM_ERRORS}. Every
-	 * other spam-check error (honeypot, time-trap, rate limit, a third-party
-	 * check's refusal) keeps nothing and counts.
+	 * the provider rejected is {@see self::KEEP_TYPING_SPAM_ERRORS}, and a
+	 * time trap tripped by a real form is {@see is_time_trap_by_a_person()}.
+	 * Every other spam-check error (honeypot, a forged or missing time-trap
+	 * token, rate limit, a third-party check's refusal) keeps nothing and
+	 * counts.
 	 */
 	const RETRYABLE_SPAM_ERRORS = array( 'vakanssi_captcha_missing', 'vakanssi_captcha_unavailable' );
+
+	/**
+	 * Whether a spam-check refusal is the time trap tripped by a real form.
+	 *
+	 * `vakanssi_too_slow` (the page was open past max_seconds(), about two
+	 * days by default) and `vakanssi_too_fast` with a genuine signed token (a
+	 * person or a password manager filling the form in under min_seconds())
+	 * used to keep nothing, so a candidate who left a tab open over the
+	 * weekend lost a whole cover letter. Both now keep the typing. Both still
+	 * COUNT toward the per-IP attempt cap, and the retry payload is bounded
+	 * exactly like a validation failure's: at most
+	 * ApplicationForm::retry_storage_limit() per IP per window, 15 minutes,
+	 * each value capped in retry_fields(). A `vakanssi_too_fast` with a
+	 * missing or forged token (no genuine form behind it) keeps nothing, and
+	 * neither does a refusal that carries any other code alongside.
+	 *
+	 * @param \WP_Error $error The spam check's refusal.
+	 * @return bool
+	 */
+	private static function is_time_trap_by_a_person( \WP_Error $error ) {
+		$codes = $error->get_error_codes();
+		if ( array( 'vakanssi_too_slow' ) === $codes ) {
+			return true;
+		}
+		if ( array( 'vakanssi_too_fast' ) !== $codes ) {
+			return false;
+		}
+		$data = $error->get_error_data( 'vakanssi_too_fast' );
+
+		return is_array( $data ) && ! empty( $data['signed'] );
+	}
 
 	/**
 	 * Spam-check error codes that keep the applicant's typing.
@@ -72,6 +106,13 @@ class SubmissionHandler {
 	 * which keeps the typing and costs no attempt.
 	 */
 	const KEEP_TYPING_SPAM_ERRORS = array( 'vakanssi_captcha_missing', 'vakanssi_captcha_unavailable', 'vakanssi_captcha_failed' );
+
+	/**
+	 * The apply form's fields in the order it prints them, which is the
+	 * order a notice lists their problems in. `consent` is last: extension
+	 * fields print just before it.
+	 */
+	const FIELD_ORDER = array( 'first_name', 'last_name', 'email', 'phone', 'linkedin_url', 'applicant_country', 'vakanssi_cv', 'cover_letter', 'consent' );
 
 	/**
 	 * @var SpamGuard
@@ -168,7 +209,7 @@ class SubmissionHandler {
 			sprintf(
 				/* translators: %s: the size limit, e.g. "5 MB". */
 				__( 'That file is larger than the %s limit.', 'vakanssi' ),
-				size_format( ( new \Vakanssi\Security\ProtectedStorage() )->max_upload_size() )
+				\Vakanssi\Security\ProtectedStorage::size_label( ( new \Vakanssi\Security\ProtectedStorage() )->max_upload_size() )
 			),
 			MINUTE_IN_SECONDS
 		);
@@ -318,7 +359,7 @@ class SubmissionHandler {
 			// and so is an empty WP_Error, which names no reason at all.
 			$codes       = $clean->get_error_codes();
 			$free        = array() !== $codes && array() === array_diff( $codes, self::RETRYABLE_SPAM_ERRORS );
-			$keep_typing = array() !== $codes && array() === array_diff( $codes, self::KEEP_TYPING_SPAM_ERRORS );
+			$keep_typing = array() !== $codes && ( array() === array_diff( $codes, self::KEEP_TYPING_SPAM_ERRORS ) || self::is_time_trap_by_a_person( $clean ) );
 			if ( ! $free ) {
 				$this->spam->note_attempt();
 			}
@@ -335,17 +376,20 @@ class SubmissionHandler {
 		// for it instead, as for line breaks and `%xx` sequences. A field
 		// posted as a list counts as blank. Null and blank both get the "valid
 		// email address" message below.
-		$email = '';
+		$email       = '';
+		$email_typed = false;
 		if ( isset( $_POST['email'] ) && is_string( $_POST['email'] ) ) {
-			$email = EmailInput::agreed_or_blank( sanitize_text_field( wp_unslash( $_POST['email'] ) ), sanitize_email( wp_unslash( $_POST['email'] ) ) );
+			$email_raw   = sanitize_text_field( wp_unslash( $_POST['email'] ) );
+			$email_typed = VisibleText::has_visible( $email_raw );
+			$email       = EmailInput::agreed_or_blank( $email_raw, sanitize_email( wp_unslash( $_POST['email'] ) ) );
 		}
 
-		// Sanitized submission data, built here (before validation, not after)
-		// so the vakanssi/intake/validate seam below can run in the SAME phase
-		// as the built-in required-field checks — i.e. before the spam counters
-		// increment further down. Building this has no side effects (pure
-		// sanitization), so doing it before we know the submission is valid is
-		// free; it's also reused unchanged for capture() once validation passes.
+		// Sanitized submission data, built before validation: the built-in
+		// checks read it, and so do the vakanssi/intake/data and
+		// vakanssi/intake/validate seams that run once those pass, all
+		// before the spam counters increment further down. Building this has
+		// no side effects (pure sanitization), so doing it before we know the
+		// submission is valid is free; it is also what capture() stores.
 		$data = array(
 			'job_id'               => $job_id,
 			'first_name'           => isset( $_POST['first_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( wp_unslash( $_POST['first_name'] ) ) ) : '',
@@ -362,38 +406,22 @@ class SubmissionHandler {
 			// Public re-application: if this person already has a live
 			// application for this job, keep the CV they just attached instead
 			// of discarding it. Set here rather than inside capture() because
-			// it is a property of THIS entry point — the admin "Add
+			// it is a property of THIS entry point: the admin "Add
 			// application" screen shares capture() and deliberately does not
 			// opt in, since a member of staff is present to resolve a duplicate
 			// rather than being told "thank you" and left to assume.
 			'attach_cv_on_reapply' => true,
 		);
 
-		// A null email is one the two sanitisers disagreed about (see above):
-		// the applicant never typed the address sanitisation would produce.
-		// A name with no visible character (a no-break or zero-width space)
-		// is a blank name: trim() strips ASCII whitespace only.
-		if ( ! VisibleText::has_visible( $data['first_name'] ) || ! VisibleText::has_visible( $data['last_name'] ) || null === $email || '' === $email ) {
-			$this->fail( $job_id, __( 'Please provide your name and a valid email address.', 'vakanssi' ) );
-		}
-
-		if ( apply_filters( 'vakanssi/intake/require_consent', true ) && empty( $_POST['consent'] ) ) {
-			$this->fail( $job_id, __( 'Please confirm your consent to continue.', 'vakanssi' ) );
-		}
-
-		if ( empty( $_FILES['vakanssi_cv']['name'] ) ) {
-			$this->fail( $job_id, __( 'Please attach your CV (PDF or Word document).', 'vakanssi' ) );
-		}
-
-		// Is this listing even open? First of the gates hoisted out of capture()
-		// into the validation phase — i.e. ahead of the counters below. There is
+		// Is this listing even open? Asked before any field, because there is
 		// no point asking someone to fix an answer on a job that closed while
 		// their form sat open, and a POST here is never an abuse signal: it
-		// stores nothing. Running it after the counters meant every such POST
-		// consumed one of the five submissions that IP gets per hour AND a slot
-		// on the site-wide burst backstop, so a crafted stream of POSTs at one
-		// closed listing could lock real applicants out of every OTHER open job.
-		// capture() still enforces this as the authoritative gate.
+		// stores nothing. It runs ahead of the counters below: running it
+		// after them meant every such POST consumed one of the five
+		// submissions that IP gets per hour AND a slot on the site-wide burst
+		// backstop, so a crafted stream of POSTs at one closed listing could
+		// lock real applicants out of every OTHER open job. capture() still
+		// enforces this as the authoritative gate.
 		$closed = CaptureService::job_closed( $job_id );
 		if ( $closed ) {
 			// Keep nothing. "Your answers have been kept below" needs a form
@@ -410,6 +438,81 @@ class SubmissionHandler {
 			$this->fail( $job_id, $closed->get_error_message(), false );
 		}
 
+		// Every field problem is collected and reported in ONE round trip,
+		// keyed by the field it names so the form can mark that field. It
+		// used to stop at the first, so an applicant fixed one field,
+		// resubmitted, re-attached their CV, and only then heard about the
+		// next. At most one message per field: the first one found.
+		$errors = array();
+
+		// A null email is one the two sanitisers disagreed about (see above):
+		// the applicant never typed the address sanitisation would produce.
+		// A name with no visible character (a no-break or zero-width space)
+		// is a blank name: trim() strips ASCII whitespace only.
+		if ( ! VisibleText::has_visible( $data['first_name'] ) ) {
+			$errors['first_name'] = __( 'Please enter your first name.', 'vakanssi' );
+		}
+		if ( ! VisibleText::has_visible( $data['last_name'] ) ) {
+			$errors['last_name'] = __( 'Please enter your last name.', 'vakanssi' );
+		}
+		if ( null === $email || '' === $email ) {
+			$errors['email'] = $email_typed
+				? __( 'Please enter a valid email address, for example name@example.com.', 'vakanssi' )
+				: __( 'Please enter your email address.', 'vakanssi' );
+		}
+
+		// The CV's $_FILES leaves, read here like every other field and
+		// normalised by UploadedFile; the storage layer validates the file
+		// fully. A field posted as a list (`vakanssi_cv[]`) has no single name
+		// and normalises to null: it is not one CV, so ask for one.
+		$cv = null;
+		if ( ! empty( $_FILES['vakanssi_cv']['name'] ) ) {
+			$cv = UploadedFile::normalise(
+				array(
+					'name'     => isset( $_FILES['vakanssi_cv']['name'] ) && is_string( $_FILES['vakanssi_cv']['name'] ) ? sanitize_file_name( wp_unslash( $_FILES['vakanssi_cv']['name'] ) ) : null,
+					'type'     => isset( $_FILES['vakanssi_cv']['type'] ) ? sanitize_text_field( wp_unslash( $_FILES['vakanssi_cv']['type'] ) ) : '',
+					'tmp_name' => isset( $_FILES['vakanssi_cv']['tmp_name'] ) && is_string( $_FILES['vakanssi_cv']['tmp_name'] ) ? sanitize_text_field( $_FILES['vakanssi_cv']['tmp_name'] ) : '',
+					'error'    => isset( $_FILES['vakanssi_cv']['error'] ) ? (int) $_FILES['vakanssi_cv']['error'] : UPLOAD_ERR_NO_FILE,
+					'size'     => isset( $_FILES['vakanssi_cv']['size'] ) ? (int) $_FILES['vakanssi_cv']['size'] : 0,
+				)
+			);
+		}
+		if ( null === $cv ) {
+			$errors['vakanssi_cv'] = __( 'Please attach your CV (PDF or Word document).', 'vakanssi' );
+		}
+
+		if ( apply_filters( 'vakanssi/intake/require_consent', true ) && empty( $_POST['consent'] ) ) {
+			$errors['consent'] = __( 'Please confirm your consent to continue.', 'vakanssi' );
+		}
+
+		// A phone number the record would store differently from what was
+		// typed: refused by name, with the typing kept. It used to be
+		// dropped (too few or too many digits) or saved without its letters
+		// silently, while the recruiter email printed the typed text.
+		if ( ! isset( $errors['phone'] ) && CaptureService::phone_problem( $data['phone'] ) ) {
+			$errors['phone'] = CaptureService::phone_message();
+		}
+
+		// Is the CV a document we accept (type, size, signature)? Attaching
+		// a JPEG or a 40 MB file is an ordinary applicant mistake, reported
+		// with the other field problems. The `vakanssi/storage/validate_file`
+		// veto is left out here: it runs further down, once every built-in
+		// check has passed, so a site's veto callback is not called for a
+		// submission this form already refuses.
+		if ( null !== $cv ) {
+			$bad_file = $this->capture->invalid_upload( $cv, false );
+			if ( $bad_file ) {
+				$errors['vakanssi_cv'] = $bad_file->get_error_message();
+			}
+		}
+
+		// Every built-in problem in one notice. The extension seams below
+		// (vakanssi/intake/data, vakanssi/intake/validate and the CV veto)
+		// run only for a submission that has passed all of them, as in 1.3.8.
+		if ( array() !== $errors ) {
+			$this->fail_fields( $job_id, $errors );
+		}
+
 		/**
 		 * Filter the sanitized submission data before it is validated, captured,
 		 * or announced on `vakanssi/application/created`.
@@ -421,11 +524,12 @@ class SubmissionHandler {
 		 * snapshot, a rule that reads the answer) parsed the superglobal again, and no path that is not a browser POST could
 		 * supply answers at all.
 		 *
-		 * Runs BEFORE `vakanssi/intake/validate` deliberately, so a validator can
-		 * read what was attached rather than re-deriving it, and before the spam
+		 * Runs once the built-in field checks have passed, BEFORE
+		 * `vakanssi/intake/validate` deliberately, so a validator can read what
+		 * was attached rather than re-deriving it, and before the spam
 		 * counters, so a rejected submission costs no quota. It therefore also
-		 * runs for submissions that are about to fail: keep callbacks pure and
-		 * cheap, and do not write anything here.
+		 * runs for submissions that are about to fail a later check: keep
+		 * callbacks pure and cheap, and do not write anything here.
 		 *
 		 * `CaptureService` reads named keys only and never iterates this array,
 		 * so an added key is inert for storage and simply travels through to the
@@ -440,68 +544,45 @@ class SubmissionHandler {
 
 		/**
 		 * Extra required-field validation, e.g. an add-on's own required
-		 * questions. Inert until something hooks it. Runs in the same
-		 * validation phase as the built-in required-field checks just above —
-		 * i.e. before the spam counters increment below — so a submission
-		 * rejected only by this seam doesn't count against flood/burst limits,
-		 * matching how the built-in checks already behave. Non-empty means the
-		 * submission is rejected the same way: this handler has no accumulated
-		 * $errors array — every failure short-circuits via fail(), which stores
-		 * one notice and redirects back to the form.
+		 * questions. Inert until something hooks it. Runs once the built-in
+		 * field checks have passed, and before the spam counters increment
+		 * below, so a submission rejected only by this seam doesn't count
+		 * against flood/burst limits. Non-empty means the submission is
+		 * rejected and the form is shown again with the typing kept.
+		 *
+		 * Return error strings. A string key names the form control the
+		 * message is about (its id, e.g. `vakanssi_screening_q1`), so the
+		 * notice links to it and the control is marked invalid. A WP_Error
+		 * (returned, or as an entry) contributes its messages; anything else
+		 * non-empty rejects the submission with a generic message.
 		 *
 		 * @param array  $errors Error strings collected so far (empty by default).
 		 * @param array  $data   Sanitized submission data.
 		 * @param int    $job_id Job id.
 		 */
-		$extra_errors = (array) apply_filters( 'vakanssi/intake/validate', array(), $data, $job_id );
-		if ( ! empty( $extra_errors ) ) {
-			$this->fail( $job_id, implode( ' ', array_map( 'strval', $extra_errors ) ) );
+		$extra_errors = self::validation_errors( apply_filters( 'vakanssi/intake/validate', array(), $data, $job_id ) );
+		if ( array() !== $extra_errors ) {
+			$this->fail_fields( $job_id, array(), $extra_errors );
 		}
 
-		// Field lengths, the third gate hoisted out of capture(). A letter
-		// pasted past the cap is an applicant's mistake like any other
-		// validation error, but it was only caught inside capture(), after
-		// the counters, so four over-long letters and one real application
-		// used up the IP's five submissions for the hour. Judged on the same
-		// filtered $data capture() would store; capture() still checks it.
-		//
-		// It is bounded like every other validation failure: it stores
-		// nothing but one retry payload, at most
-		// ApplicationForm::retry_storage_limit() of them per IP per window,
-		// each kept for 15 minutes and never larger than the request that
-		// produced it (post_max_size), with each kept value capped in
-		// retry_fields().
+		// Field lengths, judged on the filtered data capture() would store,
+		// as in 1.3.8: a vakanssi/intake/data callback may shorten a field
+		// (a long cover letter trimmed to fit is saved). The form's
+		// maxlength stops most of these in the browser. A letter pasted past
+		// the cap is an applicant's mistake like any other validation error,
+		// so it is caught here, ahead of the counters, and stores nothing but
+		// one retry payload, bounded like every other (at most
+		// ApplicationForm::retry_storage_limit() per IP per window, 15
+		// minutes, each value capped in retry_fields()).
 		$too_long = CaptureService::over_length( $data );
 		if ( $too_long ) {
 			$this->fail( $job_id, $this->applicant_message( $too_long, $job_id ) );
 		}
 
-		// The CV's $_FILES leaves, read here like every other field and
-		// normalised by UploadedFile; the storage layer validates the file
-		// fully. A field posted as a list (`vakanssi_cv[]`) has no single name
-		// and normalises to null: it is not one CV, so ask for one.
-		$cv = UploadedFile::normalise(
-			array(
-				'name'     => isset( $_FILES['vakanssi_cv']['name'] ) && is_string( $_FILES['vakanssi_cv']['name'] ) ? sanitize_file_name( wp_unslash( $_FILES['vakanssi_cv']['name'] ) ) : null,
-				'type'     => isset( $_FILES['vakanssi_cv']['type'] ) ? sanitize_text_field( wp_unslash( $_FILES['vakanssi_cv']['type'] ) ) : '',
-				'tmp_name' => isset( $_FILES['vakanssi_cv']['tmp_name'] ) && is_string( $_FILES['vakanssi_cv']['tmp_name'] ) ? sanitize_text_field( $_FILES['vakanssi_cv']['tmp_name'] ) : '',
-				'error'    => isset( $_FILES['vakanssi_cv']['error'] ) ? (int) $_FILES['vakanssi_cv']['error'] : UPLOAD_ERR_NO_FILE,
-				'size'     => isset( $_FILES['vakanssi_cv']['size'] ) ? (int) $_FILES['vakanssi_cv']['size'] : 0,
-			)
-		);
-		if ( null === $cv ) {
-			$this->fail( $job_id, __( 'Please attach your CV (PDF or Word document).', 'vakanssi' ) );
-		}
-
-		// The second hoisted gate: is the CV actually a document we accept?
-		// Attaching a JPEG or a 40 MB file is an ordinary applicant mistake, and
-		// like every other validation failure here it stores nothing — but it
-		// only used to be caught inside capture(), after the counters, so on a
-		// shared office NAT one person picking the wrong file spent a slot of
-		// the whole network's hourly quota. Runs LAST of the field checks so the
-		// applicant hears about what they typed (including extra fields,
-		// above) before what they attached; capture() re-validates on the way to
-		// storage regardless.
+		// The CV through every check including the `vakanssi/storage/validate_file`
+		// veto (virus scanning, content DLP), now that nothing else refuses
+		// the submission. capture() re-validates on the way to storage
+		// regardless.
 		$bad_file = $this->capture->invalid_upload( $cv );
 		if ( $bad_file ) {
 			$this->fail( $job_id, $bad_file->get_error_message() );
@@ -658,26 +739,134 @@ class SubmissionHandler {
 	}
 
 	/**
+	 * Fail with the field problems found in one submission.
+	 *
+	 * Two callers, never mixed: the built-in checks (`$errors`, keyed by
+	 * field name and listed in the order the form prints its fields), and
+	 * the `vakanssi/intake/validate` seam (`$extra`, see validation_errors()),
+	 * which runs only once the built-in checks have passed. Each entry keeps
+	 * the field or control it names, so the form can mark it invalid and
+	 * point it at its message.
+	 *
+	 * @param int                   $job_id Job id.
+	 * @param array<string, string> $errors Field name => message.
+	 * @param array[]               $extra  Entries of `field` (a control id, or '') and `message`.
+	 * @return void
+	 */
+	private function fail_fields( $job_id, array $errors, array $extra = array() ) {
+		$list = array();
+		foreach ( self::FIELD_ORDER as $field ) {
+			if ( isset( $errors[ $field ] ) ) {
+				$list[] = array(
+					'field'   => $field,
+					'message' => $errors[ $field ],
+				);
+				unset( $errors[ $field ] );
+			}
+		}
+		// A field the order does not know (a length limit with no form
+		// control of its own) goes last.
+		foreach ( $errors as $field => $message ) {
+			$list[] = array(
+				'field'   => (string) $field,
+				'message' => (string) $message,
+			);
+		}
+		foreach ( $extra as $entry ) {
+			$list[] = $entry;
+		}
+
+		$list = array_slice( $list, 0, self::RETRY_MAX_FIELDS );
+
+		$this->fail( $job_id, implode( ' ', wp_list_pluck( $list, 'message' ) ), true, $list );
+	}
+
+	/**
+	 * The `vakanssi/intake/validate` result as notice entries. Never fails
+	 * open: whatever a callback returns that is not empty rejects the
+	 * submission.
+	 *
+	 * A string is a message; a string key names the control it is about
+	 * (its id: a letter, then up to 63 letters, digits, `_` or `-`; see
+	 * ApplicationForm::FIELD_KEY). A WP_Error, returned or as
+	 * an entry, contributes its messages. Any other non-empty value (an
+	 * array, an object, `true`), and a WP_Error or entry with no usable
+	 * message, adds the generic "could not be submitted" message instead.
+	 * 1.3.8 rejected such a value too; the 1.3.9 first cut dropped it and
+	 * accepted the application.
+	 *
+	 * @param mixed $raw The filtered value.
+	 * @return array[] Entries of `field` and `message`; empty means no problem.
+	 */
+	private static function validation_errors( $raw ) {
+		$generic = __( 'Sorry, your application could not be submitted.', 'vakanssi' );
+
+		$out     = array();
+		$refused = false;
+		// One rule for what the answer means, shared with every built-in
+		// listener on the same filter: only null and an empty array mean
+		// "no problem".
+		$raw = ValidateAnswer::entries( $raw );
+		foreach ( $raw as $key => $entry ) {
+			$field = is_string( $key ) && 1 === preg_match( ApplicationForm::FIELD_KEY, $key ) ? $key : '';
+			if ( is_wp_error( $entry ) ) {
+				$messages = array_filter( array_map( 'strval', $entry->get_error_messages() ), 'strlen' );
+				if ( array() === $messages ) {
+					$refused = true;
+				}
+				foreach ( $messages as $message ) {
+					$out[] = array(
+						'field'   => $field,
+						'message' => $message,
+					);
+				}
+			} elseif ( ( is_string( $entry ) || is_int( $entry ) || is_float( $entry ) ) && '' !== trim( (string) $entry ) ) {
+				$out[] = array(
+					'field'   => $field,
+					'message' => (string) $entry,
+				);
+			} elseif ( ! empty( $entry ) || is_string( $entry ) ) {
+				// Anything else that is not empty, and a blank message,
+				// still says "refuse".
+				$refused = true;
+			}
+		}
+
+		if ( $refused || ( array() === $out && array() !== $raw ) ) {
+			$out[] = array(
+				'field'   => '',
+				'message' => $generic,
+			);
+		}
+
+		return $out;
+	}
+
+	/**
 	 * Store an error notice (plus, normally, what the applicant typed) and
 	 * redirect back to the form.
 	 *
 	 * Post-redirect-get means the browser never re-posts, so without this the
-	 * applicant landed on a completely blank form and had to retype everything —
-	 * name, cover letter, LinkedIn, country and every extra-field answer — over one
+	 * applicant landed on a completely blank form and had to retype everything:
+	 * name, cover letter, LinkedIn, country and every extra-field answer, over one
 	 * missed field. The retained values ride a single-use random token in the
 	 * URL rather than anything keyed to the visitor, which keeps the flow safe
 	 * behind a page cache and stops two applicants on one NAT from reading each
 	 * other's error.
 	 *
-	 * @param int    $job_id  Job id.
-	 * @param string $message Error message.
-	 * @param bool   $retry   Whether to retain the submitted values. False for
-	 *                        flood/spam rejections — we want those to stop, and
-	 *                        their payload is not worth storing. Overruled for a
-	 *                        job that takes no applications (see below).
+	 * @param int     $job_id  Job id.
+	 * @param string  $message Error message.
+	 * @param bool    $retry   Whether to retain the submitted values. False for
+	 *                         flood/spam rejections: we want those to stop, and
+	 *                         their payload is not worth storing. Overruled for a
+	 *                         job that takes no applications (see below).
+	 * @param array[] $errors The field errors behind $message, each
+	 *                        `array( 'field' => name, 'message' => text )`;
+	 *                        kept with the retry so the form can list them
+	 *                        and mark each field. Empty for a single message.
 	 * @return void
 	 */
-	private function fail( $job_id, $message, $retry = true ) {
+	private function fail( $job_id, $message, $retry = true, array $errors = array() ) {
 		$args = array( 'vakanssi_apply_error' => '1' );
 
 		// Never keep answers for a job CaptureService::job_closed() refuses,
@@ -687,10 +876,11 @@ class SubmissionHandler {
 		// sends the visitor to the home page, and the job page prints no form
 		// once the closing date has passed, for an external apply URL, or with
 		// the native form switched off. Asked here rather than at each gate
-		// because most gates (a blank name, consent, a missing CV, the nonce,
-		// a missed challenge) run before handle() reaches its own job_closed()
-		// check, and each of them used to store the applicant's data for a
-		// form nobody would see.
+		// because the gates that run before handle() reaches its own
+		// job_closed() check (the nonce, a missed challenge, a time trap
+		// tripped by a real form) would otherwise store the applicant's data
+		// for a form nobody would see. Every field check runs after that
+		// check, so it never reaches here for a closed job.
 		if ( $retry && null !== CaptureService::job_closed( $job_id ) ) {
 			$retry = false;
 		}
@@ -702,7 +892,7 @@ class SubmissionHandler {
 		set_transient( $this->form->notice_key(), $message, MINUTE_IN_SECONDS );
 
 		$token = $retry
-			? $this->form->store_retry( $message, $this->retry_fields() )
+			? $this->form->store_retry( $message, $this->retry_fields(), $errors )
 			: '';
 		if ( '' !== $token ) {
 			$args['vakanssi_retry'] = $token;

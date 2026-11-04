@@ -102,8 +102,9 @@ final class JobOptions {
 			return $display;
 		}
 
-		// Resolved to a country NAME, matching the listing row. Iso is plain
-		// static data, so this stays WordPress-free and unit-testable.
+		// Resolved to a country NAME, matching the listing row. Iso's names
+		// go through __(), which the unit suite stubs, so this stays
+		// unit-testable.
 		return implode( ', ', array_filter( array( $locality, Iso::country_name( $country ) ) ) );
 	}
 

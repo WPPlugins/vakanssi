@@ -672,6 +672,8 @@ class Svg {
 				'disabled' => true,
 				'label'    => true,
 				'class'    => true,
+				// The careers team options are dir="auto" (Shortcodes).
+				'dir'      => true,
 			),
 			'optgroup' => array(
 				'label'    => true,

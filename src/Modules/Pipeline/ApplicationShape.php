@@ -74,6 +74,9 @@ final class ApplicationShape {
 			// Here, so every feed of these rows carries it: the list and the
 			// drawer, and the live updates that add a card to the board.
 			'created_at_display' => vakanssi_site_date( isset( $row['created_at'] ) ? (string) $row['created_at'] : '' ),
+			// The calendar day (Y-m-d) it arrived on in the site's time zone,
+			// which the board card counts "today" and "3d ago" from.
+			'created_day'        => vakanssi_site_date( isset( $row['created_at'] ) ? (string) $row['created_at'] : '', 'Y-m-d' ),
 			'updated_at'         => isset( $row['updated_at'] ) ? $row['updated_at'] : null,
 			'monogram'           => Monogram::for_candidate( (int) $row['candidate_id'], $name ),
 		);

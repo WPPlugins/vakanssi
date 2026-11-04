@@ -146,7 +146,8 @@ final class LocationCountry {
 		}
 
 		$lookup = array();
-		foreach ( Iso::countries() as $code => $name ) {
+		// English names: imported locations are matched as written, in English, whatever the site's language.
+		foreach ( Iso::english_countries() as $code => $name ) {
 			$key = self::normalize( $name );
 			if ( '' !== $key ) {
 				$lookup[ $key ] = $code;

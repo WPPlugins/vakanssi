@@ -42,6 +42,24 @@
 		} );
 	}
 
+	/**
+	 * Put a value into a "%s"-style template literally.
+	 *
+	 * String#replace() reads `$&`, `$1` and friends in a replacement STRING as
+	 * patterns, so a team named "R$&D" came out of the chip label as "R%sD".
+	 * A replacement function's return value is used as it is.
+	 *
+	 * @param {string} tpl   Template.
+	 * @param {string} token Placeholder, e.g. '%s'.
+	 * @param {*}      value Value to put in.
+	 * @return {string} The filled template.
+	 */
+	function fill( tpl, token, value ) {
+		return String( tpl ).replace( token, function () {
+			return String( value );
+		} );
+	}
+
 	function textOf( row, selector ) {
 		var el = row.querySelector( selector );
 		return el ? el.textContent.trim().toLowerCase() : '';
@@ -198,20 +216,23 @@
 					? countEl.getAttribute( 'data-hp-count-closed-one' )
 					: countEl.getAttribute( 'data-hp-count-closed-many' );
 				if ( closedTpl ) {
-					return closedTpl.replace( '%1$s', n ).replace( '%2$s', closed );
+					return fill( fill( closedTpl, '%1$s', n ), '%2$s', closed );
 				}
 			}
 			var tpl = 1 === n
 				? countEl.getAttribute( 'data-hp-count-one' )
 				: countEl.getAttribute( 'data-hp-count-many' );
-			return tpl ? tpl.replace( '%s', n ) : String( n );
+			return tpl ? fill( tpl, '%s', n ) : String( n );
 		}
 
 		function chipHtml( kind, label ) {
 			var tpl = activeFilters ? activeFilters.getAttribute( 'data-hp-remove-label' ) : '';
-			var aria = tpl ? tpl.replace( '%s', label ) : label;
+			var aria = tpl ? fill( tpl, '%s', label ) : label;
+			// dir="auto": a chip reads in the direction of its own words, so an
+			// English team name on a right-to-left page keeps its start and is
+			// cut at its end.
 			return '<span class="vakanssi-jobs-activefilter">' +
-				'<span class="vakanssi-jobs-activefilter-text">' + escHtml( label ) + '</span>' +
+				'<span class="vakanssi-jobs-activefilter-text" dir="auto">' + escHtml( label ) + '</span>' +
 				// has-background / has-text-color opt the control out of Twenty
 				// Twenty-One's (0,3,1) button paint; see ApplicationForm::render().
 				'<button type="button" class="vakanssi-jobs-activefilter-x has-background has-text-color" data-hp-clear="' + kind + '" aria-label="' + escHtml( aria ) + '">' +
@@ -273,12 +294,17 @@
 			if ( countEl ) {
 				// While other pages are still arriving neither the partial tally
 				// nor the server total is true; say nothing until it is.
+				var next = serverCount;
 				if ( 'loading' === extraState ) {
-					countEl.textContent = '';
+					next = '';
 				} else if ( active ) {
-					countEl.textContent = countText( shown, shownClosed );
-				} else {
-					countEl.textContent = serverCount;
+					next = countText( shown, shownClosed );
+				}
+				// The count is a live region (role="status"): rewriting it with
+				// the same words would have a screen reader say them again on
+				// every keystroke, so only a change is written.
+				if ( countEl.textContent !== next ) {
+					countEl.textContent = next;
 				}
 			}
 			if ( nav ) {
@@ -360,14 +386,26 @@
 					return;
 				}
 				var kind = btn.getAttribute( 'data-hp-clear' );
+				var control = null;
 				if ( 'dept' === kind && deptSelect ) {
 					deptSelect.value = '';
 					state.dept = '';
+					control = deptSelect;
 				} else if ( 'remote' === kind && remoteToggle ) {
 					remoteToggle.checked = false;
 					state.remote = false;
+					control = remoteToggle;
 				}
 				apply();
+				// The chips are rebuilt above, so the button that had focus is
+				// gone and focus fell to the page itself. Hand it to the
+				// remaining chip's clear button, or else to the control whose
+				// filter was just cleared, where the next choice is made.
+				var remaining = activeFilters.querySelector( '[data-hp-clear]' );
+				var target = remaining || control;
+				if ( target && 'function' === typeof target.focus ) {
+					target.focus();
+				}
 			} );
 		}
 	}
@@ -400,11 +438,288 @@
 				return;
 			}
 			var busyText = btn.getAttribute( 'data-hp-busy-text' );
+			// The width the idle label gave it, held while the shorter or
+			// longer busy label shows, so the button does not jump.
+			var width = btn.getBoundingClientRect ? btn.getBoundingClientRect().width : 0;
 			btn.setAttribute( 'data-hp-idle-text', btn.textContent );
 			btn.disabled = true;
+			if ( width > 0 ) {
+				btn.style.minWidth = width + 'px';
+			}
 			if ( busyText ) {
 				btn.textContent = busyText;
 			}
+			var spinner = document.createElement( 'span' );
+			spinner.className = 'vakanssi-busy-spinner';
+			spinner.setAttribute( 'aria-hidden', 'true' );
+			btn.insertBefore( spinner, btn.firstChild );
+			// The busy state, said three ways: aria-busy on the form, a
+			// spinner and an is-busy class on the button, and a polite status
+			// line that a screen reader announces (the button's own label
+			// change is not).
+			btn.classList.add( 'is-busy' );
+			form.setAttribute( 'aria-busy', 'true' );
+			var status = form.querySelector( '.vakanssi-form-status' );
+			if ( status ) {
+				status.textContent = btn.getAttribute( 'data-hp-busy-status' ) || busyText || '';
+			}
+		} );
+
+		initCvControl( form );
+		initPhoneControl( form );
+		initErrorMarks( form );
+	}
+
+	/**
+	 * The CV control's two additions, both progressive: without script the
+	 * native control and the server's checks still work.
+	 *
+	 * A size check the moment a file is chosen. A 6 MB file used to upload in
+	 * full before the server refused it, with one message for an empty file
+	 * and an oversized one and no limit stated. The limit and both messages
+	 * come from the server (data-hp-max-bytes, -too-big, -empty), which stays
+	 * the gate; the browser blocks the submit through setCustomValidity().
+	 *
+	 * The chosen file's full name on its own line, under the control, with a
+	 * Remove button: the native control cut a long name off at small widths
+	 * and had no way to clear a choice.
+	 *
+	 * @param {HTMLFormElement} form The apply form.
+	 */
+	function initCvControl( form ) {
+		var input = form.querySelector( 'input[type="file"][data-hp-max-bytes]' );
+		if ( ! input || input.hasAttribute( 'data-hp-cv-ready' ) ) {
+			return;
+		}
+		input.setAttribute( 'data-hp-cv-ready', '1' );
+		var base = input.id || 'vakanssi_cv';
+
+		var line = document.createElement( 'span' );
+		line.className = 'vakanssi-file-chosen';
+		line.id = base + '_chosen';
+		input.parentNode.insertBefore( line, input.nextSibling );
+
+		// What is said about the file goes to its own hidden live region, so
+		// the visible line shows only the current state ("File removed." is
+		// heard, not left on screen).
+		var said = document.createElement( 'span' );
+		said.className = 'screen-reader-text vakanssi-file-said';
+		said.setAttribute( 'aria-live', 'polite' );
+		input.parentNode.insertBefore( said, line.nextSibling );
+
+		// The control is described by the chosen name and any problem, never
+		// by the Remove button's label.
+		var own = [ base + '_chosen_name', base + '_chosen_problem' ];
+		function describe( ids ) {
+			var keep = ( input.getAttribute( 'aria-describedby' ) || '' ).split( ' ' ).filter( function ( id ) {
+				return id && -1 === own.indexOf( id );
+			} );
+			keep = keep.concat( ids );
+			if ( keep.length ) {
+				input.setAttribute( 'aria-describedby', keep.join( ' ' ) );
+			} else {
+				input.removeAttribute( 'aria-describedby' );
+			}
+		}
+
+		function render() {
+			var file = input.files && input.files[ 0 ] ? input.files[ 0 ] : null;
+			var max = parseInt( input.getAttribute( 'data-hp-max-bytes' ), 10 ) || 0;
+			var problem = '';
+			if ( file && 0 === file.size ) {
+				problem = input.getAttribute( 'data-hp-empty' ) || '';
+			} else if ( file && max > 0 && file.size > max ) {
+				problem = input.getAttribute( 'data-hp-too-big' ) || '';
+			}
+			if ( input.setCustomValidity ) {
+				input.setCustomValidity( problem );
+			}
+
+			while ( line.firstChild ) {
+				line.removeChild( line.firstChild );
+			}
+			if ( ! file ) {
+				line.classList.remove( 'has-file', 'has-problem' );
+				describe( [] );
+				return;
+			}
+
+			// The file name is its own direction-isolated run (dir="auto"),
+			// so a Hebrew name inside an English sentence, or the reverse,
+			// keeps its own order.
+			var name = document.createElement( 'span' );
+			name.className = 'vakanssi-file-chosen__name';
+			name.id = own[ 0 ];
+			var parts = ( input.getAttribute( 'data-hp-chosen' ) || '%s' ).split( '%s' );
+			var fileName = document.createElement( 'span' );
+			fileName.className = 'vakanssi-file-chosen__file';
+			fileName.setAttribute( 'dir', 'auto' );
+			fileName.textContent = file.name;
+			name.appendChild( document.createTextNode( parts[ 0 ] ) );
+			name.appendChild( fileName );
+			name.appendChild( document.createTextNode( parts.slice( 1 ).join( '%s' ) ) );
+			line.appendChild( name );
+
+			var remove = document.createElement( 'button' );
+			remove.type = 'button';
+			// has-background / has-text-color: Twenty Twenty-One paints every
+			// button without them in its own charcoal (see the submit button
+			// in ApplicationForm::render()).
+			remove.className = 'vakanssi-file-chosen__remove has-background has-text-color';
+			remove.textContent = input.getAttribute( 'data-hp-remove' ) || 'Remove';
+			remove.setAttribute( 'aria-label', input.getAttribute( 'data-hp-remove-label' ) || remove.textContent );
+			remove.addEventListener( 'click', function () {
+				input.value = '';
+				render();
+				said.textContent = input.getAttribute( 'data-hp-removed' ) || '';
+				input.focus();
+			} );
+			line.appendChild( remove );
+
+			var ids = [ own[ 0 ] ];
+			if ( problem ) {
+				var msg = document.createElement( 'span' );
+				msg.className = 'vakanssi-file-chosen__problem';
+				msg.id = own[ 1 ];
+				msg.textContent = problem;
+				line.appendChild( msg );
+				ids.push( own[ 1 ] );
+			}
+			said.textContent = problem || name.textContent;
+			line.classList.add( 'has-file' );
+			line.classList.toggle( 'has-problem', !! problem );
+			describe( ids );
+		}
+
+		input.addEventListener( 'change', render );
+		// A browser that restores the chosen file (Back, or a reload that
+		// keeps form state) fires no change event.
+		render();
+	}
+
+	/**
+	 * The phone number checked as it is typed, by the server's own rule.
+	 *
+	 * A phone the server refuses ("ext 12") used to come back after the round
+	 * trip with the CV to attach again. The tel input carries the rule's four
+	 * regular expressions (CaptureService::PHONE_FORMAT, PHONE_DASHES,
+	 * PHONE_SPACES and PHONE_PATTERN) and the server's message, and this runs
+	 * the same steps: format characters removed, dashes and the slash made
+	 * "-", spaces collapsed and the ends trimmed of spaces, then the pattern.
+	 * A blank number is fine. The browser then blocks the submit with that
+	 * message. tests/fixtures/phone-rule.json holds both sides to the same
+	 * answers. The server stays the gate.
+	 *
+	 * @param {HTMLFormElement} form The apply form.
+	 */
+	function initPhoneControl( form ) {
+		var input = form.querySelector( 'input[type="tel"][data-hp-phone-pattern]' );
+		if ( ! input || input.hasAttribute( 'data-hp-phone-ready' ) || ! input.setCustomValidity ) {
+			return;
+		}
+		input.setAttribute( 'data-hp-phone-ready', '1' );
+		var steps;
+		var rule;
+		try {
+			steps = [
+				[ new RegExp( input.getAttribute( 'data-hp-phone-format' ), 'gu' ), '' ],
+				[ new RegExp( input.getAttribute( 'data-hp-phone-dashes' ), 'gu' ), '-' ],
+				[ new RegExp( input.getAttribute( 'data-hp-phone-spaces' ), 'gu' ), ' ' ],
+			];
+			rule = new RegExp( '^(?:' + input.getAttribute( 'data-hp-phone-pattern' ) + ')$', 'u' );
+		} catch ( e ) {
+			// A browser without Unicode property escapes leaves the check to the server.
+			return;
+		}
+
+		function check() {
+			var value = String( input.value || '' );
+			for ( var i = 0; i < steps.length; i++ ) {
+				value = value.replace( steps[ i ][ 0 ], steps[ i ][ 1 ] );
+			}
+			value = value.replace( /^ +| +$/g, '' );
+			input.setCustomValidity( '' === value || rule.test( value ) ? '' : input.getAttribute( 'data-hp-phone-message' ) || '' );
+		}
+
+		input.addEventListener( 'input', check );
+		input.addEventListener( 'change', check );
+		check();
+	}
+
+	/**
+	 * Clear a field's server-side error mark once it has been corrected.
+	 *
+	 * The server marks each field its error names with aria-invalid and points
+	 * aria-describedby at that line of the notice. Once the field is valid
+	 * again both go, so a screen reader does not keep calling a fixed field
+	 * invalid. A checkbox group (a fieldset) counts as fixed when one of its
+	 * boxes is ticked.
+	 *
+	 * @param {HTMLFormElement} form The apply form.
+	 */
+	function initErrorMarks( form ) {
+		function clear( el ) {
+			el.removeAttribute( 'aria-invalid' );
+			var ids = ( el.getAttribute( 'aria-describedby' ) || '' ).split( ' ' ).filter( function ( id ) {
+				return id && 0 !== id.indexOf( 'vakanssi-error-' );
+			} );
+			if ( ids.length ) {
+				el.setAttribute( 'aria-describedby', ids.join( ' ' ) );
+			} else {
+				el.removeAttribute( 'aria-describedby' );
+			}
+		}
+
+		function update( event ) {
+			var el = event.target;
+			if ( ! el || ! el.closest ) {
+				return;
+			}
+			if ( 'true' === el.getAttribute( 'aria-invalid' ) && el.checkValidity && el.checkValidity() ) {
+				if ( 'checkbox' !== el.type || el.checked || ! el.required ) {
+					clear( el );
+				}
+			}
+			var group = el.closest( 'fieldset[aria-invalid="true"]' );
+			if ( group && group.querySelector( 'input:checked' ) ) {
+				clear( group );
+			}
+		}
+
+		form.addEventListener( 'input', update );
+		form.addEventListener( 'change', update );
+	}
+
+	/**
+	 * After a failed submission the server prints the error notice above the
+	 * form, with each field it names marked aria-invalid and pointed at its
+	 * message. Move focus to the notice so a keyboard or screen-reader user
+	 * starts there: a role=alert that is already on the page when it loads is
+	 * not reliably announced, and focus used to stay on the page body.
+	 *
+	 * @param {HTMLElement} notice The error notice.
+	 */
+	function initApplyError( notice ) {
+		if ( notice.hasAttribute( 'data-hp-focused' ) ) {
+			return;
+		}
+		notice.setAttribute( 'data-hp-focused', '1' );
+		notice.setAttribute( 'tabindex', '-1' );
+		notice.focus();
+
+		// The redirect lands on #vakanssi-apply, and the browser's own jump
+		// to that fragment, which runs as the page finishes loading, moves
+		// focus to the page itself (the form wrapper is not focusable). Focus
+		// the notice again once that has happened, unless the visitor has
+		// already moved on to a control.
+		window.addEventListener( 'load', function () {
+			window.setTimeout( function () {
+				var doc = notice.ownerDocument;
+				var active = doc.activeElement;
+				if ( ! active || active === doc.body || active === doc.documentElement ) {
+					notice.focus();
+				}
+			}, 0 );
 		} );
 	}
 
@@ -428,6 +743,16 @@
 			buttons[ i ].disabled = false;
 			buttons[ i ].textContent = buttons[ i ].getAttribute( 'data-hp-idle-text' );
 			buttons[ i ].removeAttribute( 'data-hp-idle-text' );
+			buttons[ i ].classList.remove( 'is-busy' );
+			buttons[ i ].style.minWidth = '';
+			var form = buttons[ i ].form;
+			if ( form ) {
+				form.removeAttribute( 'aria-busy' );
+				var status = form.querySelector( '.vakanssi-form-status' );
+				if ( status ) {
+					status.textContent = '';
+				}
+			}
 		}
 	}
 
@@ -527,6 +852,11 @@
 		var sent = document.querySelector( '[data-hp-apply-sent]' );
 		if ( sent ) {
 			initApplySent( sent );
+		}
+
+		var applyError = document.querySelector( '[data-hp-apply-error]' );
+		if ( applyError ) {
+			initApplyError( applyError );
 		}
 
 		var boards = document.querySelectorAll( '[data-hp-jobs-board]' );

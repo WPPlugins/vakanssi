@@ -117,12 +117,17 @@ class SingleJobTemplate {
 	 * constrained already, and a nested constrained group would apply the
 	 * theme's content width and root padding a second time.
 	 *
+	 * The `main` group takes the top margin of the theme's own page template
+	 * and the title prints with the theme's page-title attributes
+	 * ({@see BlockThemePage}), so a job's title sits where a page's title
+	 * does. Its column is the careers page's (careers.css, the block-theme
+	 * column rule), so on a block theme a job page is as wide as the careers page.
+	 *
 	 * @return string Serialized block markup.
 	 */
 	public function block_template_content() {
 		return '<!-- wp:template-part {"slug":"header","tagName":"header"} /-->'
-			. '<!-- wp:group {"tagName":"main","className":"vakanssi-single-job","anchor":"vakanssi-single-job","layout":{"type":"constrained"}} -->'
-			. '<main class="wp-block-group vakanssi-single-job" id="vakanssi-single-job">'
+			. BlockThemePage::main_open( 'vakanssi-single-job', 'vakanssi-single-job' )
 			// No wp:post-featured-image: see the note in
 			// templates/single-jobs.php. Both templates have to agree,
 			// or the job page looks different depending on theme kind,
@@ -131,7 +136,12 @@ class SingleJobTemplate {
 			. '<article class="wp-block-group vakanssi-single-job__article">'
 			. '<!-- wp:group {"tagName":"header","className":"vakanssi-single-job__header"} -->'
 			. '<header class="wp-block-group vakanssi-single-job__header">'
-			. '<!-- wp:post-title {"level":1,"className":"vakanssi-single-job__title"} /-->'
+			. BlockThemePage::post_title(
+				array(
+					'level'     => 1,
+					'className' => 'vakanssi-single-job__title',
+				)
+			)
 			. '</header><!-- /wp:group -->'
 			. '<!-- wp:post-content {"className":"vakanssi-single-job__body"} /-->'
 			. '</article><!-- /wp:group -->'

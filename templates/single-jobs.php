@@ -39,18 +39,18 @@ if ( function_exists( 'elementor_theme_do_location' ) && elementor_theme_do_loca
 
 $vakanssi_tag = \Vakanssi\Support\ThemeShell::content_tag( $vakanssi_header );
 ?>
-<<?php echo tag_escape( $vakanssi_tag ); ?> id="vakanssi-single-job" class="vakanssi-single-job">
+<<?php echo tag_escape( $vakanssi_tag ); ?> id="vakanssi-single-job" class="<?php echo esc_attr( trim( 'vakanssi-single-job ' . \Vakanssi\Support\ThemeShell::column_classes( 'main' ) ) ); ?>">
 	<?php
 	while ( have_posts() ) :
 		the_post();
 		?>
-		<article <?php post_class( 'vakanssi-single-job__article' ); ?>>
-			<header class="vakanssi-single-job__header">
+		<article <?php post_class( trim( 'vakanssi-single-job__article ' . \Vakanssi\Support\ThemeShell::column_classes( 'article' ) ) ); ?>>
+			<header class="vakanssi-single-job__header entry-content">
 				<?php the_title( '<h1 class="vakanssi-single-job__title">', '</h1>' ); ?>
 			</header>
 
 			<?php /* No featured image: a job posting is a document, not an article, and a decorative photo above the role pushes the details and the apply CTA below the fold for nothing. The post type no longer supports thumbnails either, so the editor does not offer the panel. See JobPostType::register(). */ ?>
-			<div class="vakanssi-single-job__body">
+			<div class="vakanssi-single-job__body entry-content">
 				<?php the_content(); ?>
 			</div>
 		</article>

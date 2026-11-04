@@ -113,9 +113,10 @@ class CareersArchive {
 		 */
 		$title = (string) apply_filters( 'vakanssi/jobs/archive_title', __( 'Open positions', 'vakanssi' ) );
 
+		// The main group takes the top margin of the theme's own page
+		// template (BlockThemePage), so the heading sits where a page's does.
 		return '<!-- wp:template-part {"slug":"header","tagName":"header"} /-->'
-			. '<!-- wp:group {"tagName":"main","className":"vakanssi-careers-archive","anchor":"vakanssi-careers","layout":{"type":"constrained"}} -->'
-			. '<main class="wp-block-group vakanssi-careers-archive" id="vakanssi-careers">'
+			. BlockThemePage::main_open( 'vakanssi-careers-archive', 'vakanssi-careers' )
 			. '<!-- wp:group {"tagName":"header","className":"vakanssi-careers-header"} -->'
 			. '<header class="wp-block-group vakanssi-careers-header">'
 			. '<!-- wp:heading {"level":1} --><h1 class="wp-block-heading">' . esc_html( $title ) . '</h1><!-- /wp:heading -->'

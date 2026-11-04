@@ -60,7 +60,16 @@
 	text-decoration: none;
 	border: 0;
 	border-radius: 6px;
-	transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+/* Motion in this sheet (transitions, the card lift, the moved pulse) is
+   declared only under (prefers-reduced-motion: no-preference), so nothing
+   has to switch it off for people who asked for less motion: an override in
+   a reduced-motion block loses to any later rule of the same weight. */
+@media (prefers-reduced-motion: no-preference) {
+	.vakanssi-viewswitch__btn {
+		transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+	}
 }
 
 .vakanssi-viewswitch__btn:hover:not( .is-active ) {
@@ -77,12 +86,6 @@
 .vakanssi-viewswitch__btn:focus-visible {
 	outline: 2px solid var(--vakanssi-accent, #0f766e);
 	outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.vakanssi-viewswitch__btn {
-		transition: none;
-	}
 }
 
 /* ── Filter bar (sticky, grouped) ────────────────────────────────────────── */
@@ -263,7 +266,12 @@
 	background: var(--vakanssi-surface-subtle, #eaf4f1);
 	border: 1px dashed var(--vakanssi-border-strong, #b8d0ca);
 	border-radius: var(--vakanssi-radius-lg, 10px);
-	transition: background 150ms ease, border-color 150ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.vakanssi-col--collapsed {
+		transition: background 150ms ease, border-color 150ms ease;
+	}
 }
 
 .vakanssi-col--collapsed:hover {
@@ -327,18 +335,32 @@
 	padding: 12px 14px;
 	cursor: pointer;
 	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
-	transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
 }
 
 .vakanssi-card:hover {
-	transform: translateY( -1px );
 	border-color: var(--vakanssi-border-strong, #b8d0ca);
 	box-shadow: var(--vakanssi-shadow-md, 0 1px 2px rgba( 19, 78, 72, 0.06 ), 0 8px 24px -12px rgba( 19, 78, 72, 0.18 ));
 }
 
 .vakanssi-card:active {
-	transform: translateY( 0 );
 	box-shadow: var(--vakanssi-shadow-sm, 0 1px 2px rgba( 19, 78, 72, 0.06 ));
+}
+
+/* The lift and its easing: motion, so only without a reduced-motion request
+   (see the viewswitch note above). Before the withdrawn card's flat hover,
+   which wins by order at the same weight. */
+@media (prefers-reduced-motion: no-preference) {
+	.vakanssi-card {
+		transition: transform 150ms ease, box-shadow 150ms ease, border-color 150ms ease;
+	}
+
+	.vakanssi-card:hover {
+		transform: translateY( -1px );
+	}
+
+	.vakanssi-card:active {
+		transform: translateY( 0 );
+	}
 }
 
 .vakanssi-card:focus-visible {
@@ -353,22 +375,6 @@
 
 .vakanssi-card--draggable:active {
 	cursor: grabbing;
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.vakanssi-card {
-		transition: none;
-	}
-
-	.vakanssi-card:hover,
-	.vakanssi-card:active {
-		transform: none;
-	}
-
-	/* Keep the static success ring/tint, drop the pulse. */
-	.vakanssi-card--moved {
-		animation: none;
-	}
 }
 
 .vakanssi-card-main {
@@ -557,7 +563,17 @@
 	background: #eef7f0;
 	background: color-mix( in srgb, var(--vakanssi-success, #1a7f37) 8%, var(--vakanssi-surface, #fff) );
 	box-shadow: 0 0 0 2px rgba( 26, 127, 55, 0.5 );
-	animation: hp-card-moved 700ms ease-out 2;
+}
+
+/* The pulse is declared only for people who have not asked for reduced
+   motion, so no later rule can switch it back on for those who have (an
+   override inside a reduced-motion block loses to any rule after it of the
+   same weight, which is how the pulse once ran anyway). The static ring and
+   tint above stay either way. */
+@media (prefers-reduced-motion: no-preference) {
+	.vakanssi-card--moved {
+		animation: hp-card-moved 700ms ease-out 2;
+	}
 }
 
 /* The ring and tint win under the pointer as well: .vakanssi-card:hover and
@@ -575,6 +591,18 @@
 	0%,
 	100% { box-shadow: 0 0 0 2px rgba( 26, 127, 55, 0.5 ); }
 	50% { box-shadow: 0 0 0 5px rgba( 26, 127, 55, 0.28 ); }
+}
+
+/* Forced-colors mode (Windows contrast themes) drops box-shadow and repaints
+   borders in the theme's colours, which took the moved ring away. An outline
+   in a system colour survives it. No :hover or :active rule sets an outline,
+   so it stays under the pointer; keyboard focus (.vakanssi-card:focus-visible,
+   heavier) still draws its own ring. */
+@media (forced-colors: active) {
+	.vakanssi-card--moved {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
 }
 
 /* Candidate initials monogram (avatar fallback) — shared by cards + list rows.

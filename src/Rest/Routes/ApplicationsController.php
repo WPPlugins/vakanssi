@@ -234,11 +234,15 @@ final class ApplicationsController extends AbstractController {
 						),
 						// Optimistic-concurrency precondition: the rating the
 						// client last read (0 is meaningful — "still unrated" —
-						// so absent, not zero, means "no precondition").
+						// so absent, not zero, means "no precondition"). Bounded
+						// by what the column can hold (tinyint unsigned), not by
+						// the 0-4 scale: a row stored at 5 (a direct database edit
+						// or third-party code) is read as 5, and a cap at 4 left
+						// no precondition that matched it.
 						'expected_rating' => array(
 							'type'    => 'integer',
 							'minimum' => 0,
-							'maximum' => 4,
+							'maximum' => 255,
 						),
 					),
 				),

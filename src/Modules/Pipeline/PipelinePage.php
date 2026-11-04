@@ -102,6 +102,10 @@ class PipelinePage {
 				// LinkedIn field is offered (mirrors the intake `enable_linkedin` setting).
 				'countries'      => Iso::countries(),
 				'enableLinkedin' => (bool) vakanssi_setting( 'enable_linkedin', true ),
+				// The site's UTC offset now, in seconds, so a card can tell
+				// which calendar day it is on the site (its own day arrives as
+				// `created_day`); the browser's zone can be a day off.
+				'siteUtcOffset'  => (int) wp_timezone()->getOffset( new \DateTimeImmutable( 'now' ) ),
 			)
 		);
 

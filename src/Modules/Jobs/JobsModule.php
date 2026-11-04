@@ -100,6 +100,9 @@ final class JobsModule extends AbstractModule {
 		// a translated job used to inherit no fields at all, so it never expired.
 		( new PolylangJobFields() )->register();
 		( new SingleJobTemplate() )->register();
+		// Block themes: a "Careers" page template where the title and the
+		// listing share one column; the wizard's careers page gets it.
+		( new CareersPageTemplate() )->register();
 		( new SeoCoexistence() )->register();
 		( new JobsAdminColumns() )->register();
 		( new JobDuplicator() )->register();

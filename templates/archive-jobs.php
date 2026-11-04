@@ -27,7 +27,18 @@ if ( function_exists( 'elementor_theme_do_location' ) && elementor_theme_do_loca
 
 $vakanssi_tag = \Vakanssi\Support\ThemeShell::content_tag( $vakanssi_header );
 ?>
-<<?php echo tag_escape( $vakanssi_tag ); ?> id="vakanssi-careers" class="vakanssi-careers-archive">
+<<?php echo tag_escape( $vakanssi_tag ); ?> id="vakanssi-careers" class="<?php echo esc_attr( trim( 'vakanssi-careers-archive ' . \Vakanssi\Support\ThemeShell::column_classes( 'main' ) ) ); ?>">
+	<?php
+	// The content box a known theme pads its page content in (Kadence's card,
+	// GeneratePress's inside-article), and `entry-content`, which sets the
+	// measure on Twenty Twenty and Twenty-One: the archive's heading and list
+	// then start where the careers page's do. See ThemeShell::COLUMN_CLASSES.
+	// Only there: any other theme gets the archive's markup as before.
+	$vakanssi_content = \Vakanssi\Support\ThemeShell::column_classes( 'main' ) ? trim( 'entry-content ' . \Vakanssi\Support\ThemeShell::column_classes( 'article' ) ) : '';
+	if ( '' !== $vakanssi_content ) {
+		printf( '<div class="%s">', esc_attr( $vakanssi_content ) );
+	}
+	?>
 	<header class="vakanssi-careers-header">
 		<h1><?php echo esc_html( apply_filters( 'vakanssi/jobs/archive_title', __( 'Open positions', 'vakanssi' ) ) ); ?></h1>
 	</header>
@@ -38,6 +49,9 @@ $vakanssi_tag = \Vakanssi\Support\ThemeShell::content_tag( $vakanssi_header );
 	// escapes its own board; this outer pass is the only escape for whatever
 	// a replaced [vakanssi_jobs] shortcode or a do_shortcode_tag filter returns.
 	echo wp_kses( \Vakanssi\Support\Svg::strip_unsafe_elements( do_shortcode( '[vakanssi_jobs archive="main"]' ) ), \Vakanssi\Support\Svg::board() );
+	if ( '' !== $vakanssi_content ) {
+		echo '</div>';
+	}
 	?>
 </<?php echo tag_escape( $vakanssi_tag ); ?>>
 <?php
