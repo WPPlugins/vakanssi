@@ -1674,7 +1674,7 @@ class Admin {
 			Svg::form()
 		);
 		?>
-		<p class="description"><?php esc_html_e( 'Where candidates browse your open roles. It needs the [vakanssi_jobs] shortcode or the Jobs block to list them.', 'vakanssi' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Where candidates browse your open roles. It needs the [vakanssi_jobs] shortcode or the Job Listings block to list them.', 'vakanssi' ); ?></p>
 		<?php
 	}
 
@@ -2008,7 +2008,7 @@ class Admin {
 			<input type="checkbox" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[single_hide_date]" value="1" <?php checked( $checked ); ?> />
 			<?php esc_html_e( 'Hide the published date on job pages.', 'vakanssi' ); ?>
 		</label>
-		<p class="description"><?php esc_html_e( 'Removes the date your theme prints on job pages.', 'vakanssi' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Removes the date your theme prints on job pages (block themes only).', 'vakanssi' ); ?></p>
 		<?php
 	}
 
@@ -2024,7 +2024,7 @@ class Admin {
 			<input type="checkbox" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[single_hide_author]" value="1" <?php checked( $checked ); ?> />
 			<?php esc_html_e( 'Hide the author byline on job pages.', 'vakanssi' ); ?>
 		</label>
-		<p class="description"><?php esc_html_e( 'Removes the author byline your theme prints on job pages.', 'vakanssi' ); ?></p>
+		<p class="description"><?php esc_html_e( 'Removes the author byline your theme prints on job pages (block themes only).', 'vakanssi' ); ?></p>
 		<?php
 	}
 
@@ -4099,7 +4099,7 @@ class Admin {
 		echo '<div class="vakanssi-card-cols">';
 
 		echo '<div class="vakanssi-card-cols__col">';
-		SettingsUi::card_open( 'doc', __( 'Job page', 'vakanssi' ), __( 'What shows on a single job’s page (block themes).', 'vakanssi' ), '', '', 'job-page', 'guide/page-builders' );
+		SettingsUi::card_open( 'doc', __( 'Job page', 'vakanssi' ), __( 'What shows on a single job’s page.', 'vakanssi' ), '', '', 'job-page', 'guide/page-builders' );
 		SettingsUi::row( __( 'Page layout', 'vakanssi' ), array( $this, 'render_single_template_field' ), 'is-stack', 'vakanssi-single-template' );
 		SettingsUi::row( __( 'Published date', 'vakanssi' ), array( $this, 'render_single_hide_date_field' ), 'is-toggle' );
 		SettingsUi::row( __( 'Author', 'vakanssi' ), array( $this, 'render_single_hide_author_field' ), 'is-toggle' );

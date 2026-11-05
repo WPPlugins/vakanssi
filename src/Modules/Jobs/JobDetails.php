@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Jobs;
 
+use Vakanssi\Support\FilteredString;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\Svg;
 
@@ -389,7 +390,7 @@ class JobDetails {
 		 * @param string $html    Default markup (values escaped).
 		 * @param int    $post_id Current job id.
 		 */
-		return (string) apply_filters( 'vakanssi/jobs/related_markup', $html, $post_id );
+		return FilteredString::of( 'vakanssi/jobs/related_markup', apply_filters( 'vakanssi/jobs/related_markup', $html, $post_id ), $html );
 	}
 
 	/**
@@ -631,8 +632,10 @@ class JobDetails {
 		if ( ! empty( $rows ) ) {
 			$html = '<dl class="vakanssi-job-details">';
 			foreach ( $rows as $row ) {
-				$label = isset( $row['label'] ) ? (string) $row['label'] : '';
-				$value = isset( $row['value'] ) ? (string) $row['value'] : '';
+				// A callback's row: each printed value is checked like a
+				// printed filter's (FilteredString), so an array is skipped.
+				$label = isset( $row['label'] ) ? FilteredString::of( 'vakanssi/jobs/details_rows', $row['label'], '' ) : '';
+				$value = isset( $row['value'] ) ? FilteredString::of( 'vakanssi/jobs/details_rows', $row['value'], '' ) : '';
 				if ( '' === $label && '' === $value ) {
 					continue;
 				}
@@ -658,7 +661,7 @@ class JobDetails {
 		 * @param int                                                           $post_id Job id.
 		 * @param array<int, array{key: string, label: string, value: string}> $rows    Rows used to build it.
 		 */
-		return (string) apply_filters( 'vakanssi/jobs/details_markup', $html, $post_id, $rows );
+		return FilteredString::of( 'vakanssi/jobs/details_markup', apply_filters( 'vakanssi/jobs/details_markup', $html, $post_id, $rows ), $html );
 	}
 
 	/**
@@ -746,7 +749,7 @@ class JobDetails {
 		 */
 		$default = '<p class="vakanssi-apply vakanssi-apply--soon">' . esc_html__( 'Online applications for this position open soon.', 'vakanssi' ) . '</p>';
 
-		$html = (string) apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id );
+		$html = FilteredString::of( 'vakanssi/jobs/apply_markup', apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id ), $default );
 
 		if ( ! isset( self::$apply_anchor[ self::slot( $post_id ) ] ) && self::render_is_visible() && self::is_apply_form_target( $html ) ) {
 			self::$apply_anchor[ self::slot( $post_id ) ] = true;
@@ -868,7 +871,7 @@ class JobDetails {
 		 * @param string $html    Default markup (values escaped).
 		 * @param int    $post_id Current job id.
 		 */
-		return (string) apply_filters( 'vakanssi/jobs/apply_jump_markup', $html, $post_id );
+		return FilteredString::of( 'vakanssi/jobs/apply_jump_markup', apply_filters( 'vakanssi/jobs/apply_jump_markup', $html, $post_id ), $html );
 	}
 
 	/**

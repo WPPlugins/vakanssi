@@ -136,12 +136,14 @@ final class Transaction {
 	 * statement that never succeeded would be lying to the server about
 	 * connection state.
 	 *
-	 * @return void
+	 * @return bool Whether the work is committed: false when COMMIT (or
+	 *              RELEASE SAVEPOINT) failed. True when this never opened,
+	 *              since the work then committed statement by statement.
 	 */
 	public function commit() {
 		if ( ! $this->protected ) {
 			$this->closed = true;
-			return;
+			return true;
 		}
 
 		// The connection this transaction opened on, never the global at the
@@ -150,12 +152,14 @@ final class Transaction {
 		$wpdb = $this->wpdb;
 
 		if ( null !== $this->savepoint ) {
-			$wpdb->query( $wpdb->prepare( 'RELEASE SAVEPOINT %i', $this->savepoint ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
+			$ok = self::succeeded( $wpdb->query( $wpdb->prepare( 'RELEASE SAVEPOINT %i', $this->savepoint ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
 		} else {
-			$wpdb->query( 'COMMIT' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
+			$ok          = self::succeeded( $wpdb->query( 'COMMIT' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
 			self::$depth = max( 0, self::$depth - 1 );
 		}
 		$this->closed = true;
+
+		return $ok;
 	}
 
 	/**

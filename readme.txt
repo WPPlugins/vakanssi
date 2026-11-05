@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.9
+Stable tag: 1.3.10
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -227,6 +227,17 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.10 =
+* Fixed: board cards and List rows show a rating as soon as it is saved in the drawer, without a reload.
+* Changed: if a teammate rated an application a moment before you, your rating no longer overwrites theirs. The drawer shows their rating and says so.
+* Fixed: removing a careers filter chip with the mouse no longer draws a focus box.
+* Fixed: an error link on the apply form brings the field's label into view, also inside a collapsed section.
+* Changed: the apply form uses less side padding on phones, and the submit button shows a busy cursor while sending.
+* Fixed: on block themes, images, tables, groups, columns and separators in a job description keep to the text width, as on your theme's own posts.
+* Fixed: phone numbers entered by staff follow the apply form's rule, imported numbers are tidied the same way when they fit it, and a refused contact edit no longer makes the next save look like someone else's change.
+* Fixed: settings and the setup wizard name the Job Listings block correctly, and the Job page settings say which options work only on block themes.
+* Developers: a printed filter (markup, email, export) that returns an array now falls back to its default instead of printing "Array". vakanssi/candidate/updated fires after the save is committed, the rating REST route returns updated_at, GET applications/{id} accepts track_view, and notice ids for field names with a hyphen changed.
+
 = 1.3.9 =
 * Changed: the careers page, job pages and apply form use a calmer text size on every theme, with spacing that scales with it. The job description keeps your theme's own text style.
 * Changed: on block themes the careers page title and job list share one column and job pages use the same width; on wide classic themes the list keeps a comfortable reading width.
@@ -241,17 +252,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: board animations stop when reduced motion is on, moved cards keep an outline in high-contrast mode, "today" follows the site's calendar day, ratings above four show as four, and an application no longer shows twice while the board loads.
 * Changed: the setup wizard names both likely causes when the careers page shows no jobs.
 * Developers: Custom CSS for the Apply button should use :root p.vakanssi-apply a.vakanssi-apply-button (rules written for 1.3.8 may no longer win). vakanssi/intake/validate may return a WP_Error, vakanssi/intake/form_fields gets a third argument, and the REST expected_rating accepts the stored value.
-
-= 1.3.8 =
-* Changed: a withdrawn application on the board sits flat on a pale card with full-contrast text, and its Withdrawn label (board and List) has a small leaving icon.
-* Changed: screen readers hear a board card's candidate, job and status first, then its date, rating, CV and other applications as its description.
-* Changed: on the careers page the sort control sits next to the open-role count and stays level with it at every screen width; picked filters show beside or below the count, and long team names are shortened.
-* New: the job page has an "Apply for this position" button under the title that jumps to the application form or opens the external apply link.
-* Fixed: the careers search box lines up with the other filters on every theme.
-* Fixed: the consent checkbox on the application form is larger and lines up with the first line of its text.
-* Fixed: salaries no longer break between the currency and the amount, and job details wrap between items.
-* Fixed: "+N other applications" reads correctly in right-to-left languages and uses the right plural, on the board and in the List.
-* Fixed: a card you just moved stays highlighted while the pointer is over it.
-* Fixed: the job editor's closing-date check uses your site's time zone.
-* Developers: the careers sort moved from .vakanssi-jobs-bar to .vakanssi-jobs-meta (count and chips are in .vakanssi-jobs-summary); salary markup passed to vakanssi/jobs/listing_row and vakanssi/jobs/details_markup includes a vakanssi-salary-amount span; a vakanssi/pipeline/candidate_context filter that removes keys no longer causes warnings.
 

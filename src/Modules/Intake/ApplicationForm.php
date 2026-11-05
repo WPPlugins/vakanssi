@@ -13,6 +13,7 @@ use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Support\ClientIp;
+use Vakanssi\Support\FilteredString;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\RateCounter;
 use Vakanssi\Support\Svg;
@@ -514,7 +515,7 @@ class ApplicationForm {
 		 *
 		 * @param string $base The default label.
 		 */
-		return (string) apply_filters( 'vakanssi/intake/consent_label', $base );
+		return FilteredString::of( 'vakanssi/intake/consent_label', apply_filters( 'vakanssi/intake/consent_label', $base ), $base );
 	}
 
 	/**
@@ -558,7 +559,7 @@ class ApplicationForm {
 		 * @param string $note   The default note ('' hides it).
 		 * @param int    $months The resolved retention window in months.
 		 */
-		return (string) apply_filters( 'vakanssi/intake/retention_note', $note, $months );
+		return FilteredString::of( 'vakanssi/intake/retention_note', apply_filters( 'vakanssi/intake/retention_note', $note, $months ), $note );
 	}
 
 	/**
@@ -953,11 +954,22 @@ class ApplicationForm {
 	 * The id of the notice line that describes a field's error, or '' when
 	 * the field has none.
 	 *
+	 * A name of letters, digits and `_` (every built-in field among them)
+	 * gets `vakanssi-error-` and the name with `_` made
+	 * `-`. A name that holds a `-` keeps its own spelling after
+	 * `vakanssi-error--`. Every name starts with a letter, so no name of the
+	 * first kind can produce the second kind's double hyphen: `acme_q1` and
+	 * `acme-q1`, which once shared a line id, get two.
+	 *
 	 * @param string $field Field name.
 	 * @return string
 	 */
 	private function error_id( $field ) {
-		return isset( $this->field_errors[ $field ] ) ? 'vakanssi-error-' . str_replace( '_', '-', $field ) : '';
+		if ( ! isset( $this->field_errors[ $field ] ) ) {
+			return '';
+		}
+
+		return false === strpos( $field, '-' ) ? 'vakanssi-error-' . str_replace( '_', '-', $field ) : 'vakanssi-error--' . $field;
 	}
 
 	/**

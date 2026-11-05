@@ -646,6 +646,13 @@ class ApplicationRepository extends Repository {
 	 * No version counter here: the rating IS its own precondition (a 0–4 value),
 	 * and re-setting the same score is a legitimate no-op rather than a conflict.
 	 *
+	 * Stamps `updated_at` like every other write here: the live-update feed
+	 * finds changed rows by it, so a claim that left it alone never reached a
+	 * teammate's open board. With it in the SET a matched row
+	 * always reports 1 affected, even if the rating were unchanged, so callers
+	 * must not use this for a same-value write: ApplicationService::set_rating()
+	 * answers that case before it gets here.
+	 *
 	 * @param int $id       Row id.
 	 * @param int $rating   New rating.
 	 * @param int $expected Rating the caller last read.
@@ -657,7 +664,7 @@ class ApplicationRepository extends Repository {
 		$table = $this->full_table();
 
 		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-			$wpdb->prepare( 'UPDATE %i SET rating = %d WHERE id = %d AND rating = %d', array( $table, (int) $rating, (int) $id, (int) $expected ) )
+			$wpdb->prepare( 'UPDATE %i SET rating = %d, updated_at = %s WHERE id = %d AND rating = %d', array( $table, (int) $rating, current_time( 'mysql', true ), (int) $id, (int) $expected ) )
 		);
 	}
 

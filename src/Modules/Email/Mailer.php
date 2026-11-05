@@ -174,6 +174,13 @@ class Mailer {
 		if ( empty( $args ) || ! is_array( $args ) || empty( $args['to'] ) || ! is_email( $args['to'] ) ) {
 			return false;
 		}
+		// The printed parts, checked where the filter returns: a subject or
+		// body a callback broke keeps the one it had (FilteredString::each()).
+		$before = array(
+			'subject' => $subject,
+			'body'    => $body,
+		);
+		$args   = array_merge( $args, \Vakanssi\Support\FilteredString::each( 'vakanssi/email/send_args', array_intersect_key( $args, $before ), $before ) );
 
 		// Decoded once: the row logs the plain-text subject, and dispatch() turns
 		// the same raw subject into the same plain text on the way out.
@@ -308,6 +315,13 @@ class Mailer {
 		if ( empty( $args ) || ! is_array( $args ) || empty( $args['to'] ) || ! is_email( $args['to'] ) ) {
 			return false;
 		}
+		// The printed parts, checked where the filter returns: a subject or
+		// body a callback broke keeps the one it had (FilteredString::each()).
+		$before = array(
+			'subject' => $subject,
+			'body'    => $body,
+		);
+		$args   = array_merge( $args, \Vakanssi\Support\FilteredString::each( 'vakanssi/email/send_args', array_intersect_key( $args, $before ), $before ) );
 
 		// Decoded once: the row logs the plain-text subject, and dispatch() turns
 		// the same raw subject into the same plain text on the way out.

@@ -115,6 +115,18 @@ final class ApplicationDetailsService {
 			array_flip( array( 'first_name', 'last_name', 'email', 'phone', 'linkedin_url', 'country' ) )
 		);
 
+		// Every refusal of the person fields comes before the claim, as in the
+		// candidate profile: CandidateContactService::refusal() runs the checks
+		// update() runs. The transaction below also rolls a claim back, but only
+		// where the tables support transactions; refusing first does not depend
+		// on that.
+		if ( $contact_fields ) {
+			$refused = ( new CandidateContactService() )->refusal( (int) $application['candidate_id'], $contact_fields );
+			if ( $refused ) {
+				return $refused;
+			}
+		}
+
 		// Outer transaction owns the final commit/rollback for this whole edit.
 		// CandidateContactService opens its OWN Transaction internally; this outer
 		// transaction's real START TRANSACTION incremented Transaction's
@@ -148,14 +160,17 @@ final class ApplicationDetailsService {
 			}
 		}
 
-		$changed = array();
+		$changed         = array();
+		$contact_changed = array();
 		if ( $contact_fields ) {
-			$result = ( new CandidateContactService() )->update( (int) $application['candidate_id'], $contact_fields );
+			// Announced after this transaction commits, below.
+			$result = ( new CandidateContactService() )->update( (int) $application['candidate_id'], $contact_fields, false );
 			if ( is_wp_error( $result ) ) {
 				$tx->rollback();
 				return $result;
 			}
-			$changed = $result;
+			$changed         = $result;
+			$contact_changed = $result;
 		}
 
 		if ( array_key_exists( 'source', $fields ) ) {
@@ -188,7 +203,12 @@ final class ApplicationDetailsService {
 			$this->candidates->bump_details_version( (int) $application['candidate_id'] );
 		}
 
-		$tx->commit();
+		if ( ! $tx->commit() ) {
+			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
+		}
+
+		// After the commit, so listeners see the saved data and hold no lock.
+		CandidateContactService::announce( (int) $application['candidate_id'], $contact_changed );
 
 		// Field KEYS only — audit rows stay PII-free (eraser guarantee). Logged
 		// AFTER commit so a rollback never leaves a spurious audit row behind.

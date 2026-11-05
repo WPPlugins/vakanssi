@@ -95,6 +95,10 @@
 	--vakanssi-control-border-hover: #6b7686;
 	--vakanssi-focus-width: 2px;
 	--vakanssi-focus-offset: 2px;
+	/* The invalid mark's start edge: a field the server named in its error
+	   draws its start border this wide, in the danger colour. One width for
+	   every kind of field: a text box, a select, a group of checkboxes. */
+	--vakanssi-invalid-edge: 4px;
 	--vakanssi-hover-duration: 0.2s;
 }
 
@@ -339,21 +343,39 @@ body {
    Twenty-Five, 59 to 75 characters a line), on the column's start edge (the
    post-content block lays out as flow, so nothing centres it). The
    job column is the careers column (960px), and 22px text ran 99 characters
-   a line across it. Only the description's own blocks: the facts, the Apply
-   area, the form and the related roles carry vakanssi- classes and keep the
-   full column. The fallback, for a theme that publishes no content size, is
-   about 65 characters a line at the theme's text size.
+   a line across it. Every block of the description is held to it, the way
+   the theme's constrained layout holds a post's blocks (images, tables,
+   groups and columns too, not only text). Core's layout caps wide blocks
+   at the wide size, which on the job page is the column, so wide keeps the
+   column; full blocks and left and right floats are left out by core too,
+   and here. Only the description's own blocks: the facts, the Apply area, the form
+   and the related roles carry vakanssi- classes and keep the full column.
+   The fallback, for a theme that publishes no content size, is about 65
+   characters a line at the theme's text size.
 
    Classic themes publish no measure their posts use (Hello Elementor's 800px
    is its editor's; its posts are 1140px wide), and a fixed one would make
    the description narrower than the theme's own posts on GeneratePress,
    Neve, Blocksy, OceanWP and Hello, so there the column stays; Twenty Twenty
    and Twenty-One set their own prose measure through `entry-content`. */
-.vakanssi-single-job__body:where(.wp-block-post-content) > :where(p, ul, ol, dl, blockquote, pre, table, h2, h3, h4, h5, h6):where(:not([class*="vakanssi-"])) {
+.vakanssi-single-job__body:where(.wp-block-post-content) > :where(:not([class*="vakanssi-"], .alignwide, .alignfull, .alignleft, .alignright)) {
 	max-width: 50ch;
 	max-inline-size: 50ch;
 	max-width: var(--vakanssi-prose-measure, 50ch);
 	max-inline-size: var(--vakanssi-prose-measure, 50ch);
+}
+
+/* A separator (an <hr>, the Separator block's and the classic editor's)
+   held to that measure would be centred by the browser's own
+   `hr { margin-inline: auto }`, off the text's start edge. On the theme's
+   posts it spans the text column exactly, so it starts where the text
+   starts here too. (0,1,0), the hr in :where(): over the browser's rule,
+   while a site's own one-class separator rule printed after this sheet
+   (Additional CSS) still wins and can centre it. */
+.vakanssi-single-job__body:where(.wp-block-post-content) > :where(hr):where(:not([class*="vakanssi-"], .alignwide, .alignfull)) {
+	margin-left: 0;
+	margin-right: 0;
+	margin-inline: 0;
 }
 
 /* ------------------------------------------------------------------ *
@@ -1808,6 +1830,15 @@ html:has(.vakanssi-single-job) {
 	color: var(--vakanssi-text, #3a4552);
 }
 
+/* Phones: the card's 1.5em sides cost the fields about 50px of a 360px
+   screen, on top of the theme's own gutter. 1em gives that width back; the
+   card still reads as a card. */
+@media (max-width: 30em) {
+	.vakanssi-apply-form {
+		padding-inline: 1em;
+	}
+}
+
 .vakanssi-apply-form h3 {
 	margin: 0 0 1em;
 	margin-block: 0 1em;
@@ -1821,6 +1852,10 @@ html:has(.vakanssi-single-job) {
 	margin: 0 0 1.1em;
 	margin-block: 0 1.1em;
 	margin-inline: 0;
+	/* Where an error notice's link lands (careers.js scrolls the field's
+	   wrapper to the top): its label or legend sits a line below the
+	   window's edge, not against it. */
+	scroll-margin-block-start: 1em;
 }
 
 .vakanssi-field > label {
@@ -2403,13 +2438,15 @@ html:has(.vakanssi-single-job) {
 
 /* Focus moved from script onto something that is not a control: the apply
    form's heading after the Apply jump, the error notice after a failed
-   submission (careers.js gives each tabindex -1). Keyboard and screen-reader
+   submission, the jobs board's results line after a filter chip is cleared
+   by a click (careers.js gives each tabindex -1). Keyboard and screen-reader
    users land in the right place, but a heading or a notice is nothing to
    operate, so it draws no ring; the theme's :focus outline showed instead
    (an amber box across the column on Twenty Twenty-Five). (0,3,0) and
    (0,3,1): over a theme's :focus rule, under the (0,5,0) ceiling. A control
    carrying tabindex -1 keeps its ring. */
 .vakanssi-apply-form [tabindex="-1"]:not(a, button, input, select, textarea, summary):focus,
+.vakanssi-jobs-board [tabindex="-1"]:not(a, button, input, select, textarea, summary):focus,
 :root .vakanssi-notice[tabindex="-1"]:focus {
 	outline: none;
 }
@@ -2432,6 +2469,30 @@ html:has(.vakanssi-single-job) {
 	border-color: #9f3a38;
 	border-color: var(--vakanssi-danger-text, #9f3a38);
 	border-inline-start-width: 4px;
+	border-inline-start-width: var(--vakanssi-invalid-edge, 4px);
+}
+
+/* A group of checkboxes the server named (aria-invalid="true" on its
+   fieldset) takes the same mark: its border in the danger colour and the
+   same start edge. A group draws no border at rest, so the start edge is all
+   that shows, a bar beside the question and its choices, set off by a
+   little padding; in right-to-left it is on the right. The bar and its
+   padding are pulled out into the gutter by an equal negative start margin,
+   so the question and its boxes do not move when the mark comes or goes
+   (ticking a box clears it, and the box under the pointer must stay put).
+   The gutter is the questions box's or the card's padding, 1em or more, and
+   the bar with its padding takes 4px + 0.5em. Any fieldset in the form, so
+   a group an extension adds gets it too. (0,3,1): over the group's own flat
+   rule and a theme's fieldset rule, under the (0,5,0) ceiling. */
+:root .vakanssi-apply-form fieldset:is([aria-invalid="true"]) {
+	border-color: #9f3a38;
+	border-color: var(--vakanssi-danger-text, #9f3a38);
+	border-inline-start-style: solid;
+	border-inline-start-width: 4px;
+	border-inline-start-width: var(--vakanssi-invalid-edge, 4px);
+	padding-inline-start: 0.5em;
+	margin-inline-start: calc(-4px - 0.5em);
+	margin-inline-start: calc(-1 * var(--vakanssi-invalid-edge, 4px) - 0.5em);
 }
 
 .vakanssi-apply-form .vakanssi-field input[type="checkbox"]:is([aria-invalid="true"]) {
@@ -2619,6 +2680,16 @@ html:has(.vakanssi-single-job) {
 	border-inline-end-color: transparent;
 	border-radius: 50%;
 	animation: vakanssi-busy-spin 0.8s linear infinite;
+}
+
+/* While it is disabled the button is busy (the submit guard, or the
+   spam check before it): the pointer says so instead of offering a
+   click that does nothing. (0,2,0), the state in :where(): it follows the
+   button's (0,2,0) base, so it wins on order and beats a theme's
+   `button:disabled` (0,1,1), while a site's own Custom CSS for the button
+   at the same weight, printed later, still wins. */
+.vakanssi-apply-form .vakanssi-apply-button:where(:disabled) {
+	cursor: progress;
 }
 
 @keyframes vakanssi-busy-spin {

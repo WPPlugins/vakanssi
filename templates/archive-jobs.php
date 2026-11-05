@@ -39,8 +39,9 @@ $vakanssi_tag = \Vakanssi\Support\ThemeShell::content_tag( $vakanssi_header );
 		printf( '<div class="%s">', esc_attr( $vakanssi_content ) );
 	}
 	?>
+	<?php $vakanssi_title = __( 'Open positions', 'vakanssi' ); ?>
 	<header class="vakanssi-careers-header">
-		<h1><?php echo esc_html( apply_filters( 'vakanssi/jobs/archive_title', __( 'Open positions', 'vakanssi' ) ) ); ?></h1>
+		<h1><?php echo esc_html( \Vakanssi\Support\FilteredString::of( 'vakanssi/jobs/archive_title', apply_filters( 'vakanssi/jobs/archive_title', $vakanssi_title ), $vakanssi_title ) ); ?></h1>
 	</header>
 	<?php
 	// archive="main" tells the shortcode to consume the already-paginated main

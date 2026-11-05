@@ -979,26 +979,36 @@ class CaptureService {
 	 *
 	 * A number is normalised by Unicode class FIRST and judged after, so what
 	 * the candidate cannot see never refuses their number:
-	 *  1. PHONE_FORMAT is removed: every format character (`\p{Cf}`), which
-	 *     covers direction marks and isolates (a number pasted from a
+	 *  1. PHONE_FORMAT is removed: every format character (Unicode's Cf),
+	 *     which covers direction marks and isolates (a number pasted from a
 	 *     right-to-left page carries them), zero-width characters and the
 	 *     soft hyphen.
-	 *  2. PHONE_DASHES become "-": every dash (`\p{Pd}`, the en and em dash,
-	 *     U+2010/2011 hyphens included), the minus sign U+2212 and the slash.
-	 *  3. Each run of PHONE_SPACES (every space separator, `\p{Zs}`, and ASCII
-	 *     whitespace) becomes one space, and leading and trailing spaces go.
+	 *  2. PHONE_DASHES become "-": every dash (Unicode's Pd, the en and em
+	 *     dash, U+2010/2011 hyphens included), the minus sign U+2212 and the
+	 *     slash.
+	 *  3. Each run of PHONE_SPACES (every space separator, Unicode's Zs, and
+	 *     ASCII whitespace) becomes one space, and leading and trailing spaces
+	 *     go.
 	 *  4. What is left must match PHONE_PATTERN: 4 to 20 digits, and only
 	 *     digits, spaces and + ( ) . - otherwise. A letter ("ext 12") or any
 	 *     other visible symbol is still refused.
 	 * The stored value is that normalised text.
+	 *
+	 * The three classes list their characters (those of Unicode 17) instead
+	 * of naming the class as `\p{Cf}`, `\p{Pd}` and `\p{Zs}`: each regular
+	 * expression engine answers `\p{...}` from its own Unicode version. PCRE2
+	 * 10.36 (Unicode 13, what MAMP's PHP 7.4 to 8.5 bundle) did not know
+	 * U+0890, U+0891, U+13439 to U+1343F or U+2E5D and U+10D6E, which a
+	 * current browser does, so the browser let such a number through and the
+	 * server refused it. A listed character is the same character to both.
 	 */
-	const PHONE_FORMAT = '\p{Cf}';
+	const PHONE_FORMAT = "[\u{00AD}\u{0600}-\u{0605}\u{061C}\u{06DD}\u{070F}\u{0890}\u{0891}\u{08E2}\u{180E}\u{200B}-\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{206F}\u{FEFF}\u{FFF9}-\u{FFFB}\u{110BD}\u{110CD}\u{13430}-\u{1343F}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}\u{E0001}\u{E0020}-\u{E007F}]";
 
 	/** Step 2 of the phone rule: see {@see PHONE_FORMAT}. */
-	const PHONE_DASHES = "[\\p{Pd}\u{2212}/]";
+	const PHONE_DASHES = "[\\-\u{058A}\u{05BE}\u{1400}\u{1806}\u{2010}-\u{2015}\u{2E17}\u{2E1A}\u{2E3A}\u{2E3B}\u{2E40}\u{2E5D}\u{301C}\u{3030}\u{30A0}\u{FE31}\u{FE32}\u{FE58}\u{FE63}\u{FF0D}\u{10D6E}\u{10EAD}\u{2212}/]";
 
 	/** Step 3 of the phone rule: see {@see PHONE_FORMAT}. */
-	const PHONE_SPACES = '[\p{Zs}\t\n\r\f]+';
+	const PHONE_SPACES = "[\u{0020}\u{00A0}\u{1680}\u{2000}-\u{200A}\u{202F}\u{205F}\u{3000}\\t\\n\\r\\f]+";
 
 	/** Step 4 of the phone rule, anchored by callers: see {@see PHONE_FORMAT}. */
 	const PHONE_PATTERN = '(?=(?:[^0-9]*[0-9]){4,20}[^0-9]*$)[0-9+ ().\-]+';
@@ -1056,6 +1066,46 @@ class CaptureService {
 		$digits = strlen( (string) preg_replace( '/\D/', '', $phone ) );
 
 		return $digits >= 4 && $digits <= 20 ? $phone : '';
+	}
+
+	/**
+	 * A phone number a member of staff typed (the drawer, the candidate
+	 * profile, Add candidate), by the apply form's own rule
+	 * ({@see PHONE_FORMAT}): the normalised text to store, or the apply
+	 * form's message when the rule refuses it. Staff get the same rule as
+	 * candidates so the records agree on what a phone number is; until
+	 * 1.3.10 a staff entry was stored as typed.
+	 *
+	 * @param string $raw The phone number as typed.
+	 * @return string|\WP_Error
+	 */
+	public static function checked_phone( $raw ) {
+		if ( self::phone_problem( $raw ) ) {
+			return new \WP_Error(
+				'vakanssi_invalid_phone',
+				self::phone_message(),
+				array(
+					'status' => 400,
+					'field'  => 'phone',
+				)
+			);
+		}
+
+		return self::phone_text( $raw );
+	}
+
+	/**
+	 * An imported phone number: the normalised text when it meets the phone
+	 * rule ({@see PHONE_FORMAT}), otherwise the number as the source plugin
+	 * stored it. An import copies another plugin's record, so it never
+	 * refuses or rewrites a number it cannot fit the rule to: that would
+	 * lose the only phone number the site holds for that person.
+	 *
+	 * @param string $raw The phone number from the source record.
+	 * @return string
+	 */
+	public static function imported_phone( $raw ) {
+		return self::phone_problem( $raw ) ? sanitize_text_field( (string) $raw ) : self::phone_text( $raw );
 	}
 
 	/**

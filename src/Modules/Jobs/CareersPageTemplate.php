@@ -137,7 +137,9 @@ class CareersPageTemplate {
 	 * (`page-{slug}` for the page editor's Template panel, `page-{id}` in the
 	 * Site Editor) has no queried object, so there the careers page is
 	 * recognised by name, and only while no other page carries that name; if
-	 * one does, the lookup gets the theme's answer.
+	 * one does, the lookup gets the theme's answer. Both are judged only from
+	 * pages the user may read, so a contributor cannot probe by slug for a
+	 * private page or someone else's draft.
 	 *
 	 * @param string[] $templates Template candidates, most specific first.
 	 * @return string[]
@@ -157,7 +159,11 @@ class CareersPageTemplate {
 			if ( $queried !== $page_id ) {
 				return $templates;
 			}
-		} elseif ( ! $this->names_only_the_careers_page( $templates, $page_id ) ) {
+		} elseif ( ! current_user_can( 'read_post', $page_id ) || ! $this->names_only_the_careers_page( $templates, $page_id ) ) {
+			// Core opens this lookup to anyone with edit_posts, so the
+			// name-based answer is built only from pages this user may read:
+			// the careers page itself, and the namesakes another_page_is_named()
+			// counts. It then tells nobody about a page they cannot open.
 			return $templates;
 		}
 
@@ -212,21 +218,31 @@ class CareersPageTemplate {
 	}
 
 	/**
-	 * Whether a page other than the careers page has this slug, in any state
-	 * an editor can open.
+	 * Whether a page other than the careers page, one the current user may
+	 * read, has this slug, in any state an editor can open.
+	 *
+	 * Readable as core decides it for each page (`read_post`): a private page
+	 * needs read_private_pages unless it is the user's own, and a draft,
+	 * pending or scheduled page needs the right to edit it. WP_Query's
+	 * `'perm' => 'readable'` would only hide private pages, not other
+	 * people's drafts. A namesake the user cannot read is not counted, so
+	 * the answer never depends on one.
 	 *
 	 * @param string $name    A page slug (or an id, read as a slug).
 	 * @param int    $page_id The careers page.
 	 * @return bool
 	 */
 	private function another_page_is_named( $name, $page_id ) {
+		// Every namesake, with no window: a page's slug is unique under one
+		// parent, so there are few, and the answer then never depends on
+		// how many unreadable ones come first. A `name` query is singular,
+		// so WP_Query applies no LIMIT to it anyway; nopaging says so.
 		$query = new \WP_Query(
 			array(
 				'post_type'              => 'page',
 				'post_status'            => array( 'publish', 'future', 'draft', 'pending', 'private' ),
 				'name'                   => sanitize_title_for_query( $name ),
-				// Two at most: the careers page itself, and one more.
-				'posts_per_page'         => 2,
+				'nopaging'               => true,
 				'fields'                 => 'ids',
 				'no_found_rows'          => true,
 				'update_post_meta_cache' => false,
@@ -235,6 +251,13 @@ class CareersPageTemplate {
 			)
 		);
 
-		return array() !== array_diff( array_map( 'intval', $query->posts ), array( (int) $page_id ) );
+		foreach ( $query->posts as $id ) {
+			// The careers page itself is skipped here.
+			if ( (int) $id !== (int) $page_id && current_user_can( 'read_post', (int) $id ) ) {
+				return true;
+			}
+		}
+
+		return false;
 	}
 }

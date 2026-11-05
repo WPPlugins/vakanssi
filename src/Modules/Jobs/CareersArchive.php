@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Jobs;
 
+use Vakanssi\Support\FilteredString;
 use Vakanssi\Support\ThemeShell;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -111,7 +112,8 @@ class CareersArchive {
 		 *
 		 * @param string $title Default heading.
 		 */
-		$title = (string) apply_filters( 'vakanssi/jobs/archive_title', __( 'Open positions', 'vakanssi' ) );
+		$title = __( 'Open positions', 'vakanssi' );
+		$title = FilteredString::of( 'vakanssi/jobs/archive_title', apply_filters( 'vakanssi/jobs/archive_title', $title ), $title );
 
 		// The main group takes the top margin of the theme's own page
 		// template (BlockThemePage), so the heading sits where a page's does.

@@ -275,7 +275,7 @@ class JobPostingSchema {
 		 *
 		 * @param string $name The company-name setting, falling back to the site name.
 		 */
-		return PlainText::from_html( apply_filters( 'vakanssi/jobs/org_name', $name ) );
+		return PlainText::from_html( \Vakanssi\Support\FilteredString::of( 'vakanssi/jobs/org_name', apply_filters( 'vakanssi/jobs/org_name', $name ), $name ) );
 	}
 
 	/**

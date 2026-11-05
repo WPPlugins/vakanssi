@@ -2826,7 +2826,7 @@ final class OnboardingWizard {
 				</p>
 				<p>
 					<a href="<?php echo esc_url( (string) get_edit_post_link( $careers ) ); ?>"><?php esc_html_e( 'Edit the page', 'vakanssi' ); ?></a>.
-					<?php esc_html_e( 'Add the Jobs block, or paste', 'vakanssi' ); ?> <code>[vakanssi_jobs]</code>.
+					<?php esc_html_e( 'Add the Job Listings block, or paste', 'vakanssi' ); ?> <code>[vakanssi_jobs]</code>.
 				</p>
 			</div>
 			<?php

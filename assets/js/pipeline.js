@@ -881,11 +881,22 @@
 			// the row before that move committed. An older push is already
 			// reflected in what the GET read.
 			var startKnownSeq = knownStageRef.current ? knownStageRef.current.seq : 0;
+			// The host's rating freshness token as this GET goes out, so
+			// takeRating() can tell whether newer rating news arrived meanwhile.
+			var ratingToken = props.ratingHost.token( props.id );
 			api( 'applications/' + props.id )
 				.then( function ( payload ) {
 					if ( ! isCurrentRequest( mySeq ) ) { return; }
 					var known = knownStageRef.current;
-					setData( known && known.seq > startKnownSeq ? withKnownStage( payload, known ) : payload );
+					var shown = known && known.seq > startKnownSeq ? withKnownStage( payload, known ) : payload;
+					if ( shown && shown.application ) {
+						// takeRating() decides whether this read's rating is the
+						// freshest the host has (it may have taken newer news
+						// while the GET was out). The drawer shows the host's
+						// record, never the payload's rating field.
+						takeRating( props.ratingHost, props.id, { source: 'read', rating: payload.application.rating, at: payload.application.updated_at, token: ratingToken } );
+					}
+					setData( shown );
 					// D3: the server marks the application "viewed" (clearing
 					// is_new) inside THIS GET (ViewTracker), so this is the point
 					// where the host's own is_new marker should clear too — not
@@ -954,28 +965,79 @@
 			markDirty();
 		}
 
-		// Both of the lightweight rail writes recover by calling load() — and
+		// Both of the lightweight rail writes recover by calling load() (a
+		// rating 409 instead adopts the rating it carries), and
 		// load() bumps reqSeqRef itself. So an UNGUARDED stale recovery is worse
 		// than a stale error message: it invalidates every request legitimately
 		// in flight for the candidate now on screen (stranding their drawer on
 		// its spinner), and then re-fetches the candidate the drawer already
 		// left, straight over the top of them. The guard therefore has to come
 		// before the load(), not just before the setState.
+		//
+		// The stars show the host's record (see createRatingHost()), or a
+		// click of this page's own while its write is out; never the
+		// payload's rating field. Every rating the drawer learns (the
+		// stored value on success, the current one a 409 carries, its own
+		// GET, an Edit details answer) goes to the record through
+		// takeRating(), which tells this drawer. Every write sends the
+		// rating it replaces as `expected_rating`, so a teammate's newer
+		// score comes back as a 409 instead of being overwritten. Writes are
+		// kept per application for the whole page, not per drawer (see
+		// ratingWrites): this handle is how a refused write reaches the
+		// drawer that shows its application now.
+		var ratingTickState = useState( 0 );
+		var setRatingTick = ratingTickState[ 1 ];
+		function ratingChanged() {
+			setRatingTick( function ( n ) { return n + 1; } );
+		}
+		useEffect( function () {
+			return props.ratingHost.subscribe( function ( id ) {
+				if ( id === props.id ) {
+					ratingChanged();
+				}
+			} );
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- ratingChanged only uses a stable setter.
+		}, [ props.ratingHost, props.id ] );
+
+		/**
+		 * The rating the drawer shows: a click still pending, else the record.
+		 *
+		 * @return {*} Rating, or undefined when none is recorded.
+		 */
+		function shownRating() {
+			var pending = pendingRating( props.id );
+			return undefined === pending ? props.ratingHost.ratingOf( props.id ) : pending;
+		}
+
+		useEffect( function () {
+			var handle = {
+				id: props.id,
+				fail: function ( message ) { setActionErr( message ); },
+				reload: function () { load(); },
+			};
+			ratingDrawer = handle;
+			return function () {
+				if ( ratingDrawer === handle ) {
+					ratingDrawer = null;
+				}
+			};
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- one handle per open application; its callbacks only use stable setters and this id.
+		}, [ props.id ] );
+
 		function setRating( n ) {
-			var next = ( ratingValue( data.application.rating ) === n ) ? 0 : n; // click the current top star to clear
+			var next = ( ratingValue( shownRating() ) === n ) ? 0 : n; // click the current top star to clear
 			setActionErr( '' );
-			// The optimistic patch runs before the request, so only the failure
-			// path can land on the wrong record.
-			patchApplication( { rating: next } );
-			var seq = reqSeqRef.current;
-			api( 'applications/' + props.id + '/rating', { method: 'POST', data: { rating: next } } )
-				// Revert to server truth AND tell the user, so a failed star-click
-				// doesn't just silently snap back with no explanation.
-				.catch( function ( err ) {
-					if ( ! isCurrentRequest( seq ) ) { return; }
-					setActionErr( ( err && err.message ) || __( 'The rating could not be saved.', 'vakanssi' ) );
-					load();
-				} );
+			var write = ratingWriteFor( props.id );
+			write.host = props.ratingHost;
+			if ( write.busy ) {
+				write.queued = next;
+			} else {
+				// The stored value as recorded, not clamped: a row stored
+				// outside the 0-4 scale is claimed by what it holds (see
+				// ApplicationService::set_rating()).
+				sendRatingWrite( props.id, next, parseInt( props.ratingHost.ratingOf( props.id ), 10 ) || 0 );
+			}
+			ratingChanged();
 		}
 
 		function setStatus( action ) {
@@ -1061,7 +1123,7 @@
 		}
 
 		function ratingWidget() {
-			var current = ratingValue( data.application.rating );
+			var current = ratingValue( shownRating() );
 			// `canRate` (EVALUATE_APPLICATION) is what the /rating route
 			// requires; `canEdit` is a different capability that the Hiring
 			// Manager role does not hold.
@@ -1546,6 +1608,9 @@
 					},
 					onSaved: function ( payload ) {
 						exitEdit();
+						if ( payload && payload.application ) {
+							takeRating( props.ratingHost, props.id, { source: 'row', rating: payload.application.rating, at: payload.application.updated_at } );
+						}
 						setData( payload );
 						if ( props.onEdited ) {
 							props.onEdited( payload );
@@ -1572,6 +1637,9 @@
 								// data to null (which would strand the drawer on
 								// its spinner with no request in flight to resolve it).
 								if ( current ) {
+									if ( current.application ) {
+										takeRating( props.ratingHost, props.id, { source: 'row', rating: current.application.rating, at: current.application.updated_at } );
+									}
 									setData( current );
 								} else {
 									load();
@@ -2054,6 +2122,298 @@
 		return n < 0 ? 0 : Math.min( 4, n );
 	}
 
+	/* ------------------------------------------------------------------
+	 * Rating writes and rating freshness.
+	 *
+	 * Rating writes are kept per APPLICATION, for the whole page, not per
+	 * drawer: the drawer is one Profile that switches id in place (and the
+	 * Board unmounts it on close), so a per-drawer record let A, then B, then
+	 * A again send a second write for A while the first was still in flight,
+	 * and the operator's last click could lose to their own earlier one. One
+	 * write per application at a time; a click while one is in flight is held
+	 * and sent when it answers, claiming the score that write stored. A
+	 * failure or a 409 drops the held click. What the server answered goes
+	 * through takeRating() with the host that started the write; a refused
+	 * write is also told to the drawer showing that application
+	 * (ratingDrawer), which says why or reloads.
+	 * ------------------------------------------------------------------ */
+	var ratingWrites = {};
+	var ratingDrawer = null;
+
+	/**
+	 * The page-wide rating write record for an application.
+	 *
+	 * @param {number} id Application id.
+	 * @return {Object} { busy, queued, target, host }
+	 */
+	function ratingWriteFor( id ) {
+		if ( ! ratingWrites[ id ] ) {
+			ratingWrites[ id ] = { busy: false, queued: null, target: null, host: null };
+		}
+		return ratingWrites[ id ];
+	}
+
+	/**
+	 * The open drawer's rating handle, when it shows `id`.
+	 *
+	 * @param {number} id Application id.
+	 * @return {Object|null} { id, fail, reload } or null.
+	 */
+	function ratingDrawerFor( id ) {
+		return ( ratingDrawer && ratingDrawer.id === id ) ? ratingDrawer : null;
+	}
+
+	/**
+	 * Send one rating write for `appId`, then any click held behind it.
+	 *
+	 * @param {number} appId    Application id.
+	 * @param {number} next     Rating to store.
+	 * @param {number} expected The stored rating it replaces (the precondition).
+	 */
+	function sendRatingWrite( appId, next, expected ) {
+		var write = ratingWriteFor( appId );
+		write.busy = true;
+		write.queued = null;
+		write.target = next;
+		api( 'applications/' + appId + '/rating', { method: 'POST', data: { rating: next, expected_rating: expected } } )
+			.then( function ( res ) {
+				var stored = parseInt( res && res.rating, 10 ) || 0;
+				write.busy = false;
+				var queued = write.queued;
+				write.queued = null;
+				if ( null !== queued && queued !== stored ) {
+					// Sent first, so the drawer goes on showing the held click.
+					sendRatingWrite( appId, queued, stored );
+				}
+				takeRating( write.host, appId, { source: 'write', rating: stored, at: ( res && res.updated_at ) || '', replaced: expected } );
+			} )
+			.catch( function ( err ) {
+				var current = err && err.conflict && err.conflict.current && err.conflict.current.application;
+				var hasCurrent = !! current && undefined !== current.rating && null !== current.rating;
+				write.busy = false;
+				write.queued = null;
+				var drawer = ratingDrawerFor( appId );
+				if ( drawer ) {
+					// Tell the user, so a refused star-click does not just snap
+					// back with no explanation.
+					drawer.fail( ( err && err.message ) || __( 'The rating could not be saved.', 'vakanssi' ) );
+				}
+				if ( hasCurrent ) {
+					// The 409 carries the server's current row: show its rating
+					// (unless something newer is already shown), not the
+					// attempted one.
+					takeRating( write.host, appId, { source: 'conflict', rating: parseInt( current.rating, 10 ) || 0, at: current.updated_at || '' } );
+					return;
+				}
+				// Any other failure: back to server truth.
+				if ( drawer ) {
+					drawer.reload();
+				}
+			} );
+	}
+
+	/**
+	 * The newest click still pending for an application (held, or the one in
+	 * flight), or undefined when no rating write is out for it. A drawer GET
+	 * that lands meanwhile shows this, not the rating it read.
+	 *
+	 * @param {number} id Application id.
+	 * @return {*} Pending rating, or undefined.
+	 */
+	function pendingRating( id ) {
+		var write = ratingWrites[ id ];
+		if ( ! write || ! write.busy ) {
+			return undefined;
+		}
+		return null !== write.queued ? write.queued : write.target;
+	}
+
+	/**
+	 * A rating host: one screen that shows ratings (the Board's cards, the
+	 * List's rows) and the drawer over it. Its record is the ONLY owner of a
+	 * shown rating: cards, List cells and the drawer render `ratingOf( id )`,
+	 * never a rating field on a row or a payload, so a row merged in from
+	 * anywhere cannot change what is shown. takeRating() is the only writer
+	 * of the record; subscribers hear about every rating it takes.
+	 *
+	 * `shown( id )` (optional) answers { rating, at } for what the screen
+	 * showed before anything was recorded (the List's server-rendered cell),
+	 * or null.
+	 *
+	 * Per application the record holds the newest rating taken, the
+	 * updated_at it came with and the source it came from, plus a token
+	 * that changes every time one is taken. `epoch` is part of the token and
+	 * moves on every full board load, so a read that went out before a load
+	 * never matches a token issued after it.
+	 *
+	 * @param {Function} [shown] ( id ) => { rating, at } | null.
+	 * @return {Object} Host.
+	 */
+	function createRatingHost( shown ) {
+		var epoch = 0;
+		var seq = {};
+		var rec = {};
+		var listeners = [];
+		return {
+			shown: shown || function () { return null; },
+			// Tie reads (see takeRating()): one out per id, each tie asked once.
+			asks: {},
+			token: function ( id ) {
+				return epoch + ':' + ( seq[ id ] || 0 );
+			},
+			recorded: function ( id ) {
+				return Object.prototype.hasOwnProperty.call( rec, id ) ? rec[ id ] : null;
+			},
+			// The rating to show for `id` (as stored; ratingValue() caps it),
+			// or undefined when none was taken.
+			ratingOf: function ( id ) {
+				return Object.prototype.hasOwnProperty.call( rec, id ) ? rec[ id ].value : undefined;
+			},
+			record: function ( id, when, value, source ) {
+				seq[ id ] = ( seq[ id ] || 0 ) + 1;
+				rec[ id ] = { at: when ? String( when ) : '', value: value, source: source };
+			},
+			subscribe: function ( fn ) {
+				listeners.push( fn );
+				return function () {
+					listeners = listeners.filter( function ( l ) { return l !== fn; } );
+				};
+			},
+			notify: function ( id ) {
+				listeners.slice().forEach( function ( l ) { l( id ); } );
+			},
+			// A full load: reads from before it can no longer match.
+			newEpoch: function () {
+				epoch += 1;
+			},
+		};
+	}
+
+	/**
+	 * The ONLY writer of a host's record, so the only way a rating reaches a
+	 * card, a List row or the drawer. Every source says what it knows: the
+	 * rating and the row's updated_at it came with. A value is taken when it
+	 * is newer than the one recorded (or, with nothing recorded, than what
+	 * the screen showed), so a slow answer never rolls a card back past a
+	 * newer one.
+	 *
+	 * Sources, and how each settles an exact tie (updated_at has one-second
+	 * resolution, so two values from the same second cannot be ordered by
+	 * time):
+	 * - 'write': this page's save answered (the stored rating). A tie is
+	 *   taken when the recorded rating is the one this write replaced
+	 *   (`replaced`) AND was itself recorded from this page's own write: the
+	 *   server checked it was current, so the write came after it. Recorded
+	 *   from anything else in that second (a teammate may have set it back
+	 *   to the same value after the write), it asks.
+	 * - 'conflict': the current row a 409 carried.
+	 * - 'read' / 'ask': the drawer's GET, or a tie read. Issued at `token`:
+	 *   when nothing was taken since it went out (same token, same epoch) it
+	 *   is taken whatever its time, being the server's newest; otherwise as
+	 *   below.
+	 * - 'row': a full row another answer carried (an Edit details save, the
+	 *   current row a details 409 carried when it is adopted).
+	 * - 'delta': a live-update row.
+	 * - 'load': a card put on screen from a server row (a full load, a later
+	 *   page, a new card from the live feed).
+	 * For the rest, at a tie: the same rating changes nothing; a different
+	 * one keeps what is shown and asks the server once.
+	 *
+	 * Subscribers (the Board, the List, the open drawer) hear every call, so
+	 * the drawer also stops showing a click of its own once that write has
+	 * answered, whatever was taken.
+	 *
+	 * @param {Object} host Rating host (createRatingHost()).
+	 * @param {number} id   Application id.
+	 * @param {Object} news { source, rating, at, token, replaced }.
+	 */
+	function takeRating( host, id, news ) {
+		var rec = host.recorded( id );
+		var screen = rec ? null : host.shown( id );
+		var curAt = '';
+		var curValue = news.rating;
+		if ( rec ) {
+			curAt = rec.at;
+			curValue = rec.value;
+		} else if ( screen ) {
+			curAt = screen.at ? String( screen.at ) : '';
+			curValue = screen.rating;
+		}
+		var when = news.at ? String( news.at ) : '';
+		var verdict;
+		if ( ( 'read' === news.source || 'ask' === news.source ) && news.token === host.token( id ) ) {
+			verdict = 'take';
+		} else if ( ! curAt ) {
+			verdict = 'take';
+		} else if ( ! when || when < curAt ) {
+			verdict = 'keep';
+		} else if ( when > curAt ) {
+			verdict = 'take';
+		} else if ( ratingValue( news.rating ) === ratingValue( curValue ) ) {
+			verdict = 'keep';
+		} else if ( 'write' === news.source && rec && 'write' === rec.source && undefined !== news.replaced && ratingValue( rec.value ) === ratingValue( news.replaced ) ) {
+			verdict = 'take';
+		} else {
+			verdict = 'ask';
+		}
+
+		if ( 'take' === verdict ) {
+			host.record( id, when, news.rating, news.source );
+		}
+		host.notify( id );
+		if ( 'ask' === verdict ) {
+			askRating( host, id, when + '|' + ratingValue( news.rating ) );
+		}
+	}
+
+	/**
+	 * Ask the server for one application's rating after a tie (see
+	 * takeRating()). One read at a time per application, and never twice
+	 * for the same tie while the reads succeed (a failed read forgets them).
+	 * `track_view=0`: a background read must not mark the application
+	 * viewed.
+	 *
+	 * @param {Object} host Rating host.
+	 * @param {number} id   Application id.
+	 * @param {string} key  The tie (updated_at and rating), asked once.
+	 */
+	function askRating( host, id, key ) {
+		var ask = host.asks[ id ] || ( host.asks[ id ] = { inflight: false, again: false, asked: {} } );
+		if ( ask.asked[ key ] ) {
+			return;
+		}
+		ask.asked[ key ] = true;
+		if ( ask.inflight ) {
+			ask.again = true;
+			return;
+		}
+		runRatingAsk( host, id, ask );
+	}
+
+	function runRatingAsk( host, id, ask ) {
+		ask.inflight = true;
+		var token = host.token( id );
+		api( 'applications/' + id + '?track_view=0' )
+			.then( function ( payload ) {
+				var app = payload && payload.application;
+				if ( app ) {
+					takeRating( host, id, { source: 'ask', rating: app.rating, at: app.updated_at, token: token } );
+				}
+			} )
+			.catch( function () {
+				// Nothing to show: the card keeps its rating. Forget the ties
+				// asked about, so the next delivery or load of one asks again.
+				ask.asked = {};
+			} )
+			.then( function () {
+				ask.inflight = false;
+				if ( ask.again ) {
+					ask.again = false;
+					runRatingAsk( host, id, ask );
+				}
+			} );
+	}
+
 	/**
 	 * A 0-4 star rating glyph, or null when unrated. Reads the rating through
 	 * ratingValue(), so a card never says "Rated 5 of 4".
@@ -2280,7 +2640,8 @@
 			: null;
 		var dateText = app.created_at ? timeAgo( app ) : '';
 		var dateEl = el( 'span', { id: dateText ? partId( descParts, 'date' ) : undefined, className: 'vakanssi-card-date' }, dateText );
-		var ratingEl = ratingValue( app.rating ) ? stars( app.rating, partId( descParts, 'rating' ) ) : null;
+		// The host's record (props.rating), never the row's own field.
+		var ratingEl = ratingValue( props.rating ) ? stars( props.rating, partId( descParts, 'rating' ) ) : null;
 		var cvEl = app.has_cv
 			? el( 'span', { id: partId( descParts, 'cv' ), className: 'vakanssi-card-cv', title: __( 'CV on file', 'vakanssi' ), 'aria-label': __( 'CV on file', 'vakanssi' ), role: 'img' }, cvIcon() )
 			: null;
@@ -2416,7 +2777,7 @@
 				'div',
 				{ className: 'vakanssi-col-body' },
 				props.apps.map( function ( app ) {
-					var cardProps = { key: app.id, app: app, onOpen: props.onOpen, movedId: props.movedId };
+					var cardProps = { key: app.id, app: app, rating: props.ratingOf( app.id ), onOpen: props.onOpen, movedId: props.movedId };
 					return el( Card, cardProps );
 				} )
 			)
@@ -2917,6 +3278,34 @@
 		var appsRef = useRef( null );
 		useEffect( function () { appsRef.current = apps; }, [ apps ] );
 
+		// The Board's rating host (see createRatingHost()): the cards render
+		// its record, and re-render whenever takeRating() takes one.
+		var ratingHostRef = useRef( null );
+		if ( ! ratingHostRef.current ) {
+			ratingHostRef.current = createRatingHost();
+		}
+		var ratingVersionState = useState( 0 );
+		var setRatingVersion = ratingVersionState[ 1 ];
+		useEffect( function () {
+			return ratingHostRef.current.subscribe( function () {
+				setRatingVersion( function ( n ) { return n + 1; } );
+			} );
+			// eslint-disable-next-line react-hooks/exhaustive-deps -- a state setter is stable.
+		}, [] );
+
+		/**
+		 * Cards just put on screen from server rows (a full load, a later
+		 * page, a new card from the live feed): each carries its row's
+		 * rating, which takeRating() checks against what is recorded.
+		 *
+		 * @param {Object[]} rows Rows now on the board.
+		 */
+		function takeLoadedRatings( rows ) {
+			( rows || [] ).forEach( function ( a ) {
+				takeRating( ratingHostRef.current, a.id, { source: 'load', rating: a.rating, at: a.updated_at } );
+			} );
+		}
+
 		// Shared move flow (request → optional reject/offer confirm → REST call →
 		// callback): the Board wires the same optimistic-update / reconcile /
 		// restore behavior it always has, just routed through the extracted hook
@@ -3275,6 +3664,8 @@
 					if ( ! stillCurrent() ) { return; }
 					lastLoadRef.current = Date.now();
 					setApps( first.items );
+					ratingHostRef.current.newEpoch();
+					takeLoadedRatings( first.items );
 
 					var loaded = first.items.length;
 					// Ids this load has already added, so a row a later page
@@ -3311,6 +3702,7 @@
 											return true;
 										} ) );
 									} );
+									takeLoadedRatings( fresh );
 								} );
 							} );
 						}( page ) );
@@ -3575,7 +3967,7 @@
 							{ className: 'vakanssi-board' },
 							stages.map( function ( s ) {
 								var isClosed = 'open' !== s.type;
-								var columnProps = { key: s.id, stage: s, apps: appsByStage[ s.id ] || [], onMove: requestMove, onOpen: openCard, movedId: recentlyMoved ? recentlyMoved.id : 0, collapsed: isClosed && ! showClosed, onExpand: function () { toggleShowClosed( true ); } };
+								var columnProps = { key: s.id, stage: s, apps: appsByStage[ s.id ] || [], ratingOf: ratingHostRef.current.ratingOf, onMove: requestMove, onOpen: openCard, movedId: recentlyMoved ? recentlyMoved.id : 0, collapsed: isClosed && ! showClosed, onExpand: function () { toggleShowClosed( true ); } };
 								return el( Column, columnProps );
 							} )
 						),
@@ -3649,6 +4041,12 @@
 							} );
 						} );
 					},
+					// Every rating the drawer learns (a save's answer, a 409's
+					// current row, its own GET) reaches the card through
+					// takeRating() with this host. Not marked as a recent local
+					// write: the delta feed already skips this user's own
+					// changes, and a 409 wrote nothing.
+					ratingHost: ratingHostRef.current,
 					// Keep the board card in sync when contact details are edited
 					// in the drawer (name/email drive the card + search).
 					onEdited: function ( payload ) {
@@ -3750,6 +4148,25 @@
 				emailLink.setAttribute( 'href', 'mailto:' + email );
 			}
 		}
+	}
+
+	/**
+	 * Patch a List row's Rating cell in place after a drawer rating, in the
+	 * same glyphs CandidatesListTable::column_rating() prints. A no-op when
+	 * the row or cell is not on the page. The row keeps its place: a list
+	 * sorted by rating re-sorts on the next page load.
+	 *
+	 * @param {number} appId  Application id.
+	 * @param {number} rating Stored rating.
+	 */
+	function patchListRating( appId, rating ) {
+		var row = findListRow( appId );
+		var cell = row ? row.querySelector( '.column-rating' ) : null;
+		if ( ! cell ) {
+			return;
+		}
+		var n = ratingValue( rating );
+		cell.textContent = n > 0 ? '★★★★'.slice( 0, n ) + '☆☆☆☆'.slice( n ) : '—';
 	}
 
 	/**
@@ -3877,6 +4294,25 @@
 	 */
 	function ListDrawerHost() {
 		var openState = useState( null ); // null, or { id, name }.
+
+		// The List's rating host (see createRatingHost()): a row's Rating
+		// cell is repainted from its record whenever takeRating() takes one.
+		// The rows are server HTML with no updated_at, so until something is
+		// recorded the cell itself is what the screen showed.
+		var listRatingHostRef = useRef( null );
+		if ( ! listRatingHostRef.current ) {
+			var listHost = createRatingHost( function ( id ) {
+				var row = findListRow( id );
+				var cell = row ? row.querySelector( '.column-rating' ) : null;
+				return cell ? { rating: ( cell.textContent.match( /★/g ) || [] ).length, at: '' } : null;
+			} );
+			listHost.subscribe( function ( id ) {
+				if ( undefined !== listHost.ratingOf( id ) ) {
+					patchListRating( id, listHost.ratingOf( id ) );
+				}
+			} );
+			listRatingHostRef.current = listHost;
+		}
 
 		// The last status this host learned per application: the List's rows
 		// are server HTML, so this is its only client-side record of one.
@@ -4149,6 +4585,9 @@
 							setOpenItem( { id: id, name: openItem && openItem.name ? openItem.name : '' } );
 						},
 					onStatusChanged: rememberListStatus,
+					// Same as the Board's: every rating the drawer learns reaches
+					// the row's Rating cell through takeRating() with this host.
+					ratingHost: listRatingHostRef.current,
 					onEdited: function ( payload ) {
 						if ( ! payload || ! payload.application ) {
 							return;

@@ -232,7 +232,9 @@ function vakanssi_date_format() {
 	 *
 	 * @param string $format Default: the WordPress `date_format` option.
 	 */
-	return (string) apply_filters( 'vakanssi/date_format', (string) get_option( 'date_format' ) );
+	$format = (string) get_option( 'date_format' );
+
+	return \Vakanssi\Support\FilteredString::of( 'vakanssi/date_format', apply_filters( 'vakanssi/date_format', $format ), $format );
 }
 
 /**
@@ -251,7 +253,7 @@ function vakanssi_datetime_format() {
 	 *
 	 * @param string $format Default: the Vakanssi date format + WordPress `time_format`.
 	 */
-	return (string) apply_filters( 'vakanssi/datetime_format', $default );
+	return \Vakanssi\Support\FilteredString::of( 'vakanssi/datetime_format', apply_filters( 'vakanssi/datetime_format', $default ), $default );
 }
 
 /**
@@ -319,7 +321,7 @@ function vakanssi_docs_url( $path = '' ) {
 	// The filter sees the page URL only; the fragment is appended after,
 	// so a callback appending a query string can never land it inside the
 	// fragment. Callbacks that care about the section get $anchor as-is.
-	$url = apply_filters( 'vakanssi/docs_url', $url, $path, $anchor );
+	$url = \Vakanssi\Support\FilteredString::of( 'vakanssi/docs_url', apply_filters( 'vakanssi/docs_url', $url, $path, $anchor ), $url );
 	if ( '' !== $anchor ) {
 		$url .= '#' . $anchor;
 	}

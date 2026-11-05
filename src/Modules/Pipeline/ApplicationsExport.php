@@ -164,7 +164,9 @@ final class ApplicationsExport {
 		 * @param string[] $header Column names, in order.
 		 * @param string   $kind   Always `'applications'` for this export.
 		 */
-		$header = (array) apply_filters( 'vakanssi/export/columns', $header, 'applications' );
+		// Each cell checked where it returns, as a printed filter's value is
+		// (FilteredString::each()): a broken one keeps the built-in name.
+		$header = \Vakanssi\Support\FilteredString::each( 'vakanssi/export/columns', apply_filters( 'vakanssi/export/columns', $header, 'applications' ), $header );
 
 		// A filter-added column name can itself be attacker-influenceable, so it
 		// goes through the same formula-injection guard every data cell does —
@@ -225,7 +227,8 @@ final class ApplicationsExport {
 				 *                                    can derive an added column's value.
 				 * @param string              $kind Always `'applications'` for this export.
 				 */
-				$row = (array) apply_filters( 'vakanssi/export/row', $row, $r, 'applications' );
+				// Each cell checked as the header's are: a broken one keeps its value.
+				$row = \Vakanssi\Support\FilteredString::each( 'vakanssi/export/row', apply_filters( 'vakanssi/export/row', $row, $r, 'applications' ), $row );
 
 				yield Csv::escape_row( $row );
 			}

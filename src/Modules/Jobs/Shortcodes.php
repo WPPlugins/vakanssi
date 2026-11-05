@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Jobs;
 
+use Vakanssi\Support\FilteredString;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\Svg;
 
@@ -321,7 +322,7 @@ class Shortcodes {
 			 * @param string               $default Default empty-state markup.
 			 * @param array<string, mixed> $atts    Resolved shortcode attributes.
 			 */
-			$empty = (string) apply_filters( 'vakanssi/jobs/empty_state', $default, $atts );
+			$empty = FilteredString::of( 'vakanssi/jobs/empty_state', apply_filters( 'vakanssi/jobs/empty_state', $default, $atts ), $default );
 
 			// data-vakanssi-jobs marks rendered output (count included) so the
 			// wizard's careers-page verification can confirm the embed works —
@@ -1319,7 +1320,7 @@ class Shortcodes {
 		 * @param \WP_Post             $post     The job post.
 		 * @param array<string, mixed> $atts     Resolved shortcode attributes.
 		 */
-		echo wp_kses( Svg::strip_unsafe_elements( (string) apply_filters( 'vakanssi/jobs/listing_row', $row_html, $post, $atts ) ), Svg::rich() );
+		echo wp_kses( Svg::strip_unsafe_elements( FilteredString::of( 'vakanssi/jobs/listing_row', apply_filters( 'vakanssi/jobs/listing_row', $row_html, $post, $atts ), $row_html ) ), Svg::rich() );
 	}
 
 	/**

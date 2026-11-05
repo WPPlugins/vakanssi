@@ -521,6 +521,13 @@ class EmailTemplates {
 	 */
 	private function merge( $text, array $context, $drop_lines = false, $keep_unknown = false ) {
 		$text = str_replace( self::GAP, '', (string) $text );
+		// A second line of defence: the senders check the context where
+		// `vakanssi/email/placeholders` returns (FilteredString::each()), so
+		// a value reaching here that still is not text came from another
+		// caller, and merges as nothing rather than "Array".
+		foreach ( $context as $tag => $value ) {
+			$context[ $tag ] = \Vakanssi\Support\FilteredString::of( 'vakanssi/email/placeholders', $value, '' );
+		}
 
 		$marked = preg_replace_callback(
 			self::TOKEN_PATTERN,
@@ -640,7 +647,10 @@ class EmailTemplates {
 	 */
 	private function strip_reserved( array $context ) {
 		foreach ( $context as $key => $value ) {
-			$context[ $key ] = str_replace( '{company_logo}', '', (string) $value );
+			// A second line of defence, as in merge(): the context was checked
+			// where `vakanssi/email/placeholders` returned.
+			$value           = \Vakanssi\Support\FilteredString::of( 'vakanssi/email/placeholders', $value, '' );
+			$context[ $key ] = str_replace( '{company_logo}', '', $value );
 		}
 
 		return $context;
@@ -793,6 +803,6 @@ class EmailTemplates {
 		 * @param string                $html    The full HTML.
 		 * @param array<string, string> $context Merge context.
 		 */
-		return (string) apply_filters( 'vakanssi/email/html', $html, $context );
+		return \Vakanssi\Support\FilteredString::of( 'vakanssi/email/html', apply_filters( 'vakanssi/email/html', $html, $context ), $html );
 	}
 }

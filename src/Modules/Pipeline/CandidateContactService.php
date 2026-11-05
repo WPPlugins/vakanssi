@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Pipeline;
 
 use Vakanssi\Database\Repositories\CandidateRepository;
+use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailIdentity;
 use Vakanssi\Support\Iso;
@@ -38,27 +39,87 @@ final class CandidateContactService {
 	const ROW_FIELDS = array( 'first_name', 'last_name', 'phone', 'location', 'source' );
 
 	/**
+	 * Why this edit would be refused, or null when update() would accept it.
+	 *
+	 * Every refusal update() can make about the input lives in plan(), so this
+	 * answers exactly as update() will. A caller that claims the edit token
+	 * before it calls update() (the candidate profile, the drawer) asks here
+	 * first: a refusal after the claim would spend the token, and the
+	 * corrected save would then be reported as someone else's change. Reads
+	 * only; nothing is written.
+	 *
+	 * @param int                  $candidate_id Candidate id.
+	 * @param array<string, mixed> $fields       The edit.
+	 * @return \WP_Error|null
+	 */
+	public function refusal( $candidate_id, array $fields ) {
+		$candidate = ( new CandidateRepository() )->find( (int) $candidate_id );
+		if ( ! $candidate ) {
+			return new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
+		}
+		$plan = $this->plan( $candidate, $fields );
+
+		return is_wp_error( $plan ) ? $plan : null;
+	}
+
+	/**
 	 * Apply person-field edits to a candidate.
+	 *
+	 * A caller that writes inside a transaction of its own (the drawer, the
+	 * candidate profile) passes `$announce = false` and calls announce() once
+	 * that transaction has committed, so `vakanssi/candidate/updated`
+	 * listeners see committed data and never run while the row is locked.
 	 *
 	 * @param int                  $candidate_id Candidate id.
 	 * @param array<string, mixed> $fields       Any subset of the editable fields.
+	 * @param bool                 $announce     Fire `vakanssi/candidate/updated` here (default).
 	 * @return string[]|\WP_Error Changed field keys (possibly empty) or an error.
 	 */
-	public function update( $candidate_id, array $fields ) {
-		// A phone number or source longer than its column is refused, never
-		// cut: the write would otherwise fail with "Could not save the
-		// changes.", which names nothing. Checked before anything is read or
-		// written.
-		$too_long = CandidateRepository::too_long( $fields );
-		if ( $too_long ) {
-			return $too_long;
-		}
-
+	public function update( $candidate_id, array $fields, $announce = true ) {
 		$repo      = new CandidateRepository();
 		$candidate = $repo->find( (int) $candidate_id );
 		if ( ! $candidate ) {
 			return new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
+
+		$plan = $this->plan( $candidate, $fields );
+		if ( is_wp_error( $plan ) ) {
+			return $plan;
+		}
+		list( $row_update, $meta_patch, $changed ) = $plan;
+
+		if ( empty( $changed ) ) {
+			return array();
+		}
+
+		$written = $this->write( $repo, $candidate, $row_update, $meta_patch, $changed );
+		if ( $announce && ! is_wp_error( $written ) ) {
+			self::announce( (int) $candidate['id'], $written );
+		}
+
+		return $written;
+	}
+
+	/**
+	 * Every check on an edit, and what it would write. The only place an edit
+	 * is refused for its input, so refusal() and update() cannot disagree; a
+	 * new field's check belongs here. Reads only.
+	 *
+	 * @param array<string, mixed> $candidate The stored candidate row.
+	 * @param array<string, mixed> $fields    The edit.
+	 * @return array{0: array<string, string>, 1: array<string, string>, 2: string[]}|\WP_Error
+	 *         [ row columns, meta keys, changed field keys ], or the refusal.
+	 */
+	private function plan( array $candidate, array $fields ) {
+		// A phone number or source longer than its column is refused, never
+		// cut: the write would otherwise fail with "Could not save the
+		// changes.", which names nothing.
+		$too_long = CandidateRepository::too_long( $fields );
+		if ( $too_long ) {
+			return $too_long;
+		}
+
+		$repo = new CandidateRepository();
 
 		$row_update = array();
 		$changed    = array();
@@ -68,6 +129,17 @@ final class CandidateContactService {
 				continue;
 			}
 			$value = Sanitizer::without_null_bytes( sanitize_text_field( (string) $fields[ $key ] ) );
+			// A changed phone number meets the apply form's rule and is
+			// stored as the form stores it. One sent back unchanged is not
+			// judged, so a number stored before 1.3.10 (or by an import) never
+			// blocks an edit of another field.
+			if ( 'phone' === $key && $value !== (string) $candidate['phone'] ) {
+				$phone = CaptureService::checked_phone( $value );
+				if ( is_wp_error( $phone ) ) {
+					return $phone;
+				}
+				$value = $phone;
+			}
 			// Cut to the column first, so a long value sent again is not a change.
 			$value = CandidateRepository::fit_columns( array( $key => $value ) )[ $key ];
 			if ( $value !== (string) $candidate[ $key ] ) {
@@ -163,10 +235,20 @@ final class CandidateContactService {
 			}
 		}
 
-		if ( empty( $changed ) ) {
-			return array();
-		}
+		return array( $row_update, $meta_patch, $changed );
+	}
 
+	/**
+	 * Write a planned edit in one transaction.
+	 *
+	 * @param CandidateRepository   $repo       Repository.
+	 * @param array<string, mixed>  $candidate  The stored candidate row.
+	 * @param array<string, string> $row_update Candidate row columns.
+	 * @param array<string, string> $meta_patch Candidate meta keys.
+	 * @param string[]              $changed    Changed field keys.
+	 * @return string[]|\WP_Error The changed keys, or the write's failure.
+	 */
+	private function write( CandidateRepository $repo, array $candidate, array $row_update, array $meta_patch, array $changed ) {
 		$tx = new Transaction( 'candidate_contact' );
 
 		if ( $row_update && false === $repo->update( (int) $candidate['id'], $row_update ) ) {
@@ -209,12 +291,30 @@ final class CandidateContactService {
 			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
 		}
 
-		$tx->commit();
+		if ( ! $tx->commit() ) {
+			return new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) );
+		}
+
+		return $changed;
+	}
+
+	/**
+	 * Tell listeners a person's fields changed, once the change is committed.
+	 *
+	 * @param int      $candidate_id Candidate id.
+	 * @param string[] $changed      Changed field keys.
+	 * @return void
+	 */
+	public static function announce( $candidate_id, array $changed ) {
+		if ( array() === $changed ) {
+			return;
+		}
 
 		/**
 		 * Fires after a candidate's person-level fields (contact details and/or
-		 * enrichment) are updated — the single write path every surface that
-		 * edits a person goes through, the pipeline drawer
+		 * enrichment) are updated and the change is committed — the single
+		 * write path every surface that edits a person goes through, the
+		 * pipeline drawer
 		 * ({@see \Vakanssi\Modules\Pipeline\ApplicationDetailsService::update()})
 		 * included. Not fired on a merge (which has its own
 		 * `vakanssi/candidate/merged`) or on candidate creation.
@@ -227,9 +327,7 @@ final class CandidateContactService {
 		 *                               listener's own lookup, but this array
 		 *                               itself carries only field names).
 		 */
-		do_action( 'vakanssi/candidate/updated', (int) $candidate['id'], $changed );
-
-		return $changed;
+		do_action( 'vakanssi/candidate/updated', (int) $candidate_id, $changed );
 	}
 
 	/**

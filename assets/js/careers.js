@@ -22,6 +22,10 @@
 ( function () {
 	'use strict';
 
+	// Ids given to count lines that have none, so a results line can name
+	// itself by its count (one page can hold several boards).
+	var countIds = 0;
+
 	function ready( fn ) {
 		if ( 'loading' !== document.readyState ) {
 			fn();
@@ -240,6 +244,27 @@
 				'</button></span>';
 		}
 
+		// The results line (the count and the chips) as a focus target for
+		// script: tabindex -1 (never a tab stop), a group named by the count
+		// it holds, so a screen reader says where focus is ("3 open roles").
+		function resultsLine() {
+			var line = board.querySelector( '.vakanssi-jobs-summary' ) || ( activeFilters && activeFilters.parentNode );
+			if ( ! line || 'function' !== typeof line.focus ) {
+				return null;
+			}
+			if ( ! line.hasAttribute( 'tabindex' ) ) {
+				line.setAttribute( 'tabindex', '-1' );
+			}
+			if ( countEl && line.contains( countEl ) && ! line.hasAttribute( 'aria-labelledby' ) ) {
+				if ( ! countEl.id ) {
+					countEl.id = 'vakanssi-jobs-count-' + ( ++countIds );
+				}
+				line.setAttribute( 'role', 'group' );
+				line.setAttribute( 'aria-labelledby', countEl.id );
+			}
+			return line;
+		}
+
 		function renderActiveFilters() {
 			if ( ! activeFilters ) {
 				return;
@@ -398,11 +423,28 @@
 				}
 				apply();
 				// The chips are rebuilt above, so the button that had focus is
-				// gone and focus fell to the page itself. Hand it to the
-				// remaining chip's clear button, or else to the control whose
-				// filter was just cleared, where the next choice is made.
+				// gone and focus would fall to the page itself. It always moves
+				// somewhere on purpose. A click that Enter or Space fires has
+				// detail 0: focus goes to the remaining chip's clear button, or
+				// else to the control whose filter was just cleared, where the
+				// next choice is made, and its ring shows. Every other click has
+				// detail 1 or more: a mouse, a touch, and also a screen reader's
+				// or switch/voice control's activation (Chromium's and WebKit's
+				// simulated clicks for assistive tech carry detail 1). Focus goes
+				// to the results line instead (resultsLine()), which is not a
+				// control, so it draws no ring, and a screen reader announces it
+				// by the count it holds. A script-focused select would match
+				// :focus-visible in Chrome and ring after a mouse click. The
+				// Team and Remote chips follow the same rule.
+				if ( event.detail > 0 ) {
+					var line = resultsLine();
+					if ( line ) {
+						line.focus();
+					}
+					return;
+				}
 				var remaining = activeFilters.querySelector( '[data-hp-clear]' );
-				var target = remaining || control;
+				var target = remaining || control || resultsLine();
 				if ( target && 'function' === typeof target.focus ) {
 					target.focus();
 				}
@@ -628,12 +670,21 @@
 			];
 			rule = new RegExp( '^(?:' + input.getAttribute( 'data-hp-phone-pattern' ) + ')$', 'u' );
 		} catch ( e ) {
-			// A browser without Unicode property escapes leaves the check to the server.
+			// A browser without the `u` flag leaves the check to the server.
 			return;
 		}
 
 		function check() {
 			var value = String( input.value || '' );
+			// The server judges the number after WordPress's text sanitising,
+			// which removes tags ("<b>123</b>") and %-octets ("%20") first, so it
+			// accepts "050 <b>123</b> 4567". With a "<" or an octet in the
+			// value the browser cannot tell what is left and leaves the answer
+			// to the server rather than refusing a number the server takes.
+			if ( /<|%[0-9a-f]{2}/i.test( value ) ) {
+				input.setCustomValidity( '' );
+				return;
+			}
 			for ( var i = 0; i < steps.length; i++ ) {
 				value = value.replace( steps[ i ][ 0 ], steps[ i ][ 1 ] );
 			}
@@ -706,6 +757,53 @@
 		notice.setAttribute( 'data-hp-focused', '1' );
 		notice.setAttribute( 'tabindex', '-1' );
 		notice.focus();
+
+		// Each line links to its field (`#<control id>`). A bare fragment
+		// jump scrolls the control itself to the top of the window, which
+		// leaves the words that say what to fix above it, off-screen: a
+		// checkbox group's question (its legend) or a field's label. So the
+		// link scrolls the field's wrapper (the .vakanssi-field fieldset or
+		// paragraph, whose top is that legend or label) to the top, then
+		// focuses the control without scrolling again. With no script the
+		// plain jump still focuses the control.
+		notice.addEventListener( 'click', function ( event ) {
+			var link = event.target && event.target.closest ? event.target.closest( 'a[href^="#"]' ) : null;
+			if ( ! link || ! notice.contains( link ) || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ) {
+				return;
+			}
+			var id = ( link.getAttribute( 'href' ) || '' ).slice( 1 );
+			var control = id ? notice.ownerDocument.getElementById( id ) : null;
+			if ( ! control || 'function' !== typeof control.focus ) {
+				return;
+			}
+			// A field folded inside a closed <details> is opened first, or
+			// there would be nothing on screen to scroll to or focus.
+			for ( var node = control.parentNode; node && node.tagName; node = node.parentNode ) {
+				if ( 'DETAILS' === node.tagName && ! node.open ) {
+					node.open = true;
+				}
+			}
+			var wrapper = control.closest ? control.closest( '.vakanssi-field, fieldset' ) : null;
+			var anchor = wrapper || control;
+			// Still not rendered (hidden by a theme or another script): leave
+			// the link to the browser's own jump.
+			if ( anchor.getClientRects && 0 === anchor.getClientRects().length ) {
+				return;
+			}
+			event.preventDefault();
+			if ( anchor.scrollIntoView ) {
+				try {
+					anchor.scrollIntoView( { block: 'start', behavior: 'instant' } );
+				} catch ( e ) {
+					anchor.scrollIntoView( true );
+				}
+			}
+			try {
+				control.focus( { preventScroll: true } );
+			} catch ( e ) {
+				control.focus();
+			}
+		} );
 
 		// The redirect lands on #vakanssi-apply, and the browser's own jump
 		// to that fragment, which runs as the page finishes loading, moves

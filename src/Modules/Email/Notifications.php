@@ -753,6 +753,20 @@ class Notifications {
 				}
 			);
 
+			// The printed parts, checked where they return: an array subject
+			// falls back to the subject the row went out with, an array body
+			// to none (so the template path below runs).
+			if ( is_array( $payload ) ) {
+				$payload = \Vakanssi\Support\FilteredString::each(
+					'vakanssi/email/resend_payload',
+					array_intersect_key( $payload, array_flip( array( 'subject', 'body' ) ) ),
+					array(
+						'subject' => (string) $email['subject'],
+						'body'    => '',
+					)
+				);
+			}
+
 			if ( is_array( $payload ) && '' !== trim( (string) ( $payload['body'] ?? '' ) ) ) {
 				$ok = $this->mailer->send_message(
 					$recipient,
@@ -864,7 +878,7 @@ class Notifications {
 		if ( '' === $company ) {
 			$company = get_bloginfo( 'name' );
 		}
-		$company = (string) apply_filters( 'vakanssi/email/company', $company );
+		$company = \Vakanssi\Support\FilteredString::of( 'vakanssi/email/company', apply_filters( 'vakanssi/email/company', $company ), $company );
 
 		$context = array(
 			'first_name'      => $first,
@@ -929,7 +943,10 @@ class Notifications {
 		 *                                               label. '' when one context build is
 		 *                                               shared across more than one template.
 		 */
-		return (array) apply_filters( 'vakanssi/email/placeholders', $context, (int) $application_id, (string) $template_key );
+		// Checked where the values enter, so every reader of the context (the
+		// merge, the header, the button) gets text; a value a callback broke
+		// keeps the one it had before (FilteredString::each()).
+		return \Vakanssi\Support\FilteredString::each( 'vakanssi/email/placeholders', apply_filters( 'vakanssi/email/placeholders', $context, (int) $application_id, (string) $template_key ), $context );
 	}
 
 	/**

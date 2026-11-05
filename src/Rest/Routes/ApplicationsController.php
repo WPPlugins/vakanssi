@@ -79,6 +79,16 @@ final class ApplicationsController extends AbstractController {
 					'methods'             => \WP_REST_Server::READABLE,
 					'callback'            => array( $this, 'show' ),
 					'permission_callback' => $this->require_object_cap( 'view_applications' ),
+					'args'                => array(
+						// false for a background read (the board checking one
+						// card's rating): it must not count as opening the
+						// drawer, so it neither marks the application viewed
+						// nor fires `vakanssi/application/viewed`.
+						'track_view' => array(
+							'type'    => 'boolean',
+							'default' => true,
+						),
+					),
 				),
 				// Permanently delete the application and its full cascade (CV bytes,
 				// notes, interviews, emails, meta, stage history) with a
@@ -466,7 +476,11 @@ final class ApplicationsController extends AbstractController {
 		// Opening the drawer IS the product definition of "viewing" — record
 		// the team-wide first view. Deliberate GET side-effect: this runs only
 		// after the permission callback authorized this user for this object.
-		( new ViewTracker() )->mark_viewed( $id );
+		// `track_view` false (a background read) skips it; the conflict paths
+		// that call show() with their own request never set it.
+		if ( false !== $request->get_param( 'track_view' ) ) {
+			( new ViewTracker() )->mark_viewed( $id );
+		}
 
 		$candidate = null;
 		if ( $application['candidate_id'] ) {
@@ -753,7 +767,19 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'rating' => (int) $result ), 200 );
+		// `updated_at` is the row's change time after this write (unchanged by a
+		// same-value no-op). The board compares the live-update feed's rows
+		// against it, so a row read before this write cannot put the old
+		// rating back on the card.
+		$row = ( new ApplicationRepository() )->find( $application_id );
+
+		return new \WP_REST_Response(
+			array(
+				'rating'     => (int) $result,
+				'updated_at' => ( $row && isset( $row['updated_at'] ) ) ? (string) $row['updated_at'] : null,
+			),
+			200
+		);
 	}
 
 	/**

@@ -13,6 +13,7 @@ use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Modules\Import\ImportLog;
 use Vakanssi\Modules\Import\LocationCountry;
+use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\JobTaxonomies;
@@ -570,12 +571,14 @@ abstract class AbstractSource implements SourceInterface {
 	 * @param mixed     $raw  Untrusted phone number from the source record.
 	 * @param \WP_Post  $post Source application post (for the log line).
 	 * @param ImportLog $log  Import log.
-	 * @return string The sanitised phone number, or ''.
+	 * @return string The phone number (see CaptureService::imported_phone()), or ''.
 	 */
 	public static function importable_phone( $raw, \WP_Post $post, ImportLog $log ) {
 		$phone = sanitize_text_field( (string) $raw );
 		if ( null === CandidateRepository::too_long( array( 'phone' => $phone ) ) ) {
-			return $phone;
+			// Normalised as the apply form stores a number, when it meets the
+			// form's phone rule; kept as the source stored it otherwise.
+			return CaptureService::imported_phone( $phone );
 		}
 
 		$log->add(
