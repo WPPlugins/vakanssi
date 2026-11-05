@@ -84,6 +84,50 @@ class JobDetails {
 	private static $apply_anchor = array();
 
 	/**
+	 * The application form (or its "Application received" panel) the Intake
+	 * module put on `vakanssi/jobs/apply_markup` in the filter pass now
+	 * running, keyed by {@see slot()}. apply_html() prints it when a later
+	 * callback returns a value that cannot be printed, instead of the
+	 * "open soon" line the filter was given. See {@see offer_apply_form()}.
+	 *
+	 * @var array<string, string>
+	 */
+	private static $offered_form = array();
+
+	/**
+	 * Record the form markup the plugin's own `vakanssi/jobs/apply_markup`
+	 * callback returned for a job, so a later callback that returns an array
+	 * or an object without __toString() leaves the page with that form rather
+	 * than the filter's starting value. Called by ApplicationForm::render().
+	 * What each callback receives does not change.
+	 *
+	 * @param int    $post_id Job id.
+	 * @param string $html    The markup it returned.
+	 * @return void
+	 */
+	public static function offer_apply_form( $post_id, $html ) {
+		self::$offered_form[ self::slot( $post_id ) ] = (string) $html;
+	}
+
+	/**
+	 * The form offered in the pass that just ran for a slot, or `$default`
+	 * when none was; then the record the pass found is put back.
+	 *
+	 * @param string      $slot    {@see slot()}.
+	 * @param string      $default The value the filter was given.
+	 * @param string|null $outer   The record before the pass, if any.
+	 * @return string
+	 */
+	private static function take_offered_form( $slot, $default, $outer ) {
+		$form = isset( self::$offered_form[ $slot ] ) ? self::$offered_form[ $slot ] : $default;
+		unset( self::$offered_form[ $slot ] );
+		if ( null !== $outer ) {
+			self::$offered_form[ $slot ] = $outer;
+		}
+		return $form;
+	}
+
+	/**
 	 * The key the once-per-request records above use: the site AND the job.
 	 *
 	 * Job ids are per site on a network, so a page that renders another site's
@@ -749,7 +793,16 @@ class JobDetails {
 		 */
 		$default = '<p class="vakanssi-apply vakanssi-apply--soon">' . esc_html__( 'Online applications for this position open soon.', 'vakanssi' ) . '</p>';
 
-		$html = FilteredString::of( 'vakanssi/jobs/apply_markup', apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id ), $default );
+		// The fallback for a value that cannot be printed is the form the
+		// plugin put there in THIS pass, when it did (the Intake callback
+		// ignores the line above). PHP evaluates the arguments in order, so
+		// take_offered_form() reads the record after the callbacks ran. A pass
+		// nested inside a callback keeps the outer pass's record.
+		$slot  = self::slot( $post_id );
+		$outer = isset( self::$offered_form[ $slot ] ) ? self::$offered_form[ $slot ] : null;
+		unset( self::$offered_form[ $slot ] );
+
+		$html = FilteredString::of( 'vakanssi/jobs/apply_markup', apply_filters( 'vakanssi/jobs/apply_markup', $default, $post_id ), self::take_offered_form( $slot, $default, $outer ) );
 
 		if ( ! isset( self::$apply_anchor[ self::slot( $post_id ) ] ) && self::render_is_visible() && self::is_apply_form_target( $html ) ) {
 			self::$apply_anchor[ self::slot( $post_id ) ] = true;

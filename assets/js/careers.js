@@ -265,6 +265,18 @@
 			return line;
 		}
 
+		// The chips as last written, and whether the chip click handler below
+		// places focus itself after this rebuild.
+		var chipsHtml = null;
+		var clearing = false;
+
+		function chipControl( kind ) {
+			if ( 'dept' === kind ) {
+				return deptSelect;
+			}
+			return 'remote' === kind ? remoteToggle : null;
+		}
+
 		function renderActiveFilters() {
 			if ( ! activeFilters ) {
 				return;
@@ -277,7 +289,33 @@
 			if ( remoteToggle && state.remote ) {
 				html += chipHtml( 'remote', remoteLabel ? remoteLabel.textContent.trim() : 'Remote' );
 			}
+			// apply() runs again when the other pages land, with the same
+			// filters: the same chips stay, and so does focus on one of them.
+			if ( html === chipsHtml ) {
+				return;
+			}
+			// Rewriting the chips removes the button that has focus, and focus
+			// would fall to the page itself. Put it back on the same chip, else
+			// the chip now in its place (or the last one), else the control that
+			// chip came from.
+			var focused = activeFilters.ownerDocument.activeElement;
+			var kind = ! clearing && focused && focused !== activeFilters && activeFilters.contains( focused )
+				? focused.getAttribute( 'data-hp-clear' )
+				: null;
+			var index = kind ? [].indexOf.call( activeFilters.querySelectorAll( '[data-hp-clear]' ), focused ) : -1;
 			activeFilters.innerHTML = html;
+			chipsHtml = html;
+			if ( ! kind ) {
+				return;
+			}
+			var chips = activeFilters.querySelectorAll( '[data-hp-clear]' );
+			var target = activeFilters.querySelector( '[data-hp-clear="' + kind + '"]' ) ||
+				chips[ Math.min( index, chips.length - 1 ) ] ||
+				chipControl( kind ) ||
+				resultsLine();
+			if ( target && 'function' === typeof target.focus ) {
+				target.focus();
+			}
 		}
 
 		function apply() {
@@ -421,7 +459,12 @@
 					state.remote = false;
 					control = remoteToggle;
 				}
-				apply();
+				clearing = true;
+				try {
+					apply();
+				} finally {
+					clearing = false;
+				}
 				// The chips are rebuilt above, so the button that had focus is
 				// gone and focus would fall to the page itself. It always moves
 				// somewhere on purpose. A click that Enter or Space fires has

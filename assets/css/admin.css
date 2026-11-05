@@ -51,6 +51,8 @@
 	--vakanssi-rating: var(--vak-amber-700, #b45309);
 	--vakanssi-success: var(--vak-ok, #1a7f37);
 	--vakanssi-danger: var(--vak-bad, #b42318);
+	/* The start edge an invalid field's border takes (see Invalid fields). */
+	--vakanssi-invalid-edge: 4px;
 	--vakanssi-warning: var(--vak-warn, #b45309);
 	--vakanssi-warning-subtle: var(--vak-warn-tint, #fbf1dc);
 
@@ -275,4 +277,48 @@ body.vakanssi-screen {
 .vakanssi-drawer-modal textarea {
 	border: 1px solid var(--vak-line-strong, #b8d0ca);
 	border-radius: var(--vak-radius-sm, 6px);
+}
+
+/* ---------- Invalid fields --------------------------------------------------
+ * One rule for every field a Vakanssi admin screen marks aria-invalid="true"
+ * (Add application, Add candidate, the candidate profile, the drawer's Edit
+ * details, which renders in a portal outside .vakanssi-screen, a stage type
+ * in Pipeline settings). The mark is the BORDER only: the danger colour and a
+ * 4px start edge, so it does not rely on colour alone. Focus is a RING (core's
+ * box-shadow, see the ring rule below), which this rule never sets, so a
+ * focused invalid field shows the screen's ring and keeps its mark. The :focus
+ * line holds the border over the branded select's (0,3,1) focus border. */
+.vakanssi-screen :is(input, select, textarea)[aria-invalid="true"],
+.vakanssi-screen :is(input, select, textarea)[aria-invalid="true"]:focus,
+.vakanssi-drawer-modal :is(input, select, textarea)[aria-invalid="true"],
+.vakanssi-drawer-modal :is(input, select, textarea)[aria-invalid="true"]:focus {
+	border-color: var(--vakanssi-danger, #b42318);
+	border-inline-start-width: var(--vakanssi-invalid-edge, 4px);
+}
+
+/* A file input has no border of its own (the browser draws none), so the
+ * rule above drew nothing on a refused CV. It gets a solid one, the width of
+ * the screen's other fields, so the same colour and start edge show. */
+.vakanssi-screen input[type="file"][aria-invalid="true"],
+.vakanssi-drawer-modal input[type="file"][aria-invalid="true"] {
+	border-style: solid;
+	border-width: 1px;
+	border-inline-start-width: var(--vakanssi-invalid-edge, 4px);
+	border-radius: var(--vak-radius-sm, 6px);
+	padding: 4px 8px;
+}
+
+/* The focus ring of a marked field. Core draws a text input's ring with its
+ * box-shadow alone, but the branded select draws half of its own with the
+ * border, which the mark above holds in the danger colour: a focused marked
+ * select showed a 1px ring. So a focused marked field takes core's own ring,
+ * the same 2px a focused text input shows, whatever the control. A file input
+ * has no core focus rule at all and showed the browser's blue ring; it takes
+ * the same one (on keyboard focus). */
+.vakanssi-screen :is(input, select, textarea)[aria-invalid="true"]:focus,
+.vakanssi-drawer-modal :is(input, select, textarea)[aria-invalid="true"]:focus,
+.vakanssi-screen input[type="file"]:focus-visible,
+.vakanssi-drawer-modal input[type="file"]:focus-visible {
+	box-shadow: 0 0 0 var(--wp-admin-border-width-focus, 1.5px) var(--wp-admin-theme-color);
+	outline: 2px solid transparent;
 }

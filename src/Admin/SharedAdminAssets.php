@@ -69,16 +69,19 @@ final class SharedAdminAssets {
 			true
 		);
 
-		// The only data vakanssi.api needs: the REST root and a nonce. Every
-		// island's own localized object (vakanssiPipeline, vakanssiNotes, …)
-		// keeps carrying its own screen-specific data (capabilities, jobs
-		// list, …); this is deliberately the smallest possible shared surface.
+		// The only data vakanssi.api needs: the REST root, a nonce, and the
+		// user id (to tell a 409 caused by this same user elsewhere, in
+		// another tab, window or device, from a teammate's). Every island's own localized object
+		// (vakanssiPipeline, vakanssiNotes, …) keeps carrying its own
+		// screen-specific data (capabilities, jobs list, …); this is
+		// deliberately the smallest possible shared surface.
 		wp_localize_script(
 			self::API_HANDLE,
 			'vakanssiApi',
 			array(
-				'restRoot'  => esc_url_raw( rest_url() ),
-				'restNonce' => wp_create_nonce( 'wp_rest' ),
+				'restRoot'    => esc_url_raw( rest_url() ),
+				'restNonce'   => wp_create_nonce( 'wp_rest' ),
+				'currentUser' => get_current_user_id(),
 			)
 		);
 

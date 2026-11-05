@@ -28,6 +28,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Returns the list of changed logical field keys (for the caller's audit); the
  * caller owns which entity ('application' vs 'candidate') the audit records.
+ *
+ * A refusal about one field names it in its error data (`field`, the key the
+ * edit sent), and the forms that call this mark that field: the drawer's Edit
+ * details and the candidate profile. tests/Unit/StaffFormFieldErrorsTest.php
+ * reads every error this path builds and fails on one about a field that
+ * names none.
  */
 final class CandidateContactService {
 
@@ -53,13 +59,29 @@ final class CandidateContactService {
 	 * @return \WP_Error|null
 	 */
 	public function refusal( $candidate_id, array $fields ) {
+		$changes = $this->changes( $candidate_id, $fields );
+
+		return is_wp_error( $changes ) ? $changes : null;
+	}
+
+	/**
+	 * The fields update() would change, or its refusal. Reads only. A caller
+	 * that claims the edit token checks this first and does not claim for an
+	 * edit that changes nothing: a claim cannot be given back safely where
+	 * the tables have no transactions (MyISAM).
+	 *
+	 * @param int                  $candidate_id Candidate id.
+	 * @param array<string, mixed> $fields       The edit.
+	 * @return string[]|\WP_Error Changed field keys (possibly empty) or the refusal.
+	 */
+	public function changes( $candidate_id, array $fields ) {
 		$candidate = ( new CandidateRepository() )->find( (int) $candidate_id );
 		if ( ! $candidate ) {
 			return new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 		$plan = $this->plan( $candidate, $fields );
 
-		return is_wp_error( $plan ) ? $plan : null;
+		return is_wp_error( $plan ) ? $plan : $plan[2];
 	}
 
 	/**
@@ -159,7 +181,14 @@ final class CandidateContactService {
 			$raw_email = (string) $fields['email'];
 			$email     = sanitize_email( $raw_email );
 			if ( '' === $email || ! is_email( $email ) || trim( $raw_email ) !== $email ) {
-				return new \WP_Error( 'vakanssi_invalid_email', __( 'Please enter a valid email address.', 'vakanssi' ), array( 'status' => 400 ) );
+				return new \WP_Error(
+					'vakanssi_invalid_email',
+					__( 'Please enter a valid email address.', 'vakanssi' ),
+					array(
+						'status' => 400,
+						'field'  => 'email',
+					)
+				);
 			}
 
 			$normalized = EmailIdentity::normalize( $email );
@@ -183,7 +212,14 @@ final class CandidateContactService {
 			$raw  = trim( (string) $fields['linkedin_url'] );
 			$link = '' === $raw ? '' : (string) esc_url_raw( $raw, array( 'http', 'https' ) );
 			if ( '' !== $raw && '' === $link ) {
-				return new \WP_Error( 'vakanssi_invalid_url', __( 'Enter a valid http(s) LinkedIn URL.', 'vakanssi' ), array( 'status' => 400 ) );
+				return new \WP_Error(
+					'vakanssi_invalid_url',
+					__( 'Enter a valid http(s) LinkedIn URL.', 'vakanssi' ),
+					array(
+						'status' => 400,
+						'field'  => 'linkedin_url',
+					)
+				);
 			}
 			$current_link = (string) ( $current_meta['linkedin_url'] ?? '' );
 			if ( $link !== $current_link ) {
@@ -196,7 +232,14 @@ final class CandidateContactService {
 			$raw  = trim( (string) $fields['website'] );
 			$link = '' === $raw ? '' : (string) esc_url_raw( $raw, array( 'http', 'https' ) );
 			if ( '' !== $raw && '' === $link ) {
-				return new \WP_Error( 'vakanssi_invalid_url', __( 'Enter a valid http(s) website URL.', 'vakanssi' ), array( 'status' => 400 ) );
+				return new \WP_Error(
+					'vakanssi_invalid_url',
+					__( 'Enter a valid http(s) website URL.', 'vakanssi' ),
+					array(
+						'status' => 400,
+						'field'  => 'website',
+					)
+				);
 			}
 			$current_link = (string) ( $current_meta['website'] ?? '' );
 			if ( $link !== $current_link ) {
@@ -208,7 +251,14 @@ final class CandidateContactService {
 		if ( array_key_exists( 'country', $fields ) ) {
 			$code = strtoupper( sanitize_text_field( (string) $fields['country'] ) );
 			if ( '' !== $code && ! isset( Iso::countries()[ $code ] ) ) {
-				return new \WP_Error( 'vakanssi_invalid_country', __( 'Choose a valid country.', 'vakanssi' ), array( 'status' => 400 ) );
+				return new \WP_Error(
+					'vakanssi_invalid_country',
+					__( 'Choose a valid country.', 'vakanssi' ),
+					array(
+						'status' => 400,
+						'field'  => 'country',
+					)
+				);
 			}
 			$current_code = (string) ( $current_meta['country'] ?? '' );
 			if ( $code !== $current_code ) {
@@ -342,6 +392,13 @@ final class CandidateContactService {
 	private function email_conflict_error() {
 		$message = __( 'Another candidate already uses this email.', 'vakanssi' );
 
-		return new \WP_Error( 'vakanssi_email_conflict', $message, array( 'status' => 409 ) );
+		return new \WP_Error(
+			'vakanssi_email_conflict',
+			$message,
+			array(
+				'status' => 409,
+				'field'  => 'email',
+			)
+		);
 	}
 }

@@ -654,7 +654,12 @@ final class ApplicationsController extends AbstractController {
 				$fresh   = $this->show( $request );
 				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
 
-				return $this->conflict_response( $result, $current, 'application', $id );
+				// Name who moved it last, not whoever acted on it since. The
+				// service returns a bare conflict (the REST layer owns the
+				// envelope), so the own-tab wording is added here.
+				$result->add_data( array( 'self_message' => __( 'You already moved this application somewhere else (another tab, window or device). It is shown in its current stage.', 'vakanssi' ) ) );
+
+				return $this->conflict_response( $result, $current, 'application', $id, array( 'stage_changed' ) );
 			}
 
 			$result->add_data( array( 'status' => 400 ) );
@@ -695,7 +700,11 @@ final class ApplicationsController extends AbstractController {
 				$fresh   = $this->show( $request );
 				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
 
-				return $this->conflict_response( $result, $current, 'application', $id );
+				// The precondition covers the candidate record too, which
+				// edits elsewhere change; name whoever changed the details.
+				$row = ( new ApplicationRepository() )->find( $id );
+
+				return $this->conflict_response( $result, $current, 'application', $id, array( 'details_updated' ), $this->candidate_details_sources( $row ? (int) $row['candidate_id'] : 0 ) );
 			}
 
 			return $result;
@@ -761,7 +770,7 @@ final class ApplicationsController extends AbstractController {
 				$fresh   = $this->show( $request );
 				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
 
-				return $this->conflict_response( $result, $current, 'application', $application_id );
+				return $this->conflict_response( $result, $current, 'application', $application_id, array( 'rating_set' ) );
 			}
 
 			return $result;
@@ -795,10 +804,11 @@ final class ApplicationsController extends AbstractController {
 			if ( 'vakanssi_conflict' === $result->get_error_code() ) {
 				// Same shape as the move/details/rating conflict paths, so the
 				// drawer parses one 409 contract regardless of which write lost.
+				// A move to a won or lost stage changes the status as well.
 				$fresh   = $this->show( $request );
 				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
 
-				return $this->conflict_response( $result, $current, 'application', $id );
+				return $this->conflict_response( $result, $current, 'application', $id, array( 'status_set', 'stage_changed' ) );
 			}
 
 			return $result;

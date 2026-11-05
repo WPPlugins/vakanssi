@@ -87,10 +87,17 @@
 	 * handleMoveConflict. Pure + top-level (not nested in InterviewsPanel)
 	 * so it's independently smoke-testable without rendering the component.
 	 *
+	 * When the newer change was this same user's, from another tab, window or device
+	 * (`err.conflict.bySelf`), the server's message already says so and is
+	 * shown alone: "Updated by <your own name>" would read as a teammate.
+	 *
 	 * @param {Object} err Decorated rejection from vakanssi.api (`err.conflict` present).
 	 * @return {Array} sprintfBdi()-shaped node array — valid `el()` children.
 	 */
 	function ivConflictNotice( err ) {
+		if ( err.conflict.bySelf && err.message ) {
+			return [ err.message ];
+		}
 		var name = err.conflict.changedBy && err.conflict.changedBy.name;
 		var lead = name
 			? sprintfBdi(

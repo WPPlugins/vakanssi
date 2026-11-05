@@ -22,7 +22,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Each of those used to cast the value with `(string)`. A callback that
  * returned an array printed the word "Array" on the page (with a PHP warning),
  * and one that returned an object without __toString() stopped the page with a
- * fatal error. Here, those two fall back to the markup the filter was given,
+ * fatal error. Here, those two fall back to the markup the filter was given
+ * (for `vakanssi/jobs/apply_markup`, the caller passes the plugin's own
+ * application form instead, see JobDetails::apply_html(); not the last string
+ * in the chain, which apply_filters() does not report: a site callback's own
+ * markup followed by a later array, or object without __toString(), prints
+ * the plugin's form),
  * and a `_doing_it_wrong()` notice names the filter, so the developer sees
  * which callback is at fault while the candidate still sees a working page.
  *

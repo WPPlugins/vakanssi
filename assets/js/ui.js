@@ -201,7 +201,10 @@
 						className: 'vakanssi-toast vakanssi-toast--' + t.tone,
 						onDismiss: function () { dismiss( t.id ); },
 						onRemove: function () { dismiss( t.id ); },
-					}, t.message );
+					// One inline child, so the sentence flows as text beside
+					// the actions in Snackbar's flex row (see sprintfBdi()),
+					// whatever shape the message came in.
+					}, Array.isArray( t.message ) ? el( 'span', { className: 'vakanssi-toast__text' }, t.message ) : t.message );
 				} )
 			)
 		);
@@ -318,10 +321,18 @@
 	 * value lands in the right spot no matter what order the translation
 	 * used.
 	 *
+	 * The sentence comes back as ONE inline `<span>` (in a one-item array, so
+	 * callers that `.concat()` more text keep working). Its text and `<bdi>`
+	 * pieces used to be separate children, and a flex container lays each
+	 * child out as its own item: core's Snackbar content is
+	 * `display: flex; justify-content: space-between`, so a toast naming a
+	 * person read "Rita Recruiter | moved | Ann O'Brien | the list..." with
+	 * the gaps spread out, and its button pushed past the edge.
+	 *
 	 * @param {string}    format   Translated sprintf format string.
 	 * @param {string[]}  values   One entry per %1$s.. placeholder, in that order.
 	 * @param {boolean[]} bdiFlags Same length as `values`; true wraps that value in `<bdi>`.
-	 * @return {Array} Strings interspersed with `<bdi>` elements — valid `el()` children.
+	 * @return {Array} One `<span>` holding the text and its `<bdi>` elements — valid `el()` children.
 	 */
 	function sprintfBdi( format, values, bdiFlags ) {
 		// A marker built from plain, unmistakably-code-like ASCII (never a raw
@@ -340,7 +351,7 @@
 				nodes.push( bdiFlags[ idx ] ? el( 'bdi', { key: 'bdi-' + i }, values[ idx ] ) : values[ idx ] );
 			}
 		}
-		return nodes;
+		return [ el( 'span', { key: 'vakanssi-bdi-text', className: 'vakanssi-bdi-text' }, nodes ) ];
 	}
 
 	/**

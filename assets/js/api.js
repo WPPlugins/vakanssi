@@ -12,9 +12,12 @@
  *
  * - A 409 `vakanssi_conflict` (the optimistic-concurrency precondition the
  *   backend's compare-and-swap writes return — see PipelineService::move()
- *   and friends) gets `err.conflict = { current, changedBy, changedAt }`,
+ *   and friends) gets `err.conflict = { current, changedBy, changedAt, bySelf }`,
  *   read straight off the error's `data.current` / `data.changed_by` /
  *   `data.changed_at` (see AbstractController::conflict_response()).
+ *   `bySelf` is true when `changed_by` is this same user (from another
+ *   tab, window or device); the server then sends a message that says so, and a
+ *   caller that composes its own "X changed it" copy shows that instead.
  * - An expired/invalid REST nonce (`rest_cookie_invalid_nonce`, e.g. a tab
  *   left open across a session timeout) gets `err.sessionExpired = true`.
  *
@@ -71,10 +74,13 @@
 	 */
 	function decorate( err ) {
 		if ( err && 'vakanssi_conflict' === err.code ) {
+			var changedBy = ( err.data && err.data.changed_by ) || null;
+			var me = parseInt( settings.currentUser, 10 ) || 0;
 			err.conflict = {
 				current: ( err.data && err.data.current ) || null,
-				changedBy: ( err.data && err.data.changed_by ) || null,
+				changedBy: changedBy,
 				changedAt: ( err.data && err.data.changed_at ) || '',
+				bySelf: !! ( changedBy && me > 0 && parseInt( changedBy.id, 10 ) === me ),
 			};
 		}
 

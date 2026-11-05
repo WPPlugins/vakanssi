@@ -269,7 +269,7 @@ final class InterviewService {
 				return new \WP_Error(
 					'vakanssi_conflict',
 					__( 'Someone else already changed this interview. Refresh to see its current state.', 'vakanssi' ),
-					array( 'status' => 409 )
+					self::conflict_data()
 				);
 			}
 
@@ -523,7 +523,7 @@ final class InterviewService {
 
 		$affected = $this->repo->update_details_scheduled( $interview_id, $title, $mode, $location, $duration, (string) wp_json_encode( $interviewers ), $notes, $status, (string) $interview['interviewers'] );
 		if ( 1 !== $affected ) {
-			return new \WP_Error( 'vakanssi_conflict', __( 'Someone else already changed this interview. Refresh to see its current state.', 'vakanssi' ), array( 'status' => 409 ) );
+			return new \WP_Error( 'vakanssi_conflict', __( 'Someone else already changed this interview. Refresh to see its current state.', 'vakanssi' ), self::conflict_data() );
 		}
 
 		$updated = $this->repo->find( $interview_id );
@@ -605,7 +605,22 @@ final class InterviewService {
 		return new \WP_Error(
 			'vakanssi_conflict',
 			__( 'Someone else already changed this interview. Refresh to see its current state.', 'vakanssi' ),
-			array( 'status' => 409 )
+			self::conflict_data()
+		);
+	}
+
+	/**
+	 * Error data for the "Someone else already changed this interview"
+	 * conflict. `self_message` is used when the newer change is this same
+	 * user's, from another tab, window or device
+	 * (AbstractController::conflict_response()).
+	 *
+	 * @return array{status: int, self_message: string}
+	 */
+	private static function conflict_data() {
+		return array(
+			'status'       => 409,
+			'self_message' => __( 'You already changed this interview somewhere else (another tab, window or device). Refresh to see its current state.', 'vakanssi' ),
 		);
 	}
 

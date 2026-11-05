@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Intake;
 
 use Vakanssi\Modules\Email\EmailTemplates;
+use Vakanssi\Modules\Jobs\JobDetails;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\SampleJobs;
@@ -203,7 +204,9 @@ class ApplicationForm {
 		if ( isset( $_GET['vakanssi_applied'] ) ) {
 			$this->notice_rendered = true;
 
-			return $this->sent_panel( (int) $post_id );
+			$panel = $this->sent_panel( (int) $post_id );
+			JobDetails::offer_apply_form( (int) $post_id, $panel );
+			return $panel;
 		}
 
 		$notice        = $this->notice();
@@ -402,7 +405,12 @@ class ApplicationForm {
 			</form>
 		</div>
 		<?php
-		return (string) ob_get_clean();
+		$form = (string) ob_get_clean();
+		// A later callback that returns an array or an object without
+		// __toString() leaves the job page with this form, not with the
+		// "open soon" line this filter was given (JobDetails::apply_html()).
+		JobDetails::offer_apply_form( (int) $post_id, $form );
+		return $form;
 	}
 
 	/**

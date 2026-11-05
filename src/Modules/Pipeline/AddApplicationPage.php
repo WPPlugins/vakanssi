@@ -33,6 +33,12 @@ final class AddApplicationPage {
 	const ACTION = 'vakanssi_add_application';
 
 	/**
+	 * Nonce action of the error redirect that hands a refused submission back
+	 * ({@see back_with_error()}, {@see take_attempt()}).
+	 */
+	const RETRY_NONCE = 'vakanssi_add_application_retry';
+
+	/**
 	 * Hook registration.
 	 *
 	 * Note: no menu item — the entry point is an "Add application" button on the
@@ -64,6 +70,25 @@ final class AddApplicationPage {
 		$error = isset( $_GET['add_error'] ) ? self::error_message( sanitize_key( wp_unslash( $_GET['add_error'] ) ) ) : '';
 		$back  = add_query_arg( array( 'page' => InboxPage::SLUG ), admin_url( 'admin.php' ) );
 
+		// What the recruiter typed, when the screen comes back with an error.
+		$attempt = '' !== $error ? $this->take_attempt() : self::empty_attempt();
+		$typed   = $attempt['values'];
+		// Each text field was kept HTML-encoded once (see handle()), so it is
+		// printed through esc_attr(), which leaves those entities as they are:
+		// the browser decodes them once and the field holds exactly what was
+		// typed ("3 < 4", "&lt;", quotes), so the next save sanitises the
+		// same text the first one did.
+		$value = static function ( $key ) use ( $typed ) {
+			return isset( $typed[ $key ] ) && is_scalar( $typed[ $key ] ) ? (string) $typed[ $key ] : '';
+		};
+		// The field the error is about: marked invalid and described by the
+		// notice. Printed, not returned, as Add candidate prints its own.
+		$invalid = static function ( $field ) use ( $error, $attempt ) {
+			if ( '' !== $error && $field === $attempt['field'] ) {
+				printf( ' aria-invalid="true" aria-describedby="%s"', esc_attr( 'vak-add-error' ) );
+			}
+		};
+
 		$jobs = get_posts(
 			array(
 				'post_type'      => JobPostType::POST_TYPE,
@@ -81,7 +106,11 @@ final class AddApplicationPage {
 			<hr class="wp-header-end" />
 
 			<?php if ( '' !== $error ) : ?>
-				<div class="notice notice-error"><p><?php echo esc_html( $error ); ?></p></div>
+				<div class="notice notice-error" id="vak-add-error"><p><?php echo esc_html( $error ); ?></p>
+					<?php if ( $attempt['cv'] ) : ?>
+						<p><?php esc_html_e( 'The CV you chose was not kept. Choose the file again before you save.', 'vakanssi' ); ?></p>
+					<?php endif; ?>
+				</div>
 			<?php endif; ?>
 
 			<?php if ( empty( $jobs ) ) : ?>
@@ -94,29 +123,29 @@ final class AddApplicationPage {
 						<tr>
 							<th scope="row"><label for="vak-add-job"><?php esc_html_e( 'Job', 'vakanssi' ); ?> <span class="description">*</span></label></th>
 							<td>
-								<select id="vak-add-job" name="job_id" required>
+								<select id="vak-add-job" name="job_id" required<?php $invalid( 'job_id' ); ?>>
 									<option value=""><?php esc_html_e( 'Select a job', 'vakanssi' ); ?></option>
 									<?php foreach ( $jobs as $job ) : ?>
-										<option value="<?php echo esc_attr( (string) $job->ID ); ?>"><?php echo esc_html( JobTitle::label( get_the_title( $job ) ) ); ?></option>
+										<option value="<?php echo esc_attr( (string) $job->ID ); ?>"<?php selected( $value( 'job_id' ), (string) $job->ID ); ?>><?php echo esc_html( JobTitle::label( get_the_title( $job ) ) ); ?></option>
 									<?php endforeach; ?>
 								</select>
 							</td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-first"><?php esc_html_e( 'First name', 'vakanssi' ); ?> <span class="description">*</span></label></th>
-							<td><input type="text" id="vak-add-first" name="first_name" class="regular-text" required /></td>
+							<td><input type="text" id="vak-add-first" name="first_name" class="regular-text" required value="<?php echo esc_attr( $value( 'first_name' ) ); ?>"<?php $invalid( 'first_name' ); ?> /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-last"><?php esc_html_e( 'Last name', 'vakanssi' ); ?></label></th>
-							<td><input type="text" id="vak-add-last" name="last_name" class="regular-text" /></td>
+							<td><input type="text" id="vak-add-last" name="last_name" class="regular-text" value="<?php echo esc_attr( $value( 'last_name' ) ); ?>"<?php $invalid( 'last_name' ); ?> /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-email"><?php esc_html_e( 'Email', 'vakanssi' ); ?> <span class="description">*</span></label></th>
-							<td><input type="email" id="vak-add-email" name="email" class="regular-text" required /></td>
+							<td><input type="email" id="vak-add-email" name="email" class="regular-text" required value="<?php echo esc_attr( $value( 'email' ) ); ?>"<?php $invalid( 'email' ); ?> /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-phone"><?php esc_html_e( 'Phone', 'vakanssi' ); ?></label></th>
-							<td><input type="tel" id="vak-add-phone" name="phone" class="regular-text" dir="ltr" /></td>
+							<td><input type="tel" id="vak-add-phone" name="phone" class="regular-text" dir="ltr" value="<?php echo esc_attr( $value( 'phone' ) ); ?>"<?php $invalid( 'phone' ); ?> /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-country"><?php esc_html_e( 'Country', 'vakanssi' ); ?></label></th>
@@ -124,24 +153,24 @@ final class AddApplicationPage {
 								<select id="vak-add-country" name="applicant_country">
 									<option value=""><?php esc_html_e( 'None', 'vakanssi' ); ?></option>
 									<?php foreach ( Iso::countries() as $code => $name ) : ?>
-										<option value="<?php echo esc_attr( $code ); ?>"><?php echo esc_html( $name ); ?></option>
+										<option value="<?php echo esc_attr( $code ); ?>"<?php selected( $value( 'applicant_country' ), (string) $code ); ?>><?php echo esc_html( $name ); ?></option>
 									<?php endforeach; ?>
 								</select>
 							</td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-cv"><?php esc_html_e( 'CV / Résumé', 'vakanssi' ); ?></label></th>
-							<td><input type="file" id="vak-add-cv" name="vakanssi_cv" accept=".pdf,.doc,.docx" /></td>
+							<td><input type="file" id="vak-add-cv" name="vakanssi_cv" accept=".pdf,.doc,.docx"<?php $invalid( 'cv' ); ?> /></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-cover"><?php esc_html_e( 'Cover letter', 'vakanssi' ); ?></label></th>
-							<td><textarea id="vak-add-cover" name="cover_letter" rows="4" class="large-text"></textarea></td>
+							<td><textarea id="vak-add-cover" name="cover_letter" rows="4" class="large-text"<?php $invalid( 'cover_letter' ); ?>><?php echo esc_attr( $value( 'cover_letter' ) ); ?></textarea></td>
 						</tr>
 						<tr>
 							<th scope="row"><label for="vak-add-source"><?php esc_html_e( 'Source', 'vakanssi' ); ?></label></th>
 							<td>
 								<?php // The name, not the stored key; handle() maps a name back to its key. ?>
-								<input type="text" id="vak-add-source" name="source" class="regular-text" value="<?php echo esc_attr( ApplicationShape::source_field( 'manual' ) ); ?>" />
+								<input type="text" id="vak-add-source" name="source" class="regular-text" value="<?php echo esc_attr( isset( $typed['source'] ) ? $value( 'source' ) : ApplicationShape::source_field( 'manual' ) ); ?>"<?php $invalid( 'source' ); ?> />
 								<p class="description"><?php esc_html_e( 'Where this candidate came from (e.g. referral, email, LinkedIn).', 'vakanssi' ); ?></p>
 							</td>
 						</tr>
@@ -183,9 +212,6 @@ final class AddApplicationPage {
 		if ( isset( $_POST['email'] ) && is_string( $_POST['email'] ) ) {
 			$email = EmailInput::agreed_or_blank( sanitize_text_field( wp_unslash( $_POST['email'] ) ), sanitize_email( wp_unslash( $_POST['email'] ) ) );
 		}
-		if ( null === $email ) {
-			$this->back_with_error( 'invalid_email' );
-		}
 
 		$data = array(
 			'job_id'            => isset( $_POST['job_id'] ) ? absint( wp_unslash( $_POST['job_id'] ) ) : 0,
@@ -198,6 +224,30 @@ final class AddApplicationPage {
 			'source'            => '' !== trim( $source ) ? $source : 'manual',
 			'consent'           => false,
 		);
+
+		// Every field as the recruiter typed it, for an error to hand back.
+		// The text fields are kept as typed, HTML-encoded once
+		// (FILTER_SANITIZE_SPECIAL_CHARS, with FILTER_FLAG_ENCODE_LOW said
+		// out loud: & < > " ' and control characters become numeric
+		// entities, nothing is removed), not as sanitised for
+		// saving: the sanitisers write a "<" as "&lt;" and strip tags, so
+		// handing that back showed different text, and a second save of it
+		// stored something else than the first would have. The two lists
+		// hand back sanitised values: they only select an option.
+		$typed = array(
+			'job_id'            => (string) $data['job_id'],
+			'applicant_country' => $data['applicant_country'],
+		);
+		// One exception: esc_attr() prints the entity of a control character
+		// other than tab, LF, CR and NUL as text ("&#1;"), so those are kept
+		// as the characters. No "&#N;" here was typed: a typed "&" is "&#38;".
+		$controls = array();
+		foreach ( array_merge( range( 1, 8 ), array( 11, 12 ), range( 14, 31 ) ) as $n ) {
+			$controls[ '&#' . $n . ';' ] = chr( $n );
+		}
+		foreach ( array( 'first_name', 'last_name', 'email', 'phone', 'cover_letter', 'source' ) as $key ) {
+			$typed[ $key ] = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? strtr( (string) filter_var( wp_unslash( $_POST[ $key ] ), FILTER_SANITIZE_SPECIAL_CHARS, FILTER_FLAG_ENCODE_LOW ), $controls ) : '';
+		}
 		// The CV's $_FILES leaves, read below the nonce check. The field is
 		// optional: no file chosen, or a field posted as a list (no single
 		// name, so UploadedFile returns null), means no CV.
@@ -215,6 +265,31 @@ final class AddApplicationPage {
 			$cv = null; // No file was actually chosen for this optional field.
 		}
 
+		if ( null === $email ) {
+			$this->back_with_error( 'invalid_email', $typed, null !== $cv );
+		}
+
+		// The job, then the field lengths, as capture() checks them first, so
+		// the screen names the same problem 1.3.10 named (a closed job, a
+		// field over its limit) before the phone rule below.
+		$refused = CaptureService::job_closed( $data['job_id'], false );
+		if ( null === $refused ) {
+			$refused = CaptureService::over_length( $data );
+		}
+		if ( $refused ) {
+			$this->back_with_error( self::error_code( $refused ), $typed, null !== $cv );
+		}
+
+		// The apply form's phone rule and message, as the drawer, the profile
+		// and Add candidate use them. capture() would otherwise store what is
+		// left after dropping what the rule refuses ("050 123 4567 ext 12"
+		// became "050 123 4567 12").
+		$phone = CaptureService::checked_phone( $data['phone'] );
+		if ( is_wp_error( $phone ) ) {
+			$this->back_with_error( 'vakanssi_invalid_phone', $typed, null !== $cv );
+		}
+		$data['phone'] = $phone;
+
 		// Staff-created: don't email the candidate a "thanks for applying".
 		//
 		// `false` for $native opts this capability-gated screen out of the two
@@ -229,7 +304,7 @@ final class AddApplicationPage {
 		remove_filter( 'vakanssi/email/notify_applicant', '__return_false' );
 
 		if ( is_wp_error( $result ) ) {
-			$this->back_with_error( self::error_code( $result ) );
+			$this->back_with_error( self::error_code( $result ), $typed, null !== $cv );
 		}
 
 		// Land on the new application's drawer (board deep link).
@@ -247,23 +322,151 @@ final class AddApplicationPage {
 	}
 
 	/**
-	 * Send the user back to the add form with an error code.
+	 * Send the user back to the add form with an error code, and with what
+	 * they typed.
 	 *
-	 * @param string $code A code error_message() knows.
+	 * The typed values are a real person's name, email and phone, so they
+	 * never go in the URL (browser history, referrers, access logs): they wait
+	 * in a transient for this user, named by a one-shot token the redirect
+	 * carries, as Add candidate keeps its form. A CV cannot be kept across a
+	 * redirect: the browser sends a file only with the request it was chosen
+	 * for, so the screen says to choose it again.
+	 *
+	 * @param string                $code  A code error_message() knows.
+	 * @param array<string, string> $typed The fields as typed, or none.
+	 * @param bool                  $cv    Whether a CV file was chosen.
 	 * @return void
 	 */
-	private function back_with_error( $code ) {
-		wp_safe_redirect(
-			add_query_arg(
-				array(
-					'page'         => InboxPage::SLUG,
-					'vakanssi_add' => 1,
-					'add_error'    => $code,
-				),
-				admin_url( 'admin.php' )
-			)
+	private function back_with_error( $code, array $typed = array(), $cv = false ) {
+		$args = array(
+			'page'         => InboxPage::SLUG,
+			'vakanssi_add' => 1,
+			'add_error'    => $code,
 		);
+		if ( $typed ) {
+			$args['hp_retry'] = $this->stash_attempt( $typed, self::error_field( $code ), $cv );
+			$args['_wpnonce'] = wp_create_nonce( self::RETRY_NONCE );
+		}
+
+		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
 		exit;
+	}
+
+	/**
+	 * The form field an error code is about, or '' when it is about none.
+	 * Every code error_message() knows is either here or, with the reason,
+	 * on tests/Unit/StaffFormFieldErrorsTest.php's list of errors that are
+	 * about no field; the test fails on a code that is on neither.
+	 *
+	 * @param string $code Error code.
+	 * @return string
+	 */
+	private static function error_field( $code ) {
+		if ( 'invalid_email' === $code ) {
+			return 'email';
+		}
+		// The job chosen takes no applications (closed, gone, a sample, or
+		// behind a password): another job is the fix.
+		if ( in_array( $code, array( 'vakanssi_invalid_job', 'vakanssi_job_password', 'vakanssi_job_closed', 'vakanssi_sample_job' ), true ) ) {
+			return 'job_id';
+		}
+		if ( 'vakanssi_invalid_phone' === $code ) {
+			return 'phone';
+		}
+		// A field over its limit, when this form has that field (capture()
+		// measures a location too, which this form never sends).
+		if ( 0 === strpos( $code, 'too_long_' ) ) {
+			$field = substr( $code, strlen( 'too_long_' ) );
+			return in_array( $field, array( 'first_name', 'last_name', 'email', 'phone', 'cover_letter', 'source' ), true ) ? $field : '';
+		}
+		// The file the recruiter chose was refused (not the server's storage).
+		$file_codes = array( 'vakanssi_no_file', 'vakanssi_upload_error', 'vakanssi_file_size', 'vakanssi_file_type', 'vakanssi_file_content', 'vakanssi_file_rejected' );
+		return in_array( $code, $file_codes, true ) ? 'cv' : '';
+	}
+
+	/**
+	 * Transient key for one refused submission.
+	 *
+	 * @param string $token One-shot token from {@see stash_attempt()}.
+	 * @return string
+	 */
+	private static function stash_key( $token ) {
+		return 'vakanssi_add_application_' . get_current_user_id() . '_' . $token;
+	}
+
+	/**
+	 * Keep a refused submission so the form comes back filled in. Keyed to
+	 * this submission and this user, so a second failure in another tab, or
+	 * another person on a shared login, never gets these values.
+	 *
+	 * @param array<string, string> $typed The fields as typed.
+	 * @param string                $field The field the error is about, or ''.
+	 * @param bool                  $cv    Whether a CV file was chosen.
+	 * @return string The token, for the redirect.
+	 */
+	private function stash_attempt( array $typed, $field, $cv ) {
+		$token = wp_generate_password( 12, false, false );
+		set_transient(
+			self::stash_key( $token ),
+			array(
+				'values' => $typed,
+				'field'  => (string) $field,
+				'cv'     => (bool) $cv,
+			),
+			10 * MINUTE_IN_SECONDS
+		);
+
+		return $token;
+	}
+
+	/**
+	 * Nothing typed: the form as it first opens.
+	 *
+	 * @return array{values: array<string, string>, field: string, cv: bool}
+	 */
+	private static function empty_attempt() {
+		return array(
+			'values' => array(),
+			'field'  => '',
+			'cv'     => false,
+		);
+	}
+
+	/**
+	 * Read and delete the submission the redirect names. Read once, so a
+	 * reload shows an empty form rather than the old attempt. The redirect
+	 * carries its own nonce, and the token is half of a key that also holds
+	 * the current user's id, so a link someone else made reaches nothing.
+	 *
+	 * @return array{values: array<string, string>, field: string, cv: bool}
+	 */
+	private function take_attempt() {
+		$retry_nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
+		$retry_valid = wp_verify_nonce( $retry_nonce, self::RETRY_NONCE );
+		if ( ! $retry_valid ) {
+			return self::empty_attempt();
+		}
+
+		// sanitize_text_field() keeps case (sanitize_key() would lowercase a
+		// mixed-case token and miss the transient under an object cache); the
+		// allowlist then narrows it to the token's own alphabet and length.
+		$raw   = isset( $_GET['hp_retry'] ) ? sanitize_text_field( wp_unslash( $_GET['hp_retry'] ) ) : '';
+		$token = substr( (string) preg_replace( '/[^A-Za-z0-9]/', '', $raw ), 0, 12 );
+		if ( '' === $token ) {
+			return self::empty_attempt();
+		}
+
+		$stash = get_transient( self::stash_key( $token ) );
+		if ( ! is_array( $stash ) ) {
+			return self::empty_attempt();
+		}
+		delete_transient( self::stash_key( $token ) );
+
+		return array(
+			'values' => isset( $stash['values'] ) && is_array( $stash['values'] ) ? $stash['values'] : array(),
+			'field'  => isset( $stash['field'] ) ? (string) $stash['field'] : '',
+			'cv'     => ! empty( $stash['cv'] ),
+		);
 	}
 
 	/**
@@ -320,6 +523,7 @@ final class AddApplicationPage {
 		$not_saved = __( 'We could not save your application. Please try again.', 'vakanssi' );
 		$messages  = array(
 			'invalid_email'          => __( 'Please enter a valid email address.', 'vakanssi' ),
+			'vakanssi_invalid_phone' => CaptureService::phone_message(),
 			'vakanssi_invalid_job'   => $closed,
 			'vakanssi_job_password'  => $closed,
 			'vakanssi_job_closed'    => $closed,

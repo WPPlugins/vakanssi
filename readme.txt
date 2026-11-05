@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.10
+Stable tag: 1.3.11
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -227,6 +227,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.11 =
+* Fixed: on the careers page, keyboard focus stays on a filter chip when more jobs load, instead of jumping to the top of the page.
+* Changed: Add application refuses a phone number the apply form would refuse instead of rewriting it, and keeps everything you typed when it shows an error. A chosen CV has to be picked again, and the message says so.
+* Fixed: on staff forms, an error about one field marks that field, including a refused CV, and a marked field still shows the focus ring.
+* Changed: a save that clashes with your own change in another tab, window or device now says so instead of blaming someone else, and a clash over a move or contact details names the person whose change caused it.
+* Fixed: the drawer and the board card agree on an application's stage after quick moves, and a move made from the drawer no longer says "while you were dragging".
+* Fixed: messages that name a teammate, such as a clash or a live update, read as one sentence again, and a field marked with an error keeps its focus ring.
+* Fixed: on sites whose database tables do not support transactions, saving contact details that did not change no longer makes the next save in another tab look like a clash.
+* Developers: vakanssi/jobs/apply_markup keeps the plugin's form when a callback returns an array or an object, the drawer extension filters get the rating currently shown, staff contact-edit errors carry data.field, and a failed save inside another plugin's database transaction is rolled back.
+
 = 1.3.10 =
 * Fixed: board cards and List rows show a rating as soon as it is saved in the drawer, without a reload.
 * Changed: if a teammate rated an application a moment before you, your rating no longer overwrites theirs. The drawer shows their rating and says so.
@@ -237,19 +247,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: phone numbers entered by staff follow the apply form's rule, imported numbers are tidied the same way when they fit it, and a refused contact edit no longer makes the next save look like someone else's change.
 * Fixed: settings and the setup wizard name the Job Listings block correctly, and the Job page settings say which options work only on block themes.
 * Developers: a printed filter (markup, email, export) that returns an array now falls back to its default instead of printing "Array". vakanssi/candidate/updated fires after the save is committed, the rating REST route returns updated_at, GET applications/{id} accepts track_view, and notice ids for field names with a hyphen changed.
-
-= 1.3.9 =
-* Changed: the careers page, job pages and apply form use a calmer text size on every theme, with spacing that scales with it. The job description keeps your theme's own text style.
-* Changed: on block themes the careers page title and job list share one column and job pages use the same width; on wide classic themes the list keeps a comfortable reading width.
-* Changed: form field borders are easier to see, and clicking a link or button no longer draws a box around it. Keyboard users still see a clear focus ring.
-* New: a setting (Settings > Jobs & Careers > Job page) and the vakanssi/jobs/apply_jump_markup filter remove the Apply button at the top of a job page.
-* Changed: the apply form lists every problem at once, links each one to its field and moves focus to the list. Name, email, phone and file messages say exactly what to fix.
-* Fixed: a page left open too long or sent too quickly no longer clears what the candidate typed.
-* Fixed: a phone number with letters is no longer dropped silently, and numbers pasted with hidden characters or unusual dashes are saved cleanly.
-* Changed: the CV field states its size limit, checks the size before uploading and shows the chosen file with a Remove button.
-* Fixed: country names can be translated, and Hebrew pages show questions, file sizes and the required mark in the right order.
-* Fixed: nothing on the careers or job pages scrolls sideways on narrow screens, Twenty Twenty-One's focused Apply button is readable, and Astra no longer underlines job rows.
-* Fixed: board animations stop when reduced motion is on, moved cards keep an outline in high-contrast mode, "today" follows the site's calendar day, ratings above four show as four, and an application no longer shows twice while the board loads.
-* Changed: the setup wizard names both likely causes when the careers page shows no jobs.
-* Developers: Custom CSS for the Apply button should use :root p.vakanssi-apply a.vakanssi-apply-button (rules written for 1.3.8 may no longer win). vakanssi/intake/validate may return a WP_Error, vakanssi/intake/form_fields gets a third argument, and the REST expected_rating accepts the stored value.
 

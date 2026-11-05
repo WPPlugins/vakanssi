@@ -120,11 +120,20 @@ final class ApplicationDetailsService {
 		// update() runs. The transaction below also rolls a claim back, but only
 		// where the tables support transactions; refusing first does not depend
 		// on that.
+		$planned = array();
 		if ( $contact_fields ) {
-			$refused = ( new CandidateContactService() )->refusal( (int) $application['candidate_id'], $contact_fields );
-			if ( $refused ) {
-				return $refused;
+			$planned = ( new CandidateContactService() )->changes( (int) $application['candidate_id'], $contact_fields );
+			if ( is_wp_error( $planned ) ) {
+				return $planned;
 			}
+		}
+		// A save that changes nothing claims nothing (see the candidate
+		// profile's update): a claim is never given back, and where the
+		// rollback undoes nothing (MyISAM) one taken for nothing stays spent.
+		$source_changes = array_key_exists( 'source', $fields )
+			&& ApplicationShape::source_from_input( sanitize_text_field( (string) $fields['source'] ), (string) $application['source'] ) !== (string) $application['source'];
+		if ( array() === $planned && ! $source_changes ) {
+			return true; // No-op.
 		}
 
 		// Outer transaction owns the final commit/rollback for this whole edit.
@@ -155,7 +164,12 @@ final class ApplicationDetailsService {
 				return new \WP_Error(
 					'vakanssi_conflict',
 					__( 'These details were changed by someone else while you were editing. Review the current values and try again.', 'vakanssi' ),
-					array( 'status' => 409 )
+					array(
+						'status'       => 409,
+						// Used when the newer edit is this same user's, from
+						// another tab, window or device (AbstractController::conflict_response()).
+						'self_message' => __( 'You already changed these details somewhere else (another tab, window or device). Review the current values and try again.', 'vakanssi' ),
+					)
 				);
 			}
 		}

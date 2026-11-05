@@ -136,6 +136,14 @@ final class Transaction {
 	 * statement that never succeeded would be lying to the server about
 	 * connection state.
 	 *
+	 * A failed RELEASE SAVEPOINT is followed by ROLLBACK TO SAVEPOINT. While the
+	 * savepoint still exists (the release failed for another reason), that
+	 * takes the work reported as not saved out of the outer transaction. If
+	 * the savepoint is already gone, the rollback fails too: when something
+	 * else released it, the work stays in the outer transaction and this
+	 * class cannot undo it; when something rolled back past it, the work is
+	 * already gone.
+	 *
 	 * @return bool Whether the work is committed: false when COMMIT (or
 	 *              RELEASE SAVEPOINT) failed. True when this never opened,
 	 *              since the work then committed statement by statement.
@@ -153,6 +161,12 @@ final class Transaction {
 
 		if ( null !== $this->savepoint ) {
 			$ok = self::succeeded( $wpdb->query( $wpdb->prepare( 'RELEASE SAVEPOINT %i', $this->savepoint ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
+			if ( ! $ok ) {
+				// The caller is told the save failed, so take its writes out of
+				// the outer transaction, which someone else will commit. Only
+				// possible while the savepoint exists (see above).
+				$wpdb->query( $wpdb->prepare( 'ROLLBACK TO SAVEPOINT %i', $this->savepoint ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
+			}
 		} else {
 			$ok          = self::succeeded( $wpdb->query( 'COMMIT' ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- transaction control statement; no WordPress API.
 			self::$depth = max( 0, self::$depth - 1 );

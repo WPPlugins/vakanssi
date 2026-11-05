@@ -409,7 +409,12 @@ class ApplicationService {
 			$conflict = new \WP_Error(
 				'vakanssi_conflict',
 				__( 'Someone else rated this application. It is shown with the current rating.', 'vakanssi' ),
-				array( 'status' => 409 )
+				array(
+					'status'       => 409,
+					// Used when the newer rating is this same user's, from
+					// another tab, window or device (AbstractController::conflict_response()).
+					'self_message' => __( 'You already rated this application somewhere else (another tab, window or device). It is shown with the current rating.', 'vakanssi' ),
+				)
 			);
 
 			// Re-setting the identical score is a no-op, not a conflict — and it
@@ -536,7 +541,10 @@ class ApplicationService {
 		return new \WP_Error(
 			'vakanssi_conflict',
 			__( 'Someone else changed this application while you were working on it. It is shown in its current state.', 'vakanssi' ),
-			array( 'status' => 409 )
+			array(
+				'status'       => 409,
+				'self_message' => __( 'You already changed this application somewhere else (another tab, window or device). It is shown in its current state.', 'vakanssi' ),
+			)
 		);
 	}
 

@@ -143,4 +143,56 @@ class ActivityRepository extends Repository {
 
 		return $row ? $row : null;
 	}
+
+	/**
+	 * The single most recent activity row across several sources, or null.
+	 *
+	 * Each source names an entity type, the entity ids to search, and the
+	 * actions that count (an empty list counts every action). A conflict
+	 * response uses this to name the person who made the change that
+	 * conflicted, not whoever acted last: a rating logged after a move must
+	 * not make the move read as theirs.
+	 *
+	 * @param array<int, array{type: string, ids: int[], actions?: string[]}> $sources Sources to search.
+	 * @return array<string, mixed>|null
+	 */
+	public function latest_for_sources( array $sources ) {
+		global $wpdb;
+
+		$table  = $this->full_table();
+		$latest = null;
+		foreach ( $sources as $source ) {
+			$ids = array_values( array_filter( array_map( 'intval', isset( $source['ids'] ) ? (array) $source['ids'] : array() ) ) );
+			if ( ! $ids || empty( $source['type'] ) ) {
+				continue;
+			}
+			$actions = isset( $source['actions'] ) ? array_values( array_map( 'strval', (array) $source['actions'] ) ) : array();
+
+			// One query per source (there are at most a few), each a fixed
+			// statement; the newest row across them wins by id below.
+			if ( $actions ) {
+				$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_activity; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+					$wpdb->prepare(
+						'SELECT * FROM %i WHERE entity_type = %s AND entity_id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%d' ) ) . ') AND action IN (' . implode( ', ', array_fill( 0, count( $actions ), '%s' ) ) . ') ORDER BY id DESC LIMIT 1',
+						array_merge( array( $table, (string) $source['type'] ), $ids, $actions )
+					),
+					ARRAY_A
+				);
+			} else {
+				$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_activity; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+					$wpdb->prepare(
+						'SELECT * FROM %i WHERE entity_type = %s AND entity_id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%d' ) ) . ') ORDER BY id DESC LIMIT 1',
+						array_merge( array( $table, (string) $source['type'] ), $ids )
+					),
+					ARRAY_A
+				);
+			}
+
+			if ( $row && ( null === $latest || (int) $row['id'] > (int) $latest['id'] ) ) {
+				$latest = $row;
+			}
+		}
+
+		return $latest;
+	}
 }

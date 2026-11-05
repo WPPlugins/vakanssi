@@ -9,6 +9,7 @@ namespace Vakanssi\Rest;
 
 use Vakanssi\Core\Container;
 use Vakanssi\Database\Repositories\ActivityRepository;
+use Vakanssi\Database\Repositories\ApplicationRepository;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -121,17 +122,44 @@ abstract class AbstractController {
 	 * already set on `$error` is preserved; these four keys are merged on top
 	 * (and win on key collision, since the 409 contract is authoritative).
 	 *
-	 * @param \WP_Error $error       The conflict error to enrich (mutated in place).
-	 * @param mixed     $current     Fresh entity payload, or null if unavailable.
-	 * @param string    $entity_type Activity-log entity type to attribute from. Default `application`.
-	 * @param int       $entity_id   Activity-log entity id to attribute from.
+	 * `$actions` narrows the attribution to the writes that can cause this
+	 * conflict, so `changed_by` names who made THAT change: a move conflict
+	 * names who last moved the application, not whoever rated it afterwards.
+	 * `$extra_sources` adds other places the same change is logged (see
+	 * {@see candidate_details_sources()}).
+	 *
+	 * A service can put a `self_message` key in the error's data: when the
+	 * attributed person is the user making this request (from another tab,
+	 * window, device or API client), that message replaces the "someone
+	 * else" one. The key is
+	 * removed either way, so the response keeps its documented shape.
+	 *
+	 * @param \WP_Error                                                       $error         The conflict error to enrich (mutated in place).
+	 * @param mixed                                                           $current       Fresh entity payload, or null if unavailable.
+	 * @param string                                                          $entity_type   Activity-log entity type to attribute from. Default `application`.
+	 * @param int                                                             $entity_id     Activity-log entity id to attribute from.
+	 * @param string[]                                                        $actions       Activity actions that count (empty = any action).
+	 * @param array<int, array{type: string, ids: int[], actions?: string[]}> $extra_sources Further sources, see ActivityRepository::latest_for_sources().
 	 * @return \WP_Error The same $error instance, enriched.
 	 */
-	protected function conflict_response( \WP_Error $error, $current, $entity_type = 'application', $entity_id = 0 ) {
+	protected function conflict_response( \WP_Error $error, $current, $entity_type = 'application', $entity_id = 0, array $actions = array(), array $extra_sources = array() ) {
 		$changed_by = null;
 		$changed_at = '';
 
-		$activity = ( new ActivityRepository() )->latest_for_entity( $entity_type, (int) $entity_id );
+		$sources  = array_merge(
+			array(
+				array(
+					'type'    => (string) $entity_type,
+					'ids'     => array( (int) $entity_id ),
+					'actions' => $actions,
+				),
+			),
+			$extra_sources
+		);
+		$activity = ( new ActivityRepository() )->latest_for_sources( $sources );
+		if ( $activity && ! $this->may_see_activity( $activity ) ) {
+			$activity = null;
+		}
 		if ( $activity ) {
 			$changed_at = (string) $activity['created_at'];
 
@@ -148,6 +176,10 @@ abstract class AbstractController {
 		$data = $error->get_error_data( $code );
 		$data = is_array( $data ) ? $data : array();
 
+		$self_message = isset( $data['self_message'] ) && is_string( $data['self_message'] ) ? $data['self_message'] : '';
+		unset( $data['self_message'] );
+		$by_self = $changed_by && get_current_user_id() > 0 && get_current_user_id() === (int) $changed_by['id'];
+
 		// Replace the code's data rather than add_data() on top of it: when a
 		// code already has data, core keeps the old copy in additional_data,
 		// and the REST response then carried an extra
@@ -158,7 +190,7 @@ abstract class AbstractController {
 		// in its original order, the conflict first, because add() appends:
 		// re-adding only the conflict code would make any other code on the
 		// error the primary one.
-		$messages = $error->get_error_messages( $code );
+		$messages = ( $by_self && '' !== $self_message ) ? array( $self_message ) : $error->get_error_messages( $code );
 		$others   = array();
 		foreach ( $error->get_error_codes() as $other ) {
 			if ( $other !== $code ) {
@@ -195,5 +227,75 @@ abstract class AbstractController {
 		}
 
 		return $error;
+	}
+
+	/**
+	 * Whether a conflict may name the author of an audit row: only when the
+	 * requester may see that row where it is normally shown. Otherwise the
+	 * conflict is unattributed, because naming an older visible row instead
+	 * would blame the wrong person.
+	 *
+	 * - The requester's own row: always (naming you to yourself discloses
+	 *   nothing, and it is what says "You already changed...").
+	 * - An application row: when they may view that application (the
+	 *   drawer's own gate, `view_applications`).
+	 * - A candidate row: when they may view that candidate's profile, whose
+	 *   timeline is where these rows are shown; never where no such profile
+	 *   exists.
+	 * - Any other row (a note, an interview) belongs to the application the
+	 *   conflicting route already let them act on.
+	 *
+	 * @param array<string, mixed> $activity Activity row.
+	 * @return bool
+	 */
+	private function may_see_activity( array $activity ) {
+		$user_id = get_current_user_id();
+		if ( $user_id > 0 && (int) $activity['user_id'] === $user_id ) {
+			return true;
+		}
+
+		$type = (string) $activity['entity_type'];
+		$id   = (int) $activity['entity_id'];
+		if ( 'application' === $type ) {
+			return (bool) $this->service( 'authz' )->can( $user_id, 'view_applications', $id );
+		}
+		if ( 'candidate' === $type ) {
+			$visible = false;
+
+			return $visible;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Where a change to a candidate's contact details is logged, for
+	 * {@see conflict_response()}. The details precondition covers the
+	 * candidate record, which an Edit details save on ANY of the candidate's
+	 * applications, a candidate profile save and a merge all change, and each
+	 * logs it in a different place. A row names its author only when the
+	 * requester may see it where it is normally shown (see may_see_activity()).
+	 *
+	 * @param int $candidate_id Candidate id.
+	 * @return array<int, array{type: string, ids: int[], actions: string[]}>
+	 */
+	protected function candidate_details_sources( $candidate_id ) {
+		$candidate_id = (int) $candidate_id;
+		if ( $candidate_id <= 0 ) {
+			return array();
+		}
+
+		return array(
+			array(
+				'type'    => 'application',
+				'ids'     => ( new ApplicationRepository() )->ids_for_candidate( $candidate_id ),
+				'actions' => array( 'details_updated' ),
+			),
+			array(
+				'type'    => 'candidate',
+				'ids'     => array( $candidate_id ),
+				'actions' => array( 'profile_updated', 'candidate_merged' ),
+			),
+		);
 	}
 }

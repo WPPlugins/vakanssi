@@ -1048,10 +1048,12 @@ class CaptureService {
 	 * The phone number as it is stored: steps 1-3 of the phone rule
 	 * ({@see PHONE_FORMAT}).
 	 *
-	 * The public form refuses a number that then breaks step 4, so only the
-	 * other writers (the staff Add Application screen) reach the fallback,
-	 * which keeps what 1.3.8 kept: anything but digits and + ( ) . - and
-	 * spaces is dropped, and fewer than 4 or more than 20 digits store ''.
+	 * Neither of the plugin's own writers reaches the fallback: the public
+	 * form ({@see SubmissionHandler::handle()}) and, since 1.3.11, the staff
+	 * Add application screen refuse a number that breaks step 4 before they
+	 * call capture(). It stays for other code that calls capture(), and keeps
+	 * what 1.3.8 kept: anything but digits and + ( ) . - and spaces is
+	 * dropped, and fewer than 4 or more than 20 digits store ''.
 	 *
 	 * @param string $raw Raw submitted phone value.
 	 * @return string

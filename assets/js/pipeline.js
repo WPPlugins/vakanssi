@@ -395,8 +395,30 @@
 		var conflict = conflictState[ 0 ];
 		var setConflict = conflictState[ 1 ];
 
+		/**
+		 * The keys of the fields this form shows a field error under.
+		 *
+		 * @return {string[]} Field keys.
+		 */
+		function markableFields() {
+			var keys = [ 'first_name', 'last_name', 'email', 'phone', 'source', 'country' ];
+			if ( settings.enableLinkedin ) { keys.push( 'linkedin_url' ); }
+			return keys;
+		}
+
+		/**
+		 * The error a field shows, when the last save's refusal named it.
+		 *
+		 * @param {string} key Field key.
+		 * @return {?Object} { message, id } or null.
+		 */
+		function fieldError( key ) {
+			return error && error.field === key ? { message: error.message, id: 'vakanssi-edit-' + key + '-err' } : null;
+		}
+
 		function field( key, label, type, full ) {
 			var id = 'vakanssi-edit-' + key;
+			var err = fieldError( key );
 			return el( 'p', { className: 'vakanssi-edit-field' + ( full ? ' vakanssi-edit-field--full' : '' ) },
 				el( 'label', { htmlFor: id }, label ),
 				el( 'input', {
@@ -406,11 +428,11 @@
 					// apply form and Add application print it.
 					dir: 'tel' === type ? 'ltr' : undefined,
 					value: props.form[ key ],
+					'aria-invalid': err ? 'true' : undefined,
+					'aria-describedby': err ? err.id : undefined,
 					onChange: function ( e ) { props.onChange( key, e.target.value ); },
 				} ),
-				error && 'email' === key && error.isEmail
-					? el( 'span', { className: 'vakanssi-edit-error', role: 'alert' }, error.message )
-					: null
+				err ? el( 'span', { className: 'vakanssi-edit-error', id: err.id, role: 'alert' }, err.message ) : null
 			);
 		}
 
@@ -421,13 +443,17 @@
 			Object.keys( countries ).forEach( function ( code ) {
 				options.push( el( 'option', { key: code, value: code }, countries[ code ] ) );
 			} );
+			var err = fieldError( 'country' );
 			return el( 'p', { className: 'vakanssi-edit-field vakanssi-edit-field--full' },
 				el( 'label', { htmlFor: id }, __( 'Country', 'vakanssi' ) ),
 				el( 'select', {
 					id: id,
 					value: props.form.country || '',
+					'aria-invalid': err ? 'true' : undefined,
+					'aria-describedby': err ? err.id : undefined,
 					onChange: function ( e ) { props.onChange( 'country', e.target.value ); },
-				}, options )
+				}, options ),
+				err ? el( 'span', { className: 'vakanssi-edit-error', id: err.id, role: 'alert' }, err.message ) : null
 			);
 		}
 
@@ -493,6 +519,7 @@
 					if ( err && err.conflict ) {
 						setConflict( {
 							name: ( err.conflict.changedBy && err.conflict.changedBy.name ) || null,
+							bySelf: !! err.conflict.bySelf,
 							current: err.conflict.current,
 						} );
 						return;
@@ -503,10 +530,13 @@
 						return;
 					}
 
-					var code = err && err.code ? err.code : '';
+					// A refusal about one field names it in its data (`field`,
+					// CandidateContactService) and is shown under that field;
+					// one this form does not show, or no field, below the grid.
+					var named = err && err.data && 'string' === typeof err.data.field ? err.data.field : '';
 					setError( {
 						message: err && err.message ? err.message : __( 'Could not save the changes.', 'vakanssi' ),
-						isEmail: 'vakanssi_email_conflict' === code || 'vakanssi_invalid_email' === code,
+						field: named && markableFields().indexOf( named ) > -1 ? named : '',
 					} );
 				} );
 		}
@@ -535,7 +565,7 @@
 							onClick: function () { props.onDiscardConflict( conflict.current ); },
 						},
 					],
-				}, detailsConflictMessage( conflict.name ) )
+				}, detailsConflictMessage( conflict.name, conflict.bySelf ) )
 				: null,
 			// Two-up field grid (name/contact pairs) that collapses to one column
 			// on narrow screens; Source spans the full width as the odd field.
@@ -549,7 +579,7 @@
 				countrySelect()
 			),
 			el( 'p', { className: 'vakanssi-edit-hint' }, __( 'Contact details apply to this candidate everywhere.', 'vakanssi' ) ),
-			error && ! error.isEmail
+			error && ! error.field
 				? el( 'p', { className: 'vakanssi-edit-error', role: 'alert' }, error.message )
 				: null,
 			el( 'p', null,
@@ -559,10 +589,72 @@
 		);
 	}
 
+	/*
+	 * The one ordering rule for an application's stage, for the card and the
+	 * drawer and every producer (a GET, a move's answer or conflict copy, a
+	 * live row). The newer `updated_at` wins. A same-second tie with another
+	 * stage is never decided here, as send order says nothing about read
+	 * order: what is shown stays and the host re-reads the application once
+	 * its own writes for it have settled (createStageAsks()). That re-read is
+	 * `final` and wins its second. Null when either side has no stamp: the
+	 * caller keeps its arrival-order rule.
+	 *
+	 * @param {Object} next { at, stageId, final }.
+	 * @param {Object} cur  { at, stageId }.
+	 * @return {?string} 'take', 'keep' or 'tie'.
+	 */
+	function stageVerdict( next, cur ) {
+		var a = next.at ? String( next.at ) : '';
+		var b = cur.at ? String( cur.at ) : '';
+		if ( ! a || ! b ) { return null; }
+		if ( a !== b ) { return a > b ? 'take' : 'keep'; }
+		return next.final || next.stageId === cur.stageId ? 'take' : 'tie';
+	}
+
+	/*
+	 * Same-second stage ties, re-read once per tie (`key`), one read at a
+	 * time per application, and only while `hooks.busy( id )` is false (no
+	 * write of this tab for it in flight; `settled( id )` runs a waiting one
+	 * once such a write has answered). `hooks.hold( id, on )` brackets the
+	 * read; `track_view=0`: a background read does not mark it viewed.
+	 */
+	function createStageAsks( hooks ) {
+		var asks = {};
+		var hold = hooks.hold || function () {};
+		function run( id ) {
+			var ask = asks[ id ];
+			if ( ! ask || ! ask.waiting || ask.out || ( hooks.busy && hooks.busy( id ) ) ) { return; }
+			ask.waiting = false;
+			ask.out = true;
+			hold( id, true );
+			api( 'applications/' + id + '?track_view=0' )
+				.then( function ( payload ) { return payload && payload.application && hooks.apply( payload.application ); } )
+				.catch( function () { ask.asked = {}; } )
+				.then( function () {
+					ask.out = false;
+					hold( id, false );
+					run( id );
+				} );
+		}
+		return {
+			ask: function ( id, key ) {
+				var ask = asks[ id ] || ( asks[ id ] = { asked: {}, waiting: false } );
+				if ( ! ask.asked[ key ] ) {
+					ask.asked[ key ] = ask.waiting = true;
+					run( id );
+				}
+			},
+			settled: run,
+		};
+	}
+
 	function Profile( props ) {
 		var state = useState( null );
 		var data = state[ 0 ];
 		var setData = state[ 1 ];
+		// The committed payload, for the stage-tie check outside setData().
+		var dataRef = useRef( null );
+		dataRef.current = data;
 
 		/**
 		 * Invalidates responses belonging to an application this drawer has left.
@@ -656,16 +748,43 @@
 		knownStageRef.current = props.knownStage || null;
 
 		/**
+		 * How a host's stage push compares with a payload (stageVerdict()), or
+		 * 'keep' when it is for another application. A re-read is `final` only
+		 * as it lands, not against a GET that went out after it.
+		 *
+		 * @param {Object|null} payload  Drawer payload.
+		 * @param {Object|null} known    { id, stageId, status, updatedAt, final, seq }.
+		 * @param {boolean}     [landed] False to ignore `final`.
+		 * @return {?string} Verdict.
+		 */
+		function knownVerdict( payload, known, landed ) {
+			if ( ! payload || ! payload.application || ! known || payload.application.id !== known.id ) {
+				return 'keep';
+			}
+			return stageVerdict( { at: known.updatedAt, stageId: known.stageId, final: false !== landed && known.final }, { at: payload.application.updated_at, stageId: payload.application.stage_id } );
+		}
+
+		function reportTie( payload, known ) {
+			if ( props.onStageTie ) {
+				// Keyed apart from the card's ties: the drawer's GET is a read the
+				// card never saw, so it can disagree with a re-read the card took.
+				props.onStageTie( known.id, 'drawer|' + known.updatedAt + '|' + known.stageId + '|' + payload.application.stage_id );
+			}
+		}
+
+		/**
 		 * A drawer payload with the host's server-known stage (and status, which
 		 * a move into a won/lost stage changes too) applied, or the payload
-		 * itself when there is nothing newer to apply.
+		 * itself when the push is older or ties it (knownVerdict()). A push
+		 * with no stamp is applied, as before.
 		 *
 		 * @param {Object|null} payload Drawer payload.
-		 * @param {Object|null} known   { id, stageId, status, seq }.
+		 * @param {Object|null} known   { id, stageId, status, updatedAt, final, seq }.
 		 * @return {Object|null} Payload.
 		 */
 		function withKnownStage( payload, known ) {
-			if ( ! payload || ! payload.application || ! known || payload.application.id !== known.id ) {
+			var verdict = knownVerdict( payload, known );
+			if ( 'keep' === verdict || 'tie' === verdict ) {
 				return payload;
 			}
 			var patch = {};
@@ -674,6 +793,9 @@
 			}
 			if ( known.status && payload.application.status !== known.status ) {
 				patch.status = known.status;
+			}
+			if ( known.updatedAt && known.updatedAt !== payload.application.updated_at ) {
+				patch.updated_at = known.updatedAt;
 			}
 			// The move's own answer carries the timeline as it stood when the
 			// move was written (its "Moved to <stage>" row), so the Activity tab
@@ -695,6 +817,9 @@
 			var known = props.knownStage;
 			if ( ! known || known.id !== props.id ) {
 				return;
+			}
+			if ( 'tie' === knownVerdict( dataRef.current, known ) ) {
+				reportTie( dataRef.current, known );
 			}
 			setData( function ( cur ) {
 				return withKnownStage( cur, known );
@@ -875,11 +1000,9 @@
 		function load() {
 			reqSeqRef.current += 1;
 			var mySeq = reqSeqRef.current;
-			// A move that commits while this GET is in flight is pushed by the
-			// host before (or after) the GET lands. Only a push NEWER than this
-			// request is applied on top of its payload: the GET may have read
-			// the row before that move committed. An older push is already
-			// reflected in what the GET read.
+			// A push that lands while this GET is out is judged against it by
+			// knownVerdict(); one with no stamp applies only when it came after
+			// this request went out.
 			var startKnownSeq = knownStageRef.current ? knownStageRef.current.seq : 0;
 			// The host's rating freshness token as this GET goes out, so
 			// takeRating() can tell whether newer rating news arrived meanwhile.
@@ -888,7 +1011,11 @@
 				.then( function ( payload ) {
 					if ( ! isCurrentRequest( mySeq ) ) { return; }
 					var known = knownStageRef.current;
-					var shown = known && known.seq > startKnownSeq ? withKnownStage( payload, known ) : payload;
+					var verdict = knownVerdict( payload, known, false );
+					if ( 'tie' === verdict ) {
+						reportTie( payload, known );
+					}
+					var shown = 'take' === verdict || ( null === verdict && known.seq > startKnownSeq ) ? withKnownStage( payload, known ) : payload;
 					if ( shown && shown.application ) {
 						// takeRating() decides whether this read's rating is the
 						// freshest the host has (it may have taken newer news
@@ -1007,6 +1134,20 @@
 		function shownRating() {
 			var pending = pendingRating( props.id );
 			return undefined === pending ? props.ratingHost.ratingOf( props.id ) : pending;
+		}
+
+		// The drawer extension filters get the payload with the rating on
+		// screen (a star click, or newer news the host took), not the one it
+		// was loaded with. One object per payload and rating, so an
+		// extension's effects keyed on `data` do not rerun on every render.
+		var filterDataRef = useRef( null );
+		function filterData() {
+			var shown = shownRating();
+			var last = filterDataRef.current;
+			if ( ! last || last.data !== data || last.shown !== shown ) {
+				filterDataRef.current = last = { data: data, shown: shown, out: undefined === shown ? data : Object.assign( {}, data, { application: Object.assign( {}, data.application, { rating: shown } ) } ) };
+			}
+			return last.out;
 		}
 
 		useEffect( function () {
@@ -1375,13 +1516,14 @@
 			// Extension slot output computed once: also drives the --single grid
 			// modifier below when no module has anything to add to the right
 			// column.
-			var panels = drawerPanels( data, { reload: load, setDirty: setPanelDirty } );
-			var railExtra = railSections( data, { reload: load } );
+			var extData = filterData();
+			var panels = drawerPanels( extData, { reload: load, setDirty: setPanelDirty } );
+			var railExtra = railSections( extData, { reload: load } );
 			// Header controls (glanceable application state) go in the header
 			// state strip; details sections go in the Details tab, so the
 			// identity rail stays a compact card and never needs to scroll.
-			var headerExtra = headerControls( data, { reload: load } );
-			var detailsExtra = detailsSections( data, { reload: load } );
+			var headerExtra = headerControls( extData, { reload: load } );
+			var detailsExtra = detailsSections( extData, { reload: load } );
 			// Slimmed header line: job title, status and rating now live in the
 			// identity rail, so the subtitle only carries the "when / where".
 			var subtitle = sprintf(
@@ -2948,6 +3090,17 @@
 	}
 
 	/**
+	 * The label of a Refresh action that resyncs the whole screen: the List
+	 * view's rows are a list, not a board, so its button says so.
+	 *
+	 * @param {boolean} isList True on the List view.
+	 * @return {string} The button label.
+	 */
+	function refreshLabel( isList ) {
+		return isList ? __( 'Refresh list', 'vakanssi' ) : __( 'Refresh board', 'vakanssi' );
+	}
+
+	/**
 	 * Shared 409 `vakanssi_conflict` handler for a stage move — used by both
 	 * the Board (drag-drop + its drawer) and the List drawer host, since a
 	 * stale `expected_from_stage_id` can happen from either surface.
@@ -2972,8 +3125,15 @@
 	 * fresh data), `isDrawerOpen(appId)`, `setDrawerConflict(nextOrUpdater)`
 	 * (the host's drawerConflict useState setter), `requestMove(appId,
 	 * stageId, prevStageId, candidateName, force, status)` (moveFlow.requestMove),
-	 * and `refresh()` (resync everything — Board: load(); List: reload the
-	 * page).
+	 * `refresh()` (resync everything — Board: load(); List: reload the
+	 * page), `isList` (true on the List view, whose copy and Refresh
+	 * button name the list, not the board), and `fromDrag` (true when the
+	 * move was a card dropped on a column; only then does the copy say
+	 * "while you were dragging").
+	 *
+	 * `changedBy` names who last MOVED the application (the server scopes the
+	 * attribution to moves). When that is this same user, from another tab, window
+	 * or device (`bySelf`), the server's own message says so and is shown as is.
 	 *
 	 * @param {Object} err              Decorated rejection from vakanssi.api (`err.conflict` present).
 	 * @param {number} appId            The application the move targeted.
@@ -2994,19 +3154,45 @@
 		var requestedStageName = requestedStage ? requestedStage.name : '';
 		var changedBy = conflict.changedBy;
 
-		var message = changedBy
-			? sprintfBdi(
+		var message;
+		if ( conflict.bySelf && err.message ) {
+			message = err.message;
+		} else if ( ctx.isList ) {
+			message = changedBy
+				? sprintfBdi(
+					/* translators: 1: name of the teammate who made the change, 2: candidate name, 3: destination pipeline stage name. */
+					__( '%1$s moved %2$s to “%3$s”; the list has been updated.', 'vakanssi' ),
+					[ changedBy.name, candidateName, currentStageName ],
+					[ true, true, false ]
+				)
+				: sprintfBdi(
+					/* translators: 1: candidate name, 2: destination pipeline stage name. */
+					__( '%1$s was moved to “%2$s” by a teammate; the list has been updated.', 'vakanssi' ),
+					[ candidateName, currentStageName ],
+					[ true, false ]
+				);
+		} else if ( changedBy && ctx.fromDrag ) {
+			message = sprintfBdi(
 				/* translators: 1: name of the teammate who made the change, 2: candidate name, 3: destination pipeline stage name. */
 				__( '%1$s moved %2$s to “%3$s” while you were dragging; the board has been updated.', 'vakanssi' ),
 				[ changedBy.name, candidateName, currentStageName ],
 				[ true, true, false ]
-			)
-			: sprintfBdi(
-				/* translators: 1: candidate name, 2: destination pipeline stage name. */
-				__( '%1$s was moved to “%2$s” by a teammate; the board has been updated.', 'vakanssi' ),
-				[ candidateName, currentStageName ],
-				[ true, false ]
 			);
+		} else {
+			message = changedBy
+				? sprintfBdi(
+					/* translators: 1: name of the teammate who made the change, 2: candidate name, 3: destination pipeline stage name. */
+					__( '%1$s moved %2$s to “%3$s”; the board has been updated.', 'vakanssi' ),
+					[ changedBy.name, candidateName, currentStageName ],
+					[ true, true, false ]
+				)
+				: sprintfBdi(
+					/* translators: 1: candidate name, 2: destination pipeline stage name. */
+					__( '%1$s was moved to “%2$s” by a teammate; the board has been updated.', 'vakanssi' ),
+					[ candidateName, currentStageName ],
+					[ true, false ]
+				);
+		}
 
 		// Clears the banner only if it's still the one THIS conflict raised —
 		// a toast can outlive 8s during which a DIFFERENT app's drawer/banner
@@ -3030,7 +3216,7 @@
 			} );
 		}
 		actions.push( {
-			label: __( 'Refresh board', 'vakanssi' ),
+			label: refreshLabel( ctx.isList ),
 			onClick: function () {
 				ctx.setDrawerConflict( clearIfMine );
 				ctx.refresh();
@@ -3137,10 +3323,17 @@
 	 * function (rather than inlined in EditForm) so it's independently
 	 * Node-smoke-testable.
 	 *
-	 * @param {?string} name Attributed teammate's display name, or null.
+	 * When the newer edit was this same user's, from another tab, window or device
+	 * (`bySelf`, see api.js's decorate()), it says so instead of naming them.
+	 *
+	 * @param {?string} name     Attributed teammate's display name, or null.
+	 * @param {boolean} [bySelf] True when the attributed person is this user.
 	 * @return {Array} sprintfBdi()-shaped node array — valid `el()` children.
 	 */
-	function detailsConflictMessage( name ) {
+	function detailsConflictMessage( name, bySelf ) {
+		if ( bySelf ) {
+			return [ __( 'You already changed these details somewhere else (another tab, window or device). Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
+		}
 		return name
 			? sprintfBdi(
 				/* translators: %s: name of the teammate who made the change. */
@@ -3318,7 +3511,7 @@
 		var setRecentlyMoved = recentlyMovedState[ 1 ];
 
 		// The open drawer's latest server-known stage ({ id, stageId, status,
-		// seq }). The drawer stays open on move, so its next move's CAS
+		// updatedAt, seq }). The drawer stays open on move, so its next move's CAS
 		// precondition must be the stage the server last confirmed (a move's
 		// response, or a conflict's fresh GET), not the one it was opened on.
 		// The in-flight set below keeps a click during the round trip from
@@ -3341,8 +3534,11 @@
 		// keyboard repeat, a double click) both run before React re-renders the
 		// bar disabled, so the guard in requestMove() reads this instead.
 		var movingRef = useRef( {} );
+		// Whether each application's latest move came from a card dropped on
+		// a column (app id -> true), for the conflict copy.
+		var dragMoveRef = useRef( {} );
 
-		function pushDrawerStage( appId, application, fallbackStageId, timeline ) {
+		function pushDrawerStage( appId, application, fallbackStageId, timeline, final ) {
 			var stageId = application && application.stage_id ? application.stage_id : fallbackStageId;
 			if ( drawerIdRef.current !== appId || ! stageId ) {
 				return;
@@ -3353,6 +3549,11 @@
 				stageId: stageId,
 				// A move into a won/lost stage changes the status too.
 				status: application && application.status ? application.status : '',
+				// The row's change time, so the drawer keeps whichever of this
+				// and its own GET is newer (see withKnownStage()).
+				updatedAt: application && application.updated_at ? String( application.updated_at ) : '',
+				// A tie re-read wins its second (see stageVerdict()).
+				final: !! final,
 				// The Activity rows the move wrote. POST /move answers with the
 				// whole drawer payload (ApplicationsController::move() returns
 				// show()); passing on only the stage left the Activity tab
@@ -3374,14 +3575,59 @@
 			// The ref is the source of truth; the state is a copy of it, so the
 			// last call in a batch leaves the newest counts.
 			setMoving( Object.assign( {}, movingRef.current ) );
+			if ( count <= 0 ) {
+				stageAsks.settled( appId );
+			}
 		}
 
+		// Each card's stage as last read ({ at, stageId }, by app id), judged
+		// by the same stageVerdict() as the drawer.
+		var cardStageRef = useRef( {} );
+		// A tie is re-read, or collected into `ties` ([ id, key ] pairs) when given.
+		function takeCardStage( row, final, ties ) {
+			var cur = cardStageRef.current[ row.id ] || {};
+			var verdict = stageVerdict( { at: row.updated_at, stageId: row.stage_id, final: final }, cur );
+			var key = row.updated_at + '|' + row.stage_id + '|' + cur.stageId;
+			if ( 'tie' === verdict && ties ) {
+				ties.push( [ row.id, key ] );
+			} else if ( 'tie' === verdict ) {
+				stageAsks.ask( row.id, key );
+			} else if ( 'keep' !== verdict ) {
+				cardStageRef.current[ row.id ] = { at: row.updated_at, stageId: row.stage_id };
+			}
+			return 'keep' !== verdict && 'tie' !== verdict;
+		}
+		// Applications with a tie re-read out (app id -> true): only the
+		// stage bar waits for it. It is not a move, so live rows still merge
+		// while it is out (a newer one beats its older stamp), and it goes to
+		// the card and the drawer alike unless a real move of that card is in
+		// flight (the move's answer settles it then).
+		var rereadState = useState( {} );
+		var rereading = rereadState[ 0 ];
+		var setRereading = rereadState[ 1 ];
+		var stageAsksRef = useRef( null );
+		if ( ! stageAsksRef.current ) {
+			stageAsksRef.current = createStageAsks( {
+				busy: function ( id ) { return !! movingRef.current[ id ]; },
+				hold: function ( id, on ) {
+					setRereading( function ( cur ) { var next = Object.assign( {}, cur ); if ( on ) { next[ id ] = true; } else { delete next[ id ]; } return next; } );
+				},
+				apply: function ( app ) {
+					if ( ! movingRef.current[ app.id ] ) {
+						reconcileApp( app, true );
+						pushDrawerStage( app.id, app, undefined, undefined, true );
+					}
+				},
+			} );
+		}
+		var stageAsks = stageAsksRef.current;
+
 		// Patches ONE card's status/stage_id from a fresh server payload —
-		// either this tab's own successful move (onApplied below) or a
-		// conflict's fresh GET (handleMoveConflict) — shared so both merge the
-		// same two fields the same way instead of drifting apart.
-		function reconcileApp( application ) {
-			if ( ! application ) { return; }
+		// this tab's own successful move (onApplied below), a conflict's
+		// fresh GET (handleMoveConflict) or a tie's re-read — when it wins
+		// the card's read (takeCardStage()).
+		function reconcileApp( application, final ) {
+			if ( ! application || ! takeCardStage( application, final ) ) { return; }
 			setApps( function ( cur ) {
 				return ( cur || [] ).map( function ( a ) {
 					return a.id === application.id ? Object.assign( {}, a, { status: application.status, stage_id: application.stage_id } ) : a;
@@ -3436,7 +3682,12 @@
 						reconcile: reconcileApp,
 						isDrawerOpen: function ( id ) { return drawerIdRef.current === id; },
 						setDrawerConflict: setDrawerConflict,
-						requestMove: moveFlow.requestMove,
+						// A "Move anyway" retry is a click, not a drag.
+						requestMove: function ( id ) {
+							dragMoveRef.current[ id ] = false;
+							return moveFlow.requestMove.apply( null, arguments );
+						},
+						fromDrag: !! dragMoveRef.current[ appId ],
 						refresh: load,
 					} );
 					return;
@@ -3499,7 +3750,7 @@
 		// GET may know the app better than this board's local array does,
 		// e.g. reached via a deep link); drag-drop (Column's onMove) never
 		// passes a 3rd arg, so it keeps using this array lookup as before.
-		function requestMove( appId, stageId, drawerPrevStageId, drawerStatus, fallbackStatus ) {
+		function requestMove( appId, stageId, drawerPrevStageId, drawerStatus, fallbackStatus, fromDrag ) {
 			// A drawer move while the previous move of the same app is still in
 			// flight would send the pre-move stage as its precondition and 409
 			// against the user's own first move. The bar is disabled for it
@@ -3524,6 +3775,8 @@
 			if ( undefined !== drawerStatus ) {
 				status = drawerStatus;
 			}
+			// Only a dropped card says "while you were dragging" if it 409s.
+			dragMoveRef.current[ appId ] = !! fromDrag;
 			moveFlow.requestMove( appId, stageId, prevStageId, app && app.candidate_name ? app.candidate_name : undefined, undefined, status );
 		}
 
@@ -3659,10 +3912,15 @@
 
 			// Page 1 renders immediately so the board stays fast; pages 2..N (up
 			// to MAX_LOAD_PAGES) then hydrate sequentially and append.
+			// The cards a page puts on screen are that page's reads.
+			function noteCardStages( items ) {
+				items.forEach( function ( a ) { cardStageRef.current[ a.id ] = { at: a.updated_at, stageId: a.stage_id }; } );
+			}
 			fetchAppsPage( myJobId, 1 )
 				.then( function ( first ) {
 					if ( ! stillCurrent() ) { return; }
 					lastLoadRef.current = Date.now();
+					noteCardStages( first.items );
 					setApps( first.items );
 					ratingHostRef.current.newEpoch();
 					takeLoadedRatings( first.items );
@@ -3693,6 +3951,7 @@
 										return true;
 									} );
 									loaded += fresh.length;
+									noteCardStages( fresh );
 									setApps( function ( cur ) {
 										var seen = {};
 										( cur || [] ).forEach( function ( a ) { seen[ a.id ] = true; } );
@@ -3967,7 +4226,7 @@
 							{ className: 'vakanssi-board' },
 							stages.map( function ( s ) {
 								var isClosed = 'open' !== s.type;
-								var columnProps = { key: s.id, stage: s, apps: appsByStage[ s.id ] || [], ratingOf: ratingHostRef.current.ratingOf, onMove: requestMove, onOpen: openCard, movedId: recentlyMoved ? recentlyMoved.id : 0, collapsed: isClosed && ! showClosed, onExpand: function () { toggleShowClosed( true ); } };
+								var columnProps = { key: s.id, stage: s, apps: appsByStage[ s.id ] || [], ratingOf: ratingHostRef.current.ratingOf, onMove: function ( id, stageId ) { requestMove( id, stageId, undefined, undefined, undefined, true ); }, onOpen: openCard, movedId: recentlyMoved ? recentlyMoved.id : 0, collapsed: isClosed && ! showClosed, onExpand: function () { toggleShowClosed( true ); } };
 								return el( Column, columnProps );
 							} )
 						),
@@ -4021,7 +4280,8 @@
 					// The server-known stage of THIS open app and whether its move
 					// is in flight (see pushDrawerStage / markMoving).
 					knownStage: ( drawerKnownStage && drawerKnownStage.id === drawer.id ) ? drawerKnownStage : null,
-					moveInFlight: !! moving[ drawer.id ],
+					onStageTie: stageAsks.ask,
+					moveInFlight: !! moving[ drawer.id ] || !! rereading[ drawer.id ],
 					// A stale-move conflict banner, but only if it's for THIS open
 					// app (belt-and-suspenders: handleMoveConflict already gates on
 					// isDrawerOpen before setting it, so this should always agree).
@@ -4044,8 +4304,9 @@
 					// Every rating the drawer learns (a save's answer, a 409's
 					// current row, its own GET) reaches the card through
 					// takeRating() with this host. Not marked as a recent local
-					// write: the delta feed already skips this user's own
-					// changes, and a 409 wrote nothing.
+					// write: the delta feed's copy of this user's own rating
+					// goes through takeRating() too, which keeps the newest one,
+					// and a 409 wrote nothing.
 					ratingHost: ratingHostRef.current,
 					// Keep the board card in sync when contact details are edited
 					// in the drawer (name/email drive the card + search).
@@ -4420,6 +4681,7 @@
 						// No client-side board to reload here — the List's rows are
 						// server-rendered HTML, so "resync everything" means the page.
 						refresh: function () { window.location.reload(); },
+						isList: true,
 					} );
 					return;
 				}
