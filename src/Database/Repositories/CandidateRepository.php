@@ -10,6 +10,7 @@ namespace Vakanssi\Database\Repositories;
 use Vakanssi\Database\Repository;
 use Vakanssi\Security\Sanitizer;
 use Vakanssi\Support\EmailIdentity;
+use Vakanssi\Support\Transaction;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -171,13 +172,57 @@ class CandidateRepository extends Repository {
 	/**
 	 * {@inheritDoc}
 	 *
+	 * A write that changes a stored contact column (CONTACT_COLUMNS) also
+	 * raises the candidate's details_version, in the same transaction, whoever writes
+	 * it: the board orders a card's name and email by that counter
+	 * (ApplicationShape `details_key`), so a change it does not see is never
+	 * shown. Callers that already raised it (a details save's precondition)
+	 * raise it once more, which is harmless: it only has to move.
+	 *
 	 * @param int                  $id   Primary key.
 	 * @param array<string, mixed> $data Column => value pairs.
 	 * @return int|false
 	 */
 	public function update( $id, array $data ) {
-		return parent::update( $id, self::fit_columns( $data ) );
+		$data = self::fit_columns( $data );
+		if ( ! array_intersect_key( $data, array_flip( self::CONTACT_COLUMNS ) ) ) {
+			return parent::update( $id, $data );
+		}
+		global $wpdb;
+		$tx  = new Transaction( 'candidate_contact_write' );
+		$was = $wpdb->get_row( $wpdb->prepare( 'SELECT * FROM %i WHERE id = %d FOR UPDATE', $this->full_table(), (int) $id ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; locked read of the row this write changes, so it must be fresh.
+		if ( '' !== (string) $wpdb->last_error ) {
+			// The locked read failed (a lock wait timeout, a deadlock): write
+			// nothing rather than a change the version would not record.
+			$tx->rollback();
+			return false;
+		}
+		// Only a write that changes a stored contact value raises it: every
+		// UPDATE "changes" updated_at, so the affected-row count cannot tell.
+		$moves  = $was && array_diff_assoc( array_map( 'strval', array_intersect_key( $data, array_flip( self::CONTACT_COLUMNS ) ) ), array_map( 'strval', $was ) );
+		$result = parent::update( $id, $data );
+		if ( false === $result ) {
+			// Undo, and hand the caller the write's own error: the rollback's
+			// query resets last_error, and callers read it ("Duplicate entry"
+			// is a lost duplicate-email race, CandidateContactService::write()).
+			$error = $wpdb->last_error;
+			$tx->rollback();
+			$wpdb->last_error = $error; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restores the property the rollback cleared.
+			return false;
+		}
+		if ( $moves ) {
+			$this->bump_details_version( (int) $id );
+		}
+		$tx->commit();
+
+		return $result;
 	}
+
+	/**
+	 * Columns whose write changes what the board, the List and the drawer
+	 * show as a candidate's contact details; see update().
+	 */
+	const CONTACT_COLUMNS = array( 'email', 'email_normalized', 'first_name', 'last_name', 'phone', 'location', 'meta' );
 
 	/**
 	 * {@inheritDoc}

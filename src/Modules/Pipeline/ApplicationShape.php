@@ -89,6 +89,17 @@ final class ApplicationShape {
 			$shaped['has_cv'] = (bool) $row['has_cv'];
 		}
 
+		// The row versions the board orders live changes by: `stage_version`
+		// for the stage and status, `details_key` (application, candidate
+		// details counters, compared in that order) for the name and email.
+		// Present when the query read them.
+		if ( isset( $row['stage_version'] ) ) {
+			$shaped['stage_version'] = (int) $row['stage_version'];
+		}
+		if ( isset( $row['details_version'], $row['candidate_details_version'] ) ) {
+			$shaped['details_key'] = array( (int) $row['details_version'], (int) $row['candidate_details_version'] );
+		}
+
 		if ( array_key_exists( 'is_new', $row ) ) {
 			$shaped['is_new'] = (bool) $row['is_new'];
 		}

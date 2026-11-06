@@ -29,6 +29,12 @@ class Schema {
 	/**
 	 * Schema revision. Bump when table definitions change so the migrator re-runs.
 	 *
+	 * Version 19: `applications` gains `stage_version`, a counter every write of
+	 * `stage_id` or `status` raises by one in the same UPDATE
+	 * ({@see \Vakanssi\Database\Repositories\ApplicationRepository}). The
+	 * board orders stage changes by it: `updated_at` has one-second
+	 * resolution, so two writes in one second could not be told apart.
+	 *
 	 * Versions 18 and 17 changed no table in CORE_TABLES.
 	 *
 	 * v16: `applications` gains `KEY status_created (status,created_at)`.
@@ -46,7 +52,7 @@ class Schema {
 	 * triggers {@see \Vakanssi\Database\Migrator}'s explicit, idempotent
 	 * `ALTER TABLE ... ENGINE=InnoDB` conversion step for upgrades.
 	 */
-	const VERSION = '18';
+	const VERSION = '19';
 
 	/**
 	 * Per-request cache for {@see table_exists()}. Logical name => bool.
@@ -270,6 +276,7 @@ class Schema {
 			retention_until datetime NULL DEFAULT NULL,
 			anonymized_at datetime NULL DEFAULT NULL,
 			details_version bigint(20) unsigned NOT NULL DEFAULT 0,
+			stage_version bigint(20) unsigned NOT NULL DEFAULT 0,
 			created_at datetime NULL DEFAULT NULL,
 			updated_at datetime NULL DEFAULT NULL,
 			PRIMARY KEY  (id),

@@ -131,7 +131,9 @@ abstract class AbstractController {
 	 * A service can put a `self_message` key in the error's data: when the
 	 * attributed person is the user making this request (from another tab,
 	 * window, device or API client), that message replaces the "someone
-	 * else" one. The key is
+	 * else" one. A `named_message` key (a `%s` format) does the same when
+	 * the attributed person is someone else: it names them in place of
+	 * "someone else". Both keys are
 	 * removed either way, so the response keeps its documented shape.
 	 *
 	 * @param \WP_Error                                                       $error         The conflict error to enrich (mutated in place).
@@ -176,8 +178,9 @@ abstract class AbstractController {
 		$data = $error->get_error_data( $code );
 		$data = is_array( $data ) ? $data : array();
 
-		$self_message = isset( $data['self_message'] ) && is_string( $data['self_message'] ) ? $data['self_message'] : '';
-		unset( $data['self_message'] );
+		$self_message  = isset( $data['self_message'] ) && is_string( $data['self_message'] ) ? $data['self_message'] : '';
+		$named_message = isset( $data['named_message'] ) && is_string( $data['named_message'] ) ? $data['named_message'] : '';
+		unset( $data['self_message'], $data['named_message'] );
 		$by_self = $changed_by && get_current_user_id() > 0 && get_current_user_id() === (int) $changed_by['id'];
 
 		// Replace the code's data rather than add_data() on top of it: when a
@@ -190,8 +193,14 @@ abstract class AbstractController {
 		// in its original order, the conflict first, because add() appends:
 		// re-adding only the conflict code would make any other code on the
 		// error the primary one.
-		$messages = ( $by_self && '' !== $self_message ) ? array( $self_message ) : $error->get_error_messages( $code );
-		$others   = array();
+		if ( $by_self && '' !== $self_message ) {
+			$messages = array( $self_message );
+		} elseif ( $changed_by && ! $by_self && '' !== $named_message && '' !== (string) $changed_by['name'] ) {
+			$messages = array( sprintf( $named_message, $changed_by['name'] ) );
+		} else {
+			$messages = $error->get_error_messages( $code );
+		}
+		$others = array();
 		foreach ( $error->get_error_codes() as $other ) {
 			if ( $other !== $code ) {
 				$others[] = array( $other, $error->get_error_messages( $other ), $error->get_all_error_data( $other ) );

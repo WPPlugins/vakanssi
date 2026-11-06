@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.11
+Stable tag: 1.3.12
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -227,6 +227,12 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.12 =
+* Changed: when a teammate rated an application a moment before you, the message now names who rated it.
+* Fixed: Add application keeps everything you typed when one field holds a character that cannot be saved, and a second refused attempt no longer loses the newer values. Values kept for a retry are cleared when you open the form again.
+* Changed: staff whose role lets them change an application but not view it (custom roles only) no longer get its contact details or history back after a change.
+* Developers: applications carry stage_version and details_key, raised by every stage, status or contact change, and REST write answers (and a 409's current) are reduced for a requester who may not view the application.
+
 = 1.3.11 =
 * Fixed: on the careers page, keyboard focus stays on a filter chip when more jobs load, instead of jumping to the top of the page.
 * Changed: Add application refuses a phone number the apply form would refuse instead of rewriting it, and keeps everything you typed when it shows an error. A chosen CV has to be picked again, and the message says so.
@@ -236,15 +242,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: messages that name a teammate, such as a clash or a live update, read as one sentence again, and a field marked with an error keeps its focus ring.
 * Fixed: on sites whose database tables do not support transactions, saving contact details that did not change no longer makes the next save in another tab look like a clash.
 * Developers: vakanssi/jobs/apply_markup keeps the plugin's form when a callback returns an array or an object, the drawer extension filters get the rating currently shown, staff contact-edit errors carry data.field, and a failed save inside another plugin's database transaction is rolled back.
-
-= 1.3.10 =
-* Fixed: board cards and List rows show a rating as soon as it is saved in the drawer, without a reload.
-* Changed: if a teammate rated an application a moment before you, your rating no longer overwrites theirs. The drawer shows their rating and says so.
-* Fixed: removing a careers filter chip with the mouse no longer draws a focus box.
-* Fixed: an error link on the apply form brings the field's label into view, also inside a collapsed section.
-* Changed: the apply form uses less side padding on phones, and the submit button shows a busy cursor while sending.
-* Fixed: on block themes, images, tables, groups, columns and separators in a job description keep to the text width, as on your theme's own posts.
-* Fixed: phone numbers entered by staff follow the apply form's rule, imported numbers are tidied the same way when they fit it, and a refused contact edit no longer makes the next save look like someone else's change.
-* Fixed: settings and the setup wizard name the Job Listings block correctly, and the Job page settings say which options work only on block themes.
-* Developers: a printed filter (markup, email, export) that returns an array now falls back to its default instead of printing "Array". vakanssi/candidate/updated fires after the save is committed, the rating REST route returns updated_at, GET applications/{id} accepts track_view, and notice ids for field names with a hyphen changed.
 

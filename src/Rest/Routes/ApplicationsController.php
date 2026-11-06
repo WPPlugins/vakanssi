@@ -443,7 +443,7 @@ final class ApplicationsController extends AbstractController {
 
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_files, vakanssi_application_meta, vakanssi_applications and vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.id, a.job_id, a.job_title, a.candidate_id, a.stage_id, a.status, a.rating, a.source, a.created_at, a.updated_at, c.first_name, c.last_name, c.email, EXISTS(SELECT 1 FROM %i f WHERE f.application_id = a.id) AS has_cv, (a.status = 'active' AND NOT EXISTS(SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s)) AS is_new, (SELECT COUNT(*) FROM %i a2 WHERE a2.candidate_id = a.candidate_id AND a.candidate_id > 0 AND a2.id <> a.id) AS related_count FROM %i a LEFT JOIN %i c ON a.candidate_id = c.id
+				"SELECT a.id, a.job_id, a.job_title, a.candidate_id, a.stage_id, a.status, a.rating, a.source, a.created_at, a.updated_at, a.stage_version, a.details_version, c.details_version AS candidate_details_version, c.first_name, c.last_name, c.email, EXISTS(SELECT 1 FROM %i f WHERE f.application_id = a.id) AS has_cv, (a.status = 'active' AND NOT EXISTS(SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s)) AS is_new, (SELECT COUNT(*) FROM %i a2 WHERE a2.candidate_id = a.candidate_id AND a.candidate_id > 0 AND a2.id <> a.id) AS related_count FROM %i a LEFT JOIN %i c ON a.candidate_id = c.id
 				WHERE ( %d = 0 OR a.job_id = %d )
 					AND ( %d = 0 OR a.candidate_id = %d )
 					AND ( %d = 0 OR a.stage_id = %d )
@@ -587,6 +587,10 @@ final class ApplicationsController extends AbstractController {
 		// display/attribution, but is NOT the precondition: a DATETIME cannot
 		// tell two edits in the same second apart.
 		$payload['details_version'] = ( new \Vakanssi\Modules\Pipeline\ApplicationDetailsService() )->details_version( (int) $payload['application']['id'] );
+		// The same two counters as the board's `details_key` (ApplicationShape).
+		if ( preg_match( '/^(\d+)\.(\d+)$/', (string) $payload['details_version'], $parts ) ) {
+			$payload['application']['details_key'] = array( (int) $parts[1], (int) $parts[2] );
+		}
 
 		$payload['details_updated_at'] = max(
 			(string) $payload['application']['updated_at'],
@@ -651,8 +655,7 @@ final class ApplicationsController extends AbstractController {
 				// returned for a row that was found), so show() should
 				// succeed — but guard it anyway rather than let a second
 				// failure mask the conflict this request is trying to report.
-				$fresh   = $this->show( $request );
-				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
+				$current = $this->conflict_current( $request );
 
 				// Name who moved it last, not whoever acted on it since. The
 				// service returns a bare conflict (the REST layer owns the
@@ -666,7 +669,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return $this->show( $request );
+		return $this->write_answer( $request, array( $this, 'show' ) );
 	}
 
 	/**
@@ -697,8 +700,7 @@ final class ApplicationsController extends AbstractController {
 				// returned for a row that was found), so show() should
 				// succeed — but guard it anyway rather than let a second
 				// failure mask the conflict this request is trying to report.
-				$fresh   = $this->show( $request );
-				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
+				$current = $this->conflict_current( $request );
 
 				// The precondition covers the candidate record too, which
 				// edits elsewhere change; name whoever changed the details.
@@ -710,7 +712,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return $this->show( $request );
+		return $this->write_answer( $request, array( $this, 'show' ) );
 	}
 
 	/**
@@ -730,7 +732,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'timeline' => $this->build_timeline( $id ) ), 200 );
+		return $this->write_answer( $request, array( $this, 'timeline_answer' ) );
 	}
 
 	/**
@@ -745,7 +747,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'timeline' => $this->build_timeline( absint( $request['id'] ) ) ), 200 );
+		return $this->write_answer( $request, array( $this, 'timeline_answer' ) );
 	}
 
 	/**
@@ -767,8 +769,7 @@ final class ApplicationsController extends AbstractController {
 				// Same guard as the move/details conflict paths: the row exists
 				// (a conflict is only returned for a found row), but don't let a
 				// second failure mask the conflict being reported.
-				$fresh   = $this->show( $request );
-				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
+				$current = $this->conflict_current( $request );
 
 				return $this->conflict_response( $result, $current, 'application', $application_id, array( 'rating_set' ) );
 			}
@@ -782,12 +783,12 @@ final class ApplicationsController extends AbstractController {
 		// rating back on the card.
 		$row = ( new ApplicationRepository() )->find( $application_id );
 
-		return new \WP_REST_Response(
+		return $this->write_answer(
+			$request,
 			array(
 				'rating'     => (int) $result,
 				'updated_at' => ( $row && isset( $row['updated_at'] ) ) ? (string) $row['updated_at'] : null,
-			),
-			200
+			)
 		);
 	}
 
@@ -805,8 +806,7 @@ final class ApplicationsController extends AbstractController {
 				// Same shape as the move/details/rating conflict paths, so the
 				// drawer parses one 409 contract regardless of which write lost.
 				// A move to a won or lost stage changes the status as well.
-				$fresh   = $this->show( $request );
-				$current = is_wp_error( $fresh ) ? null : $fresh->get_data();
+				$current = $this->conflict_current( $request );
 
 				return $this->conflict_response( $result, $current, 'application', $id, array( 'status_set', 'stage_changed' ) );
 			}
@@ -814,7 +814,17 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'status' => (string) $result ), 200 );
+		// The row's stage version after this write, so the board records it
+		// (live updates order stage and status changes by it).
+		$row = ( new ApplicationRepository() )->find( $id );
+
+		return $this->write_answer(
+			$request,
+			array(
+				'status'        => (string) $result,
+				'stage_version' => ( $row && isset( $row['stage_version'] ) ) ? (int) $row['stage_version'] : null,
+			)
+		);
 	}
 
 	/**
@@ -840,7 +850,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'files' => $this->shape_files( $id ) ), 201 );
+		return $this->write_answer( $request, array( $this, 'files_answer' ), 201 );
 	}
 
 	/**
@@ -858,7 +868,7 @@ final class ApplicationsController extends AbstractController {
 			return $result;
 		}
 
-		return new \WP_REST_Response( array( 'files' => $this->shape_files( $id ) ), 200 );
+		return $this->write_answer( $request, array( $this, 'files_answer' ) );
 	}
 
 	/**
@@ -1221,6 +1231,114 @@ final class ApplicationsController extends AbstractController {
 	 */
 	private function format_utc( $mysql_utc ) {
 		return wp_date( vakanssi_datetime_format(), strtotime( $mysql_utc . ' UTC' ) );
+	}
+
+	/**
+	 * The fresh application a 409 carries as `current`: the full drawer
+	 * payload for a requester who may view that application, otherwise only
+	 * what the board needs to settle (settle_answer()).
+	 *
+	 * @param \WP_REST_Request $request Request (its `id` is the application).
+	 * @return array<string, mixed>|null
+	 */
+	private function conflict_current( \WP_REST_Request $request ) {
+		if ( ! $this->may_view( $request ) ) {
+			return $this->settle_answer( absint( $request['id'] ) );
+		}
+		$fresh = $this->show( $request );
+
+		return is_wp_error( $fresh ) ? null : $fresh->get_data();
+	}
+
+	/**
+	 * The one answer every application write route gives: `$full()` (the
+	 * full drawer payload, a timeline, the file list) only to a requester who
+	 * may view that application, the drawer GET's own gate. A role that may
+	 * rate, move or edit an application but not view it gets settle_answer(),
+	 * never contact details, files or history a GET of the same application
+	 * refuses it. StageVersion1312Test enumerates the routes.
+	 *
+	 * @param \WP_REST_Request $request Request (its `id` is the application).
+	 * @param callable|array   $full    The full answer, or a callable that builds it from the request.
+	 * @param int              $status  HTTP status for an array answer.
+	 * @return \WP_REST_Response|\WP_Error
+	 */
+	private function write_answer( \WP_REST_Request $request, $full, $status = 200 ) {
+		if ( ! $this->may_view( $request ) ) {
+			return new \WP_REST_Response( $this->settle_answer( absint( $request['id'] ) ), $status );
+		}
+		$data = is_callable( $full ) ? call_user_func( $full, $request ) : $full;
+		if ( $data instanceof \WP_REST_Response || is_wp_error( $data ) ) {
+			return $data;
+		}
+
+		return new \WP_REST_Response( $data, $status );
+	}
+
+	/**
+	 * The application's timeline, as the email routes answer it.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return array<string, mixed>
+	 */
+	private function timeline_answer( \WP_REST_Request $request ) {
+		return array( 'timeline' => $this->build_timeline( absint( $request['id'] ) ) );
+	}
+
+	/**
+	 * The application's file list, as the file routes answer it.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return array<string, mixed>
+	 */
+	private function files_answer( \WP_REST_Request $request ) {
+		return array( 'files' => $this->shape_files( absint( $request['id'] ) ) );
+	}
+
+	/**
+	 * Whether the requester may view the application the request names.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return bool
+	 */
+	private function may_view( \WP_REST_Request $request ) {
+		return (bool) $this->service( 'authz' )->can( get_current_user_id(), 'view_applications', absint( $request['id'] ) );
+	}
+
+	/**
+	 * What the board and the List need to settle an application after a
+	 * write, and nothing more: its stage, status, rating and row versions,
+	 * under `application` and repeated at the top level where the rating and
+	 * status answers keep them. No name, email, phone, files or history.
+	 *
+	 * @param int $id Application id.
+	 * @return array<string, mixed>
+	 */
+	private function settle_answer( $id ) {
+		$row = ( new ApplicationRepository() )->find( (int) $id );
+		if ( ! $row ) {
+			return array();
+		}
+		$application = array(
+			'id'            => (int) $row['id'],
+			'stage_id'      => (int) $row['stage_id'],
+			'status'        => (string) $row['status'],
+			'rating'        => (int) $row['rating'],
+			'stage_version' => isset( $row['stage_version'] ) ? (int) $row['stage_version'] : 0,
+			'updated_at'    => isset( $row['updated_at'] ) ? (string) $row['updated_at'] : null,
+		);
+		$token       = ( new \Vakanssi\Modules\Pipeline\ApplicationDetailsService() )->details_version( (int) $id );
+		if ( preg_match( '/^(\d+)\.(\d+)$/', (string) $token, $parts ) ) {
+			$application['details_key'] = array( (int) $parts[1], (int) $parts[2] );
+		}
+
+		return array(
+			'application'   => $application,
+			'rating'        => $application['rating'],
+			'status'        => $application['status'],
+			'stage_version' => $application['stage_version'],
+			'updated_at'    => $application['updated_at'],
+		);
 	}
 
 	/**

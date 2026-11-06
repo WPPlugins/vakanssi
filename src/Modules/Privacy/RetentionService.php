@@ -416,7 +416,7 @@ class RetentionService {
 			// a check.
 			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_candidates and vakanssi_applications (candidates written, applications checked in the same statement); no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
 				$wpdb->prepare(
-					"UPDATE %i SET first_name = '', last_name = '', email = '', email_normalized = NULL, phone = '', location = '', updated_at = %s WHERE id = %d AND NOT EXISTS ( SELECT 1 FROM %i WHERE candidate_id = %d AND anonymized_at IS NULL )",
+					"UPDATE %i SET first_name = '', last_name = '', email = '', email_normalized = NULL, phone = '', location = '', details_version = details_version + 1, updated_at = %s WHERE id = %d AND ( first_name <> '' OR last_name <> '' OR email <> '' OR email_normalized IS NOT NULL OR phone <> '' OR location <> '' ) AND NOT EXISTS ( SELECT 1 FROM %i WHERE candidate_id = %d AND anonymized_at IS NULL )",
 					array( $candidates, $now, $candidate_id, $apps, $candidate_id )
 				)
 			);

@@ -37,6 +37,14 @@ class Migrator {
 	const TABLES_OPTION = 'schema_tables';
 
 	/**
+	 * Columns added after their table existed that writers depend on, by
+	 * logical table name. migrate() persists the version only when each exists.
+	 */
+	const REQUIRED_COLUMNS = array(
+		'applications' => array( 'stage_version' ),
+	);
+
+	/**
 	 * The table set this copy of the plugin creates, as a stable string.
 	 *
 	 * @return string Sorted, comma-separated logical table names.
@@ -114,9 +122,9 @@ class Migrator {
 		// succeed, so holding the version back there would retry a no-hope
 		// migration on every admin_init forever — worse than the current
 		// best-effort behaviour. See innodb_available().
-		if ( ! $this->all_tables_exist() || ! $this->unique_indexes_exist() || ( ! $this->all_tables_innodb() && $this->innodb_available() ) ) {
+		if ( ! $this->all_tables_exist() || ! $this->unique_indexes_exist() || ! $this->required_columns_exist() || ( ! $this->all_tables_innodb() && $this->innodb_available() ) ) {
 			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- deliberate fault-isolation logging; no dedicated logger exists for boot-time failures.
-			error_log( sprintf( 'vakanssi: schema migration to v%s incomplete: not all tables/indexes exist, or an InnoDB-capable host has not finished converting every table; version left at %s so the next maybe_upgrade() retries.', Schema::VERSION, false === $installed ? '(none)' : (string) $installed ) );
+			error_log( sprintf( 'vakanssi: schema migration to v%s incomplete: not all tables/indexes/required columns exist, or an InnoDB-capable host has not finished converting every table; version left at %s so the next maybe_upgrade() retries.', Schema::VERSION, false === $installed ? '(none)' : (string) $installed ) );
 			return false;
 		}
 
@@ -470,6 +478,33 @@ class Migrator {
 		);
 
 		return $indexes;
+	}
+
+	/**
+	 * Whether every column in {@see self::REQUIRED_COLUMNS} exists. dbDelta()
+	 * can fail to add a column as silently as a table or an index, and the
+	 * writers that raise those columns name them in their UPDATE, so the
+	 * version is persisted only once they are there (the migration is retried
+	 * on the next request until then). Callers must ensure the tables exist
+	 * first (all_tables_exist()).
+	 *
+	 * @return bool
+	 */
+	public function required_columns_exist() {
+		global $wpdb;
+
+		foreach ( self::REQUIRED_COLUMNS as $table_name => $columns ) {
+			foreach ( $columns as $column ) {
+				$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- schema check (SHOW COLUMNS) of a custom table for the migration gate; no WordPress API reports a table's columns, and the check must read the live schema.
+					$wpdb->prepare( 'SHOW COLUMNS FROM %i LIKE %s', vakanssi_table( $table_name ), $column )
+				);
+				if ( null === $row ) {
+					return false;
+				}
+			}
+		}
+
+		return true;
 	}
 
 	/**

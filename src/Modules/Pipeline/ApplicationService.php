@@ -410,10 +410,14 @@ class ApplicationService {
 				'vakanssi_conflict',
 				__( 'Someone else rated this application. It is shown with the current rating.', 'vakanssi' ),
 				array(
-					'status'       => 409,
+					'status'        => 409,
 					// Used when the newer rating is this same user's, from
 					// another tab, window or device (AbstractController::conflict_response()).
-					'self_message' => __( 'You already rated this application somewhere else (another tab, window or device). It is shown with the current rating.', 'vakanssi' ),
+					'self_message'  => __( 'You already rated this application somewhere else (another tab, window or device). It is shown with the current rating.', 'vakanssi' ),
+					// Used when the newer rating is a teammate's the requester
+					// may see (AbstractController::conflict_response()).
+					/* translators: %s: name of the teammate who rated the application. */
+					'named_message' => __( '%s rated this application. It is shown with the current rating.', 'vakanssi' ),
 				)
 			);
 

@@ -7,6 +7,8 @@
 
 namespace Vakanssi\Database\Repositories;
 
+use Vakanssi\Support\Transaction;
+
 use Vakanssi\Database\Repository;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -38,6 +40,42 @@ class ApplicationRepository extends Repository {
 	 * {@see \Vakanssi\Modules\Intake\CaptureService::capture()} passes.
 	 */
 	const INTAKE_INSERT_COLUMNS = array( 'job_id', 'job_title', 'candidate_id', 'stage_id', 'status', 'source', 'payload', 'consent_given', 'consent_basis', 'consent_at', 'retention_until' );
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * A write of `stage_id` or `status` also raises `stage_version` by one, in
+	 * the same transaction (the other writers of those columns here,
+	 * move_stage(), claim_status() and update_status_for_stage(), do it in the
+	 * same statement). The board
+	 * orders stage changes by that counter, so it must move on every such
+	 * write and never go down; it is not in formats(), so no caller can set it.
+	 *
+	 * @param int                  $id   Primary key.
+	 * @param array<string, mixed> $data Column => value pairs.
+	 * @return int|false
+	 */
+	public function update( $id, array $data ) {
+		if ( ! array_key_exists( 'stage_id', $data ) && ! array_key_exists( 'status', $data ) ) {
+			return parent::update( $id, $data );
+		}
+
+		global $wpdb;
+
+		// Both statements in one transaction, so no other reader sees the new
+		// stage with the old version (InnoDB keeps the first UPDATE invisible
+		// to them, and the row locked, until the commit).
+		$tx     = new Transaction( 'application_stage_write' );
+		$result = parent::update( $id, $data );
+		if ( false !== $result ) {
+			$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+				$wpdb->prepare( 'UPDATE %i SET stage_version = stage_version + 1 WHERE id = %d', array( $this->full_table(), (int) $id ) )
+			);
+		}
+		$tx->commit();
+
+		return $result;
+	}
 
 	/**
 	 * {@inheritDoc}
@@ -156,7 +194,7 @@ class ApplicationRepository extends Repository {
 		$table = $this->full_table();
 
 		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-			$wpdb->prepare( 'UPDATE %i SET status = %s, updated_at = %s WHERE stage_id = %d AND status = %s', array( $table, (string) $to_status, current_time( 'mysql', true ), (int) $stage_id, (string) $from_status ) )
+			$wpdb->prepare( 'UPDATE %i SET status = %s, stage_version = stage_version + 1, updated_at = %s WHERE stage_id = %d AND status = %s', array( $table, (string) $to_status, current_time( 'mysql', true ), (int) $stage_id, (string) $from_status ) )
 		);
 	}
 
@@ -512,7 +550,7 @@ class ApplicationRepository extends Repository {
 		$table = $this->full_table();
 
 		$affected = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-			$wpdb->prepare( 'UPDATE %i SET stage_id = %d, status = %s, updated_at = %s WHERE id = %d AND stage_id = %d AND status = %s', array( $table, (int) $to_stage_id, (string) $status, current_time( 'mysql', true ), (int) $id, (int) $expected_from_stage_id, (string) $expected_status ) )
+			$wpdb->prepare( 'UPDATE %i SET stage_id = %d, status = %s, stage_version = stage_version + 1, updated_at = %s WHERE id = %d AND stage_id = %d AND status = %s', array( $table, (int) $to_stage_id, (string) $status, current_time( 'mysql', true ), (int) $id, (int) $expected_from_stage_id, (string) $expected_status ) )
 		);
 
 		return (int) $affected;
@@ -603,7 +641,7 @@ class ApplicationRepository extends Repository {
 		$table = $this->full_table();
 
 		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
-			$wpdb->prepare( 'UPDATE %i SET status = %s, updated_at = %s WHERE id = %d AND stage_id = %d AND status = %s', array( $table, (string) $status, current_time( 'mysql', true ), (int) $id, (int) $expected_stage, (string) $expected_status ) )
+			$wpdb->prepare( 'UPDATE %i SET status = %s, stage_version = stage_version + 1, updated_at = %s WHERE id = %d AND stage_id = %d AND status = %s', array( $table, (string) $status, current_time( 'mysql', true ), (int) $id, (int) $expected_stage, (string) $expected_status ) )
 		);
 	}
 
@@ -665,6 +703,25 @@ class ApplicationRepository extends Repository {
 
 		return (int) $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
 			$wpdb->prepare( 'UPDATE %i SET rating = %d, updated_at = %s WHERE id = %d AND rating = %d', array( $table, (int) $rating, current_time( 'mysql', true ), (int) $id, (int) $expected ) )
+		);
+	}
+
+	/**
+	 * Bump the details version of every application of one candidate, and
+	 * touch their change time. A candidate merge calls this for the loser's
+	 * applications before pointing them at the survivor: their name and email
+	 * then come from a candidate whose own counter may be lower, and the board
+	 * orders those fields by the pair (ApplicationShape `details_key`), which
+	 * must never go down.
+	 *
+	 * @param int $candidate_id Candidate whose applications changed.
+	 * @return void
+	 */
+	public function bump_details_version_for_candidate( $candidate_id ) {
+		global $wpdb;
+
+		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+			$wpdb->prepare( 'UPDATE %i SET details_version = details_version + 1, updated_at = %s WHERE candidate_id = %d', array( $this->full_table(), current_time( 'mysql', true ), (int) $candidate_id ) )
 		);
 	}
 
