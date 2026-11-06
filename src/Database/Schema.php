@@ -29,6 +29,11 @@ class Schema {
 	/**
 	 * Schema revision. Bump when table definitions change so the migrator re-runs.
 	 *
+	 * Version 20: `candidates` gains `KEY updated_at (updated_at)`. The
+	 * board's live updates also select the applications of candidates
+	 * changed since the last sync, since a contact-only write changes no
+	 * application row.
+	 *
 	 * Version 19: `applications` gains `stage_version`, a counter every write of
 	 * `stage_id` or `status` raises by one in the same UPDATE
 	 * ({@see \Vakanssi\Database\Repositories\ApplicationRepository}). The
@@ -52,7 +57,7 @@ class Schema {
 	 * triggers {@see \Vakanssi\Database\Migrator}'s explicit, idempotent
 	 * `ALTER TABLE ... ENGINE=InnoDB` conversion step for upgrades.
 	 */
-	const VERSION = '19';
+	const VERSION = '20';
 
 	/**
 	 * Per-request cache for {@see table_exists()}. Logical name => bool.
@@ -254,7 +259,8 @@ class Schema {
 			updated_at datetime NULL DEFAULT NULL,
 			PRIMARY KEY  (id),
 			UNIQUE KEY email_normalized (email_normalized),
-			KEY created_at (created_at)
+			KEY created_at (created_at),
+			KEY updated_at (updated_at)
 		) ENGINE=InnoDB {$charset_collate};";
 
 		// Applications — the high-velocity entity. Indexed for inbox/pipeline queries.

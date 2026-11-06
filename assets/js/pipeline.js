@@ -520,6 +520,7 @@
 						setConflict( {
 							name: ( err.conflict.changedBy && err.conflict.changedBy.name ) || null,
 							bySelf: !! err.conflict.bySelf,
+							cause: ( err.data && err.data.cause ) || null,
 							current: err.conflict.current,
 						} );
 						return;
@@ -565,7 +566,7 @@
 							onClick: function () { props.onDiscardConflict( conflict.current ); },
 						},
 					],
-				}, detailsConflictMessage( conflict.name, conflict.bySelf ) )
+				}, detailsConflictMessage( conflict.name, conflict.bySelf, conflict.cause ) )
 				: null,
 			// Two-up field grid (name/contact pairs) that collapses to one column
 			// on narrow screens; Source spans the full width as the odd field.
@@ -1782,6 +1783,11 @@
 										takeRating( props.ratingHost, props.id, { source: 'row', rating: current.application.rating, at: current.application.updated_at } );
 									}
 									setData( current );
+									// The card or row shows the same teammate's
+									// values, by the host's version rules.
+									if ( props.onEdited ) {
+										props.onEdited( current );
+									}
 								} else {
 									load();
 								}
@@ -3347,11 +3353,19 @@
 	 * When the newer edit was this same user's, from another tab, window or device
 	 * (`bySelf`, see api.js's decorate()), it says so instead of naming them.
 	 *
+	 * When the change was the candidate's own reapplication (`cause`
+	 * `reapplied` in the 409's data, AbstractController::conflict_response()),
+	 * it says so: no one is named then.
+	 *
 	 * @param {?string} name     Attributed teammate's display name, or null.
 	 * @param {boolean} [bySelf] True when the attributed person is this user.
+	 * @param {?string} [cause]  The 409's `cause`, if any.
 	 * @return {Array} sprintfBdi()-shaped node array — valid `el()` children.
 	 */
-	function detailsConflictMessage( name, bySelf ) {
+	function detailsConflictMessage( name, bySelf, cause ) {
+		if ( 'reapplied' === cause ) {
+			return [ __( 'The candidate changed these details when they applied again. Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
+		}
 		if ( bySelf ) {
 			return [ __( 'You already changed these details somewhere else (another tab, window or device). Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
 		}
@@ -3362,7 +3376,7 @@
 				[ name ],
 				[ true ]
 			)
-			: [ __( 'These details were updated by a teammate while you were editing. Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
+			: [ __( 'These details were changed while you were editing. Nothing was saved yet; your edits are still in the form.', 'vakanssi' ) ];
 	}
 
 	/**
@@ -4358,26 +4372,18 @@
 					// and a 409 wrote nothing.
 					ratingHost: ratingHostRef.current,
 					// Keep the board card in sync when contact details are edited
-					// in the drawer (name/email drive the card + search).
+					// in the drawer, or a details 409's row is adopted (name/email
+					// drive the card + search).
 					onEdited: function ( payload ) {
 						if ( ! payload || ! payload.application ) {
 							return;
 						}
 						markDirty();
-						// A newer name already on the card (a teammate's) stays.
-						if ( ! takeCardDetails( payload.application ) ) {
-							return;
-						}
-						setApps( function ( cur ) {
-							return ( cur || [] ).map( function ( a ) {
-								return a.id === payload.application.id
-									? Object.assign( {}, a, {
-										candidate_name: payload.application.candidate_name,
-										email: payload.application.email,
-									} )
-									: a;
-							} );
-						} );
+						// The card's stage, name and email, each only when newer
+						// than what the card has (a teammate's newer one stays):
+						// a save's answer, or the row a details 409 carried when
+						// "Discard mine and load theirs" adopts it.
+						reconcileApp( payload.application );
 					},
 				} )
 				: null,
@@ -4960,7 +4966,9 @@
 						if ( ! payload || ! payload.application ) {
 							return;
 						}
-						// A newer name already on the row (a teammate's) stays.
+						// A newer stage or name already on the row (a
+						// teammate's) stays; see the Board's onEdited.
+						listTakeStage( payload.application, stages );
 						listTakeDetails( payload.application );
 						// The open drawer's name feeds the stage-move prompt and
 						// its "Try again"; after a rename they must use the new

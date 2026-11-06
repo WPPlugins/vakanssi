@@ -41,6 +41,55 @@ class ActivityRepository extends Repository {
 	}
 
 	/**
+	 * Staff edits of a candidate's contact details, by action and the
+	 * entity they are logged on.
+	 */
+	const DETAILS_EDITS = array(
+		'details_updated'  => 'application',
+		'profile_updated'  => 'candidate',
+		'candidate_merged' => 'candidate',
+	);
+
+	/**
+	 * {@inheritDoc}
+	 *
+	 * A staff edit of a candidate's details (DETAILS_EDITS) also records,
+	 * as `changes.candidate_version`, the candidate's details version it
+	 * left. Other writers (a reapplication, an import, a re-add of a known
+	 * person without an application, the retention purge) raise that
+	 * version and log no such row, so a conflict names this row's author only while the
+	 * version is still this one (AbstractController::conflict_response()).
+	 * Stamped here, where every such row is written, not by each writer.
+	 *
+	 * @param array<string, mixed> $data Column => value pairs.
+	 * @return int
+	 */
+	public function insert( array $data ) {
+		$action = isset( $data['action'] ) ? (string) $data['action'] : '';
+		$logged = isset( self::DETAILS_EDITS[ $action ] ) ? self::DETAILS_EDITS[ $action ] : '';
+		if ( '' !== $logged && isset( $data['entity_type'] ) && $logged === $data['entity_type'] ) {
+			$candidate = (int) $data['entity_id'];
+			if ( 'application' === $logged ) {
+				$application = ( new ApplicationRepository() )->find( $candidate );
+				$candidate   = $application ? (int) $application['candidate_id'] : 0;
+			}
+			$row = $candidate > 0 ? ( new CandidateRepository() )->find( $candidate ) : null;
+			// A `changes` value the audit-row filter turned into something
+			// that is not JSON (a plain-text redaction) is stored as it is. A
+			// JSON object or array gets the stamp; an array is then stored as
+			// an object.
+			$raw     = isset( $data['changes'] ) ? (string) $data['changes'] : '';
+			$changes = '' === $raw ? array() : json_decode( $raw, true );
+			if ( $row && is_array( $changes ) ) {
+				$changes['candidate_version'] = (int) $row['details_version'];
+				$data['changes']              = wp_json_encode( $changes );
+			}
+		}
+
+		return parent::insert( $data );
+	}
+
+	/**
 	 * Fetch the most recent activity rows for one entity (newest first).
 	 *
 	 * @param string $entity_type Entity type, e.g. `application`.

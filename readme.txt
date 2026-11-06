@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruiting, hiring, careers
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.12
+Stable tag: 1.3.13
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -227,19 +227,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.13 =
+* Fixed: when a candidate applies to another job with changed contact details while you are editing them, the clash message now says the candidate changed them, instead of blaming you or a teammate. A clash nobody can be named for no longer says a teammate caused it.
+* Fixed: "Discard mine and load theirs" now also updates the board card and the List row, not only the drawer.
+* Fixed: in Hebrew, a clash message that names a teammate keeps the name and the sentence in the right order.
+* Changed: staff whose role lets them add notes or change interviews but not view the application (custom roles only) no longer get teammates' notes, interview details or names back.
+* Developers: every write route answers a requester who may not view the application with the reduced shape, audit rows carry candidate_version, and schema 20 adds an index on candidates.updated_at.
+
 = 1.3.12 =
 * Changed: when a teammate rated an application a moment before you, the message now names who rated it.
 * Fixed: Add application keeps everything you typed when one field holds a character that cannot be saved, and a second refused attempt no longer loses the newer values. Values kept for a retry are cleared when you open the form again.
 * Changed: staff whose role lets them change an application but not view it (custom roles only) no longer get its contact details or history back after a change.
 * Developers: applications carry stage_version and details_key, raised by every stage, status or contact change, and REST write answers (and a 409's current) are reduced for a requester who may not view the application.
-
-= 1.3.11 =
-* Fixed: on the careers page, keyboard focus stays on a filter chip when more jobs load, instead of jumping to the top of the page.
-* Changed: Add application refuses a phone number the apply form would refuse instead of rewriting it, and keeps everything you typed when it shows an error. A chosen CV has to be picked again, and the message says so.
-* Fixed: on staff forms, an error about one field marks that field, including a refused CV, and a marked field still shows the focus ring.
-* Changed: a save that clashes with your own change in another tab, window or device now says so instead of blaming someone else, and a clash over a move or contact details names the person whose change caused it.
-* Fixed: the drawer and the board card agree on an application's stage after quick moves, and a move made from the drawer no longer says "while you were dragging".
-* Fixed: messages that name a teammate, such as a clash or a live update, read as one sentence again, and a field marked with an error keeps its focus ring.
-* Fixed: on sites whose database tables do not support transactions, saving contact details that did not change no longer makes the next save in another tab look like a clash.
-* Developers: vakanssi/jobs/apply_markup keeps the plugin's form when a callback returns an array or an object, the drawer extension filters get the rating currently shown, staff contact-edit errors carry data.field, and a failed save inside another plugin's database transaction is rolled back.
 

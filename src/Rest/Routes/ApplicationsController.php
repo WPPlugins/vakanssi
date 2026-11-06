@@ -1256,7 +1256,9 @@ final class ApplicationsController extends AbstractController {
 	 * may view that application, the drawer GET's own gate. A role that may
 	 * rate, move or edit an application but not view it gets settle_answer(),
 	 * never contact details, files or history a GET of the same application
-	 * refuses it. StageVersion1312Test enumerates the routes.
+	 * refuses it. AbstractController::write_answer_rule() enforces the same
+	 * rule on every write route; answering early here also keeps show() (and
+	 * its payload filter) from running for such a requester.
 	 *
 	 * @param \WP_REST_Request $request Request (its `id` is the application).
 	 * @param callable|array   $full    The full answer, or a callable that builds it from the request.
@@ -1302,43 +1304,7 @@ final class ApplicationsController extends AbstractController {
 	 * @return bool
 	 */
 	private function may_view( \WP_REST_Request $request ) {
-		return (bool) $this->service( 'authz' )->can( get_current_user_id(), 'view_applications', absint( $request['id'] ) );
-	}
-
-	/**
-	 * What the board and the List need to settle an application after a
-	 * write, and nothing more: its stage, status, rating and row versions,
-	 * under `application` and repeated at the top level where the rating and
-	 * status answers keep them. No name, email, phone, files or history.
-	 *
-	 * @param int $id Application id.
-	 * @return array<string, mixed>
-	 */
-	private function settle_answer( $id ) {
-		$row = ( new ApplicationRepository() )->find( (int) $id );
-		if ( ! $row ) {
-			return array();
-		}
-		$application = array(
-			'id'            => (int) $row['id'],
-			'stage_id'      => (int) $row['stage_id'],
-			'status'        => (string) $row['status'],
-			'rating'        => (int) $row['rating'],
-			'stage_version' => isset( $row['stage_version'] ) ? (int) $row['stage_version'] : 0,
-			'updated_at'    => isset( $row['updated_at'] ) ? (string) $row['updated_at'] : null,
-		);
-		$token       = ( new \Vakanssi\Modules\Pipeline\ApplicationDetailsService() )->details_version( (int) $id );
-		if ( preg_match( '/^(\d+)\.(\d+)$/', (string) $token, $parts ) ) {
-			$application['details_key'] = array( (int) $parts[1], (int) $parts[2] );
-		}
-
-		return array(
-			'application'   => $application,
-			'rating'        => $application['rating'],
-			'status'        => $application['status'],
-			'stage_version' => $application['stage_version'],
-			'updated_at'    => $application['updated_at'],
-		);
+		return $this->may_view_application( absint( $request['id'] ) );
 	}
 
 	/**

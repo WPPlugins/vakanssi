@@ -526,6 +526,22 @@ final class InterviewsController extends AbstractController {
 	}
 
 	/**
+	 * The application an /interviews/{id} write belongs to, so the
+	 * write-answer rule (AbstractController::write_answer_rule()) covers it.
+	 *
+	 * @param \WP_REST_Request $request Request.
+	 * @return int
+	 */
+	protected function application_of( \WP_REST_Request $request ) {
+		if ( 0 !== strpos( (string) $request->get_route(), '/' . self::NAMESPACE . '/interviews/' ) ) {
+			return parent::application_of( $request );
+		}
+		$interview = ( new InterviewRepository() )->find( absint( $request['id'] ) );
+
+		return $interview ? (int) $interview['application_id'] : 0;
+	}
+
+	/**
 	 * Add the invite-delivery summary (Q2) — `invites_sent` / `invites_failed` —
 	 * onto a create/update response payload, from the same {@see InterviewService}
 	 * instance that just ran the send, so the caller can tell "scheduled, all

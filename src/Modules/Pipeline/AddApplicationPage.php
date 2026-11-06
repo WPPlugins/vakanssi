@@ -12,6 +12,7 @@ use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\EmailInput;
+use Vakanssi\Support\FormHandBack;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\UploadedFile;
@@ -246,7 +247,7 @@ final class AddApplicationPage {
 			$controls[ '&#' . $n . ';' ] = chr( $n );
 		}
 		foreach ( array( 'first_name', 'last_name', 'email', 'phone', 'cover_letter', 'source' ) as $key ) {
-			$typed[ $key ] = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? strtr( self::valid_utf8( (string) filter_var( wp_unslash( $_POST[ $key ] ), FILTER_SANITIZE_SPECIAL_CHARS, FILTER_FLAG_ENCODE_LOW ) ), $controls ) : '';
+			$typed[ $key ] = isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? strtr( (string) filter_var( wp_unslash( $_POST[ $key ] ), FILTER_SANITIZE_SPECIAL_CHARS, FILTER_FLAG_ENCODE_LOW ), $controls ) : '';
 		}
 		// The CV's $_FILES leaves, read below the nonce check. The field is
 		// optional: no file chosen, or a field posted as a list (no single
@@ -328,9 +329,10 @@ final class AddApplicationPage {
 	 * The typed values are a real person's name, email and phone, so they
 	 * never go in the URL (browser history, referrers, access logs): they wait
 	 * in this user's transient with a one-shot token, and the redirect
-	 * carries the token, as Add candidate keeps its form. A CV cannot be kept across a
-	 * redirect: the browser sends a file only with the request it was chosen
-	 * for, so the screen says to choose it again.
+	 * carries the token ({@see FormHandBack}, which Add candidate uses too).
+	 * A CV cannot be kept across a redirect: the browser sends a file only
+	 * with the request it was chosen for, so the screen says to choose it
+	 * again.
 	 *
 	 * @param string                $code  A code error_message() knows.
 	 * @param array<string, string> $typed The fields as typed, or none.
@@ -344,8 +346,13 @@ final class AddApplicationPage {
 			'add_error'    => $code,
 		);
 		if ( $typed ) {
-			$args['hp_retry'] = $this->stash_attempt( $typed, self::error_field( $code ), $cv );
-			$args['_wpnonce'] = wp_create_nonce( self::RETRY_NONCE );
+			$args += self::hand_back()->keep(
+				array(
+					'values' => $typed,
+					'field'  => self::error_field( $code ),
+					'cv'     => (bool) $cv,
+				)
+			);
 		}
 
 		wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) );
@@ -385,122 +392,30 @@ final class AddApplicationPage {
 	}
 
 	/**
-	 * A typed value with each invalid UTF-8 sequence replaced by U+FFFD, and
-	 * a valid one unchanged. One bad sequence otherwise made the database
-	 * refuse the whole stash, so every field came back empty.
+	 * The hand-back of this form: one kept submission per user, read once by
+	 * the redirect that names it ({@see FormHandBack}).
 	 *
-	 * @param string $text As posted.
-	 * @return string
+	 * @return FormHandBack
 	 */
-	private static function valid_utf8( $text ) {
-		return htmlspecialchars_decode( htmlspecialchars( (string) $text, ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8' ), ENT_NOQUOTES );
+	private static function hand_back() {
+		return new FormHandBack( 'vakanssi_add_application', self::RETRY_NONCE );
 	}
 
 	/**
-	 * Transient key for this user's refused submission. One per user: a new
-	 * refusal replaces the last, and opening the form without its link
-	 * deletes it. An abandoned one still waits up to 10 minutes, then for
-	 * WordPress's daily expired-transient cleanup, unless the same user opens
-	 * the form again first.
-	 *
-	 * @return string
-	 */
-	private static function stash_key() {
-		return 'vakanssi_add_application_' . get_current_user_id();
-	}
-
-	/**
-	 * Keep a refused submission so the form comes back filled in. Bound to
-	 * this submission's token and this user, so a second failure in another
-	 * tab, or another person on a shared login, never gets these values.
-	 *
-	 * @param array<string, string> $typed The fields as typed.
-	 * @param string                $field The field the error is about, or ''.
-	 * @param bool                  $cv    Whether a CV file was chosen.
-	 * @return string The token, for the redirect.
-	 */
-	private function stash_attempt( array $typed, $field, $cv ) {
-		$token = wp_generate_password( 12, false, false );
-		set_transient(
-			self::stash_key(),
-			array(
-				'token'  => $token,
-				'values' => $typed,
-				'field'  => (string) $field,
-				'cv'     => (bool) $cv,
-			),
-			10 * MINUTE_IN_SECONDS
-		);
-
-		return $token;
-	}
-
-	/**
-	 * Nothing typed: the form as it first opens.
-	 *
-	 * @return array{values: array<string, string>, field: string, cv: bool}
-	 */
-	private static function empty_attempt() {
-		return array(
-			'values' => array(),
-			'field'  => '',
-			'cv'     => false,
-		);
-	}
-
-	/**
-	 * Return and delete this user's kept submission when the redirect names
-	 * it. Read once, so a reload shows an empty form rather than the old
-	 * attempt. Opened without a token (or its nonce), the form deletes it
-	 * unread; a link with another token (an older refusal's redirect landing
-	 * late) leaves it for its own redirect. The redirect carries its own
-	 * nonce, and the token must match the one kept under the current user's
-	 * id, so a link someone else made reaches nothing.
+	 * This user's kept submission when the redirect names it, else the form
+	 * as it first opens ({@see FormHandBack::take()} has the rules).
 	 *
 	 * @param bool $wanted Whether the screen shows an error to hand back for.
 	 * @return array{values: array<string, string>, field: string, cv: bool}
 	 */
 	private function take_attempt( $wanted ) {
-		$stash = get_transient( self::stash_key() );
-		if ( false === $stash ) {
-			return self::empty_attempt();
-		}
-
-		$token = $wanted ? self::retry_token() : '';
-		$kept  = is_array( $stash ) && isset( $stash['token'] ) ? (string) $stash['token'] : '';
-		if ( '' !== $token && '' !== $kept && ! hash_equals( $kept, $token ) ) {
-			return self::empty_attempt(); // Another refusal's link: leave this one for its own.
-		}
-		delete_transient( self::stash_key() );
-		if ( '' === $token || '' === $kept ) {
-			return self::empty_attempt();
-		}
+		$kept = self::hand_back()->take( $wanted );
 
 		return array(
-			'values' => isset( $stash['values'] ) && is_array( $stash['values'] ) ? $stash['values'] : array(),
-			'field'  => isset( $stash['field'] ) ? (string) $stash['field'] : '',
-			'cv'     => ! empty( $stash['cv'] ),
+			'values' => isset( $kept['values'] ) && is_array( $kept['values'] ) ? $kept['values'] : array(),
+			'field'  => isset( $kept['field'] ) ? (string) $kept['field'] : '',
+			'cv'     => ! empty( $kept['cv'] ),
 		);
-	}
-
-	/**
-	 * The token the error redirect carries, or '' without one or its nonce.
-	 *
-	 * @return string
-	 */
-	private static function retry_token() {
-		$retry_nonce = isset( $_GET['_wpnonce'] ) ? sanitize_text_field( wp_unslash( $_GET['_wpnonce'] ) ) : '';
-		$retry_valid = wp_verify_nonce( $retry_nonce, self::RETRY_NONCE );
-		if ( ! $retry_valid ) {
-			return '';
-		}
-
-		// sanitize_text_field() keeps case (sanitize_key() would lowercase a
-		// mixed-case token, which then never matches); the allowlist then
-		// narrows it to the token's own alphabet and length.
-		$raw = isset( $_GET['hp_retry'] ) ? sanitize_text_field( wp_unslash( $_GET['hp_retry'] ) ) : '';
-
-		return substr( (string) preg_replace( '/[^A-Za-z0-9]/', '', $raw ), 0, 12 );
 	}
 
 	/**

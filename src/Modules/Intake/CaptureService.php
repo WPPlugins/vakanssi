@@ -18,6 +18,7 @@ use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\SampleJobs;
 use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Security\Sanitizer;
+use Vakanssi\Support\EmailIdentity;
 use Vakanssi\Support\Iso;
 use Vakanssi\Support\Transaction;
 
@@ -350,7 +351,7 @@ class CaptureService {
 		}
 
 		for ( $attempt = 1; $attempt <= self::PERSIST_ATTEMPTS; $attempt++ ) {
-			$result = $this->persist( $post, $job_id, $data, $stored_cv );
+			$result = $this->persist( $post, $job_id, $data, $stored_cv, $native );
 
 			if ( ! is_wp_error( $result ) || 'vakanssi_persist_retry' !== $result->get_error_code() ) {
 				return $result;
@@ -522,14 +523,18 @@ class CaptureService {
 	 * @param int                       $job_id    Job id.
 	 * @param array<string, mixed>      $data      Sanitised submission data.
 	 * @param array<string, mixed>|null $stored_cv Already-stored CV metadata, or null.
+	 * @param bool                      $native    Whether the candidate applied themselves (see capture()).
 	 * @return int|\WP_Error Application id, or an error.
 	 */
-	private function persist( $post, $job_id, array $data, $stored_cv ) {
+	private function persist( $post, $job_id, array $data, $stored_cv, $native = true ) {
 		// The remaining writes are wrapped in a transaction; on any failure we roll
 		// back AND delete the already-stored CV bytes so nothing is left orphaned.
 		$tx = new Transaction( 'capture' );
 
-		// 2. Deduplicate / create the candidate.
+		// 2. Deduplicate / create the candidate. The details version before
+		// it, so the audit row below can say whether this application changed
+		// a returning candidate's details.
+		$returning    = $this->candidates->find_by_identity( EmailIdentity::normalize( isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '' ) );
 		$candidate_id = $this->candidates->upsert_by_identity(
 			array(
 				'email'      => isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '',
@@ -769,7 +774,17 @@ class CaptureService {
 		$tx->commit();
 
 		// 6. Audit + extension hook (after the commit, so observers see a durable row).
-		$this->audit->log( 'application', $application_id, 'application_created', array( 'job_id' => $job_id ) );
+		// An application that changed a returning candidate's details records
+		// the version it left and whether the candidate applied themselves, so
+		// an Edit details clash it causes is not blamed on the last staff
+		// editor (AbstractController::conflict_response()).
+		$changes = array( 'job_id' => $job_id );
+		$now     = $returning ? $this->candidates->find( $candidate_id ) : null;
+		if ( $now && (int) $now['details_version'] > (int) $returning['details_version'] ) {
+			$changes['candidate_version'] = (int) $now['details_version'];
+			$changes['reapplied']         = (bool) $native;
+		}
+		$this->audit->log( 'application', $application_id, 'application_created', $changes );
 
 		if ( $stored_cv ) {
 			$this->fire_cv_stored( $stored_cv, $application_id );
