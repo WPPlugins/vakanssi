@@ -9,6 +9,7 @@ namespace Vakanssi\Modules\Core;
 
 use Vakanssi\Admin\HiringWorkspace;
 use Vakanssi\Admin\SharedAdminAssets;
+use Vakanssi\Admin\ReviewPrompt;
 use Vakanssi\Admin\StoredSettingNotices;
 use Vakanssi\Core\Container;
 use Vakanssi\Core\LegacyCleanup;
@@ -80,6 +81,10 @@ final class CoreModule extends AbstractModule {
 		// (an anti-spam provider it cannot run, a visibility setting nothing
 		// enforces), so the site's real behaviour is never silent.
 		( new StoredSettingNotices() )->register();
+
+		// Ask a settings manager for a wordpress.org review once the plugin has
+		// done real work here; Vakanssi screens only, and every choice sticks.
+		( new ReviewPrompt() )->register();
 
 		// Land hiring-only staff (a Vakanssi role and nothing more) in Hiring HQ
 		// at login and quiet the generic WordPress dashboard for them, so the

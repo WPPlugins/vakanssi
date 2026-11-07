@@ -186,7 +186,7 @@ class Admin {
 	 *
 	 * @return string Escaped markup for the end of a link's label.
 	 */
-	private static function new_tab_hint() {
+	public static function new_tab_hint() {
 		return sprintf(
 			' <span class="screen-reader-text">%s</span>',
 			esc_html__( '(opens in a new tab)', 'vakanssi' )

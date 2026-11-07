@@ -1,18 +1,20 @@
 === Vakanssi: Careers Page, Hiring & Applicant Tracking ===
 Contributors: vakanssi
-Tags: ats, applicant-tracking, recruiting, hiring, careers
+Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.13
+Stable tag: 1.3.14
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-A full applicant tracking system for WordPress: careers page, pipeline, interviews, hire. Self-hosted, with no per-seat fees.
+A recruitment plugin and applicant tracking system for WordPress: careers page, job listings, pipeline, interviews. Self-hosted, no per-seat fees.
 
 == Description ==
 
-Vakanssi is a complete applicant tracking system (ATS) for WordPress: branded job listings with Google-for-Jobs
+Vakanssi is a recruitment plugin and complete applicant tracking system (ATS) for WordPress. Post your openings on a careers page or job board on your own site and run the whole hiring process there.
+
+It brings branded job listings with Google-for-Jobs
 structured data, a native application form, an applications inbox with a configurable drag-and-drop
 pipeline board, templated emails, and tools for handling candidate data (export, erasure and
 scheduled retention), all on your own server, with no per-seat SaaS fees.
@@ -184,6 +186,14 @@ changed that candidate first, the save is refused and you are shown what changed
 quietly losing one of the two edits. This runs over ordinary REST requests, so it needs nothing
 special on your server and works on any host that runs WordPress normally.
 
+= Can I switch from another job or recruitment plugin? =
+
+Yes. The free Import tool copies jobs and applications from WP Job Openings and Simple Job Board, and jobs from WP Job Manager (its core plugin has no applications). It never changes or deletes the originals, so you can keep the old plugin running until you are happy with the result. You can also import jobs from a CSV file.
+
+= Is Vakanssi a job board plugin? =
+
+It is a job board for your own organisation: your openings on a careers page on your own site, with the applications that come in managed in the same place. It is not a multi-employer board where other companies sign up and post their own jobs.
+
 = Is there a Pro version? =
 
 Yes. Vakanssi Pro is a separate plugin, coming soon, for teams that need more. Everything in this plugin stays free and fully working. Get notified when it launches at https://vakanssi.com/#notify
@@ -227,6 +237,11 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.14 =
+* New: once Vakanssi is in real use (two weeks after install, plus five applications or a first hire), it asks people who manage its settings for a review on WordPress.org, on Vakanssi's own screens only. Choose Leave a review, Maybe later (asks again in 30 days) or Don't ask again; the choice is saved for each person.
+* Fixed: when a candidate sends a new application to the same job with changed contact details while you are editing them, the clash message now says the candidate changed them, as it already did for another job.
+* Developers: a resend to the same job that changed the candidate's details now logs an application_created audit row on the existing application, so that row does not always mean a new application. New user meta vakanssi_review_prompt, removed on uninstall.
+
 = 1.3.13 =
 * Fixed: when a candidate applies to another job with changed contact details while you are editing them, the clash message now says the candidate changed them, instead of blaming you or a teammate. A clash nobody can be named for no longer says a teammate caused it.
 * Fixed: "Discard mine and load theirs" now also updates the board card and the List row, not only the drawer.

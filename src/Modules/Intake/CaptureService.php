@@ -603,6 +603,14 @@ class CaptureService {
 					$this->delete_stored_cv( $stored_cv );
 				}
 
+				// A resend that changed the details logs the same stamped row
+				// as a new application (step 6), so an Edit details clash it
+				// causes says the candidate applied again.
+				$stamp = $this->details_stamp( $returning, $candidate_id, $native );
+				if ( $stamp ) {
+					$this->audit->log( 'application', (int) $existing_application_id, 'application_created', array_merge( array( 'job_id' => $job_id ), $stamp ) );
+				}
+
 				return $existing_application_id;
 			}
 		}
@@ -778,12 +786,7 @@ class CaptureService {
 		// the version it left and whether the candidate applied themselves, so
 		// an Edit details clash it causes is not blamed on the last staff
 		// editor (AbstractController::conflict_response()).
-		$changes = array( 'job_id' => $job_id );
-		$now     = $returning ? $this->candidates->find( $candidate_id ) : null;
-		if ( $now && (int) $now['details_version'] > (int) $returning['details_version'] ) {
-			$changes['candidate_version'] = (int) $now['details_version'];
-			$changes['reapplied']         = (bool) $native;
-		}
+		$changes = array_merge( array( 'job_id' => $job_id ), $this->details_stamp( $returning, $candidate_id, $native ) );
 		$this->audit->log( 'application', $application_id, 'application_created', $changes );
 
 		if ( $stored_cv ) {
@@ -802,6 +805,29 @@ class CaptureService {
 		do_action( 'vakanssi/application/created', $application_id, $candidate_id, $data );
 
 		return $application_id;
+	}
+
+	/**
+	 * The `changes` keys an `application_created` row carries when this
+	 * submission raised a returning candidate's details version: the version
+	 * it left and whether the candidate applied themselves. Empty when it
+	 * changed nothing (AbstractController::details_cause() reads them).
+	 *
+	 * @param array<string, mixed>|null $returning    The candidate as found before the upsert, or null.
+	 * @param int                       $candidate_id Candidate id.
+	 * @param bool                      $native       Whether the candidate applied themselves.
+	 * @return array<string, mixed>
+	 */
+	private function details_stamp( $returning, $candidate_id, $native ) {
+		$now = $returning ? $this->candidates->find( $candidate_id ) : null;
+		if ( ! $now || (int) $now['details_version'] <= (int) $returning['details_version'] ) {
+			return array();
+		}
+
+		return array(
+			'candidate_version' => (int) $now['details_version'],
+			'reapplied'         => (bool) $native,
+		);
 	}
 
 	/**

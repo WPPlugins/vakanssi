@@ -189,6 +189,7 @@ final class Inventory {
 			'vakanssi_import_notice_snoozed_until',
 			'vakanssi_dismissed_setting_notices',
 			'vakanssi_storage_notice_snoozed',
+			'vakanssi_review_prompt',
 		);
 	}
 
