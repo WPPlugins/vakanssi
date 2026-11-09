@@ -286,7 +286,7 @@ class InboxPage {
 	 */
 	public function render() {
 		if ( ! current_user_can( Capabilities::VIEW_APPLICATIONS ) ) {
-			wp_die( esc_html__( 'You do not have permission to view candidates.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to view candidates.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		// Add-application mode: the "Add application" title button switches this
@@ -617,7 +617,7 @@ class InboxPage {
 
 		if ( 0 === strpos( $action, 'move_' ) ) {
 			if ( ! $this->authz->can( $user, 'move_application' ) ) {
-				wp_die( esc_html__( 'You do not have permission to move applications.', 'vakanssi' ) );
+				wp_die( esc_html__( 'You do not have permission to move applications.', 'vakanssi' ), '', array( 'response' => 403 ) );
 			}
 			// Re-check EVERY selected id against the policy (object-level scoping),
 			// not just the blanket capability above.
@@ -633,7 +633,7 @@ class InboxPage {
 
 		if ( 'delete' === $action ) {
 			if ( ! $this->authz->can( $user, 'delete_application' ) ) {
-				wp_die( esc_html__( 'You do not have permission to delete applications.', 'vakanssi' ) );
+				wp_die( esc_html__( 'You do not have permission to delete applications.', 'vakanssi' ), '', array( 'response' => 403 ) );
 			}
 			// `delete()` can now return false while the application is KEPT
 			// (a stored file's bytes could not be removed — see

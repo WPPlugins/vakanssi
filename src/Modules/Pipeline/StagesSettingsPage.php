@@ -330,7 +330,7 @@ final class StagesSettingsPage {
 	 */
 	public function handle_save() {
 		if ( ! current_user_can( Capabilities::MANAGE_PIPELINE ) ) {
-			wp_die( esc_html__( 'You do not have permission to edit the pipeline.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to edit the pipeline.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 		check_admin_referer( self::ACTION );
 

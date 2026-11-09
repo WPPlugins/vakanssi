@@ -19,6 +19,8 @@ body.vakanssi-sheet { margin: 0 auto; max-width: 46em; padding: 2em 1.5em; color
 .vakanssi-sheet-facts dt { flex: 0 0 9em; margin: 0; color: #55736e; color: var(--vakanssi-muted); text-transform: uppercase; font-size: 0.75em; letter-spacing: 0.05em; padding-top: 0.35em; padding-block-start: 0.35em; }
 .vakanssi-sheet-facts dd { margin: 0; }
 .vakanssi-sheet-cover h2 { font-size: 1.1em; margin-bottom: 0.3em; margin-block-end: 0.3em; }
+/* The cover letter keeps its own reading direction (see notes.css). */
+.vakanssi-sheet-cover p { unicode-bidi: plaintext; }
 .vakanssi-sheet-cv { color: #55736e; color: var(--vakanssi-muted); }
 .vakanssi-sheet-foot { margin-top: 2em; margin-block-start: 2em; border-top: 1px solid #d5e5e1; border-top: 1px solid var(--vakanssi-border); color: #55736e; color: var(--vakanssi-muted); font-size: 0.8em; }
 @media print {

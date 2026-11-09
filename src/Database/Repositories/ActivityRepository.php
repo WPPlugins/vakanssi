@@ -77,9 +77,10 @@ class ActivityRepository extends Repository {
 			// A `changes` value the audit-row filter turned into something
 			// that is not JSON (a plain-text redaction) is stored as it is. A
 			// JSON object or array gets the stamp; an array is then stored as
-			// an object.
+			// an object. An integer above PHP_INT_MAX (a filter can add one)
+			// is kept as a string with every digit, not rounded to a float.
 			$raw     = isset( $data['changes'] ) ? (string) $data['changes'] : '';
-			$changes = '' === $raw ? array() : json_decode( $raw, true );
+			$changes = '' === $raw ? array() : json_decode( $raw, true, 512, JSON_BIGINT_AS_STRING );
 			if ( $row && is_array( $changes ) ) {
 				$changes['candidate_version'] = (int) $row['details_version'];
 				$data['changes']              = wp_json_encode( $changes );

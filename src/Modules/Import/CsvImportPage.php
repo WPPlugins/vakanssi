@@ -133,7 +133,7 @@ class CsvImportPage {
 	 */
 	protected function guard() {
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You are not allowed to import jobs.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You are not allowed to import jobs.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 	}
 

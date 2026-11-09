@@ -538,10 +538,7 @@ class WpJobOpeningsSource implements SourceInterface {
 		// Imported PII falls under the retention policy (no-consent window,
 		// measured from the original submission date) so the anonymisation
 		// cron reaches it — a NULL retention_until would exempt it forever.
-		$months = max( 1, (int) apply_filters( 'vakanssi/retention/months', (int) vakanssi_setting( 'retention_months_no_consent', 6 ), false ) );
-		$base   = '' !== $created_at ? strtotime( $created_at . ' UTC' ) : time();
-
-		$application['retention_until'] = gmdate( 'Y-m-d H:i:s', strtotime( "+{$months} months", false !== $base ? $base : time() ) );
+		$application['retention_until'] = AbstractSource::retention_until_from( $created_at );
 
 		/** This filter is documented in {@see \Vakanssi\Modules\Import\Sources\AbstractSource::create_job_from_source()}. */
 		$filtered = apply_filters( 'vakanssi/import/row', $application, self::KEY, 'applications' );
@@ -709,17 +706,18 @@ class WpJobOpeningsSource implements SourceInterface {
 	 * @return string
 	 */
 	private function source_created_at( \WP_Post $post ) {
-		$gmt = (string) $post->post_date_gmt;
-		if ( '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ) {
-			return $gmt;
-		}
+		return AbstractSource::original_created_at( $post );
+	}
 
-		$local = (string) $post->post_date;
-		if ( '' !== $local && '0000-00-00 00:00:00' !== $local ) {
-			return get_gmt_from_date( $local );
-		}
-
-		return '';
+	/**
+	 * See {@see AbstractSource::applications_past_retention()}. WPJO links an
+	 * application to its job by post_parent only.
+	 *
+	 * @param int $after_id Import cursor.
+	 * @return int
+	 */
+	public function applications_past_retention( $after_id = 0 ) {
+		return AbstractSource::count_past_import_retention( $this->applications_post_type(), $this->jobs_post_type(), array(), $after_id );
 	}
 
 	/*

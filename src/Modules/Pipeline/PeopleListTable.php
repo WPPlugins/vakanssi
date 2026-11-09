@@ -335,11 +335,13 @@ final class PeopleListTable extends WP_List_Table {
 	 */
 	public function column_candidate( $item ) {
 		$name = trim( $item['first_name'] . ' ' . $item['last_name'] );
+		// Initials from the stored name, not the placeholder, as everywhere
+		// else (CandidatesListTable::column_candidate()).
+		$mono = Monogram::for_candidate( (int) $item['id'], $name );
 		if ( '' === $name ) {
 			$name = __( '(no name)', 'vakanssi' );
 		}
 
-		$mono      = Monogram::for_candidate( (int) $item['id'], $name );
 		$mono_html = sprintf(
 			'<span class="vakanssi-monogram" aria-hidden="true" style="background:%1$s;color:%2$s;">%3$s</span>',
 			esc_attr( $mono['bg'] ),

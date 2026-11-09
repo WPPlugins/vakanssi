@@ -41,10 +41,14 @@
 	color: var(--vakanssi-muted, #55736e);
 	font-weight: 400;
 }
+/* Written by a person, in any language: `unicode-bidi: plaintext` takes each
+   paragraph's reading direction from its own words, so an English note on a
+   right-to-left admin keeps its full stop at the end (QA 2026-11-08). */
 .vakanssi-notes-note-body {
 	margin-top: 3px;
 	white-space: pre-wrap;
 	font-size: 13px;
+	unicode-bidi: plaintext;
 }
 .vakanssi-notes-empty {
 	color: var(--vakanssi-muted, #55736e);

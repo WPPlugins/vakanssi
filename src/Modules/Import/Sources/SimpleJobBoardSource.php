@@ -487,14 +487,26 @@ class SimpleJobBoardSource extends AbstractSource {
 	}
 
 	/**
+	 * See {@see AbstractSource::applications_past_retention()}, with the
+	 * {@see resolve_job_link()} meta fallback.
+	 *
+	 * @param int $after_id Import cursor.
+	 * @return int
+	 */
+	public function applications_past_retention( $after_id = 0 ) {
+		return self::count_past_import_retention( $this->applications_post_type(), $this->jobs_post_type(), self::JOB_LINK_META_KEYS, $after_id );
+	}
+
+	/**
 	 * Resolve the source job id an application belongs to: `post_parent`
 	 * when set, else the first positive-integer value under a known job-link
 	 * meta key ({@see JOB_LINK_META_KEYS}) — defensive against Simple Job
 	 * Board variants that store the link in meta instead of the parent.
 	 *
-	 * Note: {@see \Vakanssi\Modules\Import\ImportRunner} currently links
-	 * applications via `post_parent` only; this helper documents (and tests)
-	 * the meta fallback for the orchestrator to adopt.
+	 * {@see \Vakanssi\Modules\Import\ImportRunner::run_applications_batch()}
+	 * calls this when `post_parent` is 0, and
+	 * AbstractSource::count_past_import_retention() mirrors the same rule in
+	 * SQL for the Import screen's retention warning.
 	 *
 	 * @param int                  $post_parent Application `post_parent`.
 	 * @param array<string, mixed> $meta        Applicant meta, key => value.

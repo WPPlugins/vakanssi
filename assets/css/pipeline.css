@@ -1216,6 +1216,9 @@
 	color: var(--vakanssi-muted, #55736e);
 }
 
+/* Written by a person, in any language: `unicode-bidi: plaintext` takes each
+   paragraph's reading direction from its own words, so an English note on a
+   right-to-left admin keeps its full stop at the end (QA 2026-11-08). */
 .vakanssi-ov-cover {
 	margin: 0;
 	white-space: pre-wrap;
@@ -1225,6 +1228,7 @@
 	border: 1px solid var(--vakanssi-divider, #e2eeea);
 	border-radius: var(--vakanssi-radius, 6px);
 	padding: 12px 14px;
+	unicode-bidi: plaintext;
 }
 
 .vakanssi-ov-files {

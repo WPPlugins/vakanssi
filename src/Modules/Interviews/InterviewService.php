@@ -775,7 +775,7 @@ final class InterviewService {
 					'status'              => (string) $row['status'],
 					'duration'            => (int) $row['duration'],
 					'updated_at'          => isset( $row['updated_at'] ) ? (string) $row['updated_at'] : null,
-					'when'                => $start ? wp_date( 'M j, Y · g:i a', $start ) : '',
+					'when'                => $start ? wp_date( 'M j, Y · ' . vakanssi_time_format(), $start ) : '',
 					'interviewers'        => $interviewers,
 					// IDs (not just display names) so the drawer's edit form can
 					// pre-check the interviewer boxes.
@@ -946,7 +946,7 @@ final class InterviewService {
 					// Same rule for the body: the candidate's inner HTML is built
 					// first and the staff copy only appends to it.
 					$public_inner = '<p>' . esc_html( $intro ) . '</p>' .
-						'<p><strong>' . esc_html( self::summary( $interview ) ) . '</strong><br>' .
+						'<p><strong>' . self::summary_html( $interview ) . '</strong><br>' .
 						esc_html( $when ) .
 						'<br>' . esc_html( InterviewSettings::mode_label( (string) $interview['mode'] ) ) .
 						( '' !== (string) $interview['location'] ? '<br>' . esc_html( $interview['location'] ) : '' ) .
@@ -1047,7 +1047,7 @@ final class InterviewService {
 				// every invite (send_invites()).
 				$body = $this->wrap_email(
 					'<p>' . esc_html__( 'You are no longer an interviewer for this interview, so it has been canceled for you:', 'vakanssi' ) . '</p>' .
-					'<p><strong>' . esc_html( self::summary( $interview ) ) . '</strong><br>' .
+					'<p><strong>' . self::summary_html( $interview ) . '</strong><br>' .
 					esc_html( self::when_text( $start ) ) .
 					'<br>' . esc_html( InterviewSettings::mode_label( (string) $interview['mode'] ) ) .
 					'</p>' .
@@ -1117,7 +1117,34 @@ final class InterviewService {
 		/* translators: Date and time of an interview in its emails, as a PHP date() format (https://www.php.net/manual/datetime.format.php). Escape a literal letter with a backslash, as "\a\t" is here. The site's timezone is added after it in brackets. */
 		$format = _x( 'l, F j, Y \a\t g:i a', 'interview email date', 'vakanssi' );
 
-		return wp_date( $format, (int) $start ) . ' (' . wp_timezone_string() . ')';
+		// Untranslated, the format's own 'g:i a' would override a site set to
+		// a 24-hour clock in Settings > General, so the site's time format is
+		// used instead. A translation's own format is kept as the translator
+		// wrote it.
+		if ( 'l, F j, Y \a\t g:i a' === $format ) {
+			$format = 'l, F j, Y \a\t ' . vakanssi_time_format();
+		}
+
+		return wp_date( $format, (int) $start ) . self::zone_suffix();
+	}
+
+	/**
+	 * The site's timezone as the interview times print it: " (+02:00)".
+	 *
+	 * The zone sits between two LEFT-TO-RIGHT MARKs (U+200E). Without them a
+	 * numeric offset next to right-to-left text is reordered by the bidi
+	 * algorithm, so a Hebrew email printed "(+00:00)" as "(00:00+)". A mark
+	 * rather than an isolate (U+2066..2069) because every mail client,
+	 * old Outlook included, honours it, and it is invisible in left-to-right
+	 * text, in the HTML part and in the plain-text part alike. Named zones
+	 * ("Asia/Jerusalem") get the same marks and read the same.
+	 *
+	 * Display text only: never put it in a calendar document.
+	 *
+	 * @return string
+	 */
+	public static function zone_suffix() {
+		return ' (' . "\u{200E}" . wp_timezone_string() . "\u{200E}" . ')';
 	}
 
 	/**
@@ -1398,6 +1425,30 @@ final class InterviewService {
 		}
 
 		return '' !== trim( $job ) ? $title . ' · ' . $job : $title;
+	}
+
+	/**
+	 * {@see summary()} as email HTML: escaped, with the job title in its own
+	 * `<span dir="auto">`. A job title ending in punctuation ("Dev (Senior)
+	 * Ltd.") is otherwise reordered next to right-to-left text, so a Hebrew
+	 * email read ".Dev (Senior) Ltd". For the bold line of HTML email bodies
+	 * only: the calendar SUMMARY and the subjects keep the plain text.
+	 *
+	 * @param array<string, mixed> $interview Interview row.
+	 * @return string
+	 */
+	public static function summary_html( array $interview ) {
+		$job = (string) ( $interview['job_title'] ?? '' );
+		if ( '' === trim( $job ) ) {
+			return esc_html( self::summary( $interview ) );
+		}
+
+		$title = (string) ( $interview['title'] ?? '' );
+		if ( '' === trim( $title ) ) {
+			$title = __( 'Interview', 'vakanssi' );
+		}
+
+		return esc_html( $title . ' · ' ) . '<span dir="auto">' . esc_html( $job ) . '</span>';
 	}
 
 	/**

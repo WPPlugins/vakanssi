@@ -309,7 +309,7 @@ final class OnboardingWizard {
 		check_admin_referer( 'vakanssi_onboarding' );
 
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You do not have permission to set up Vakanssi.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to set up Vakanssi.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		// Clamp BEFORE dispatch: a garbage step value must never reach the
@@ -1651,7 +1651,7 @@ final class OnboardingWizard {
 	 */
 	public function takeover() {
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You do not have permission to access this page.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to access this page.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		// (int), not absint(), for the same reason as handle(): absint( -6 ) is

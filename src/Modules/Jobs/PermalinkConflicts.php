@@ -225,7 +225,7 @@ final class PermalinkConflicts {
 	public function handle_fix() {
 		check_admin_referer( self::ACTION );
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You are not allowed to change Vakanssi settings.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You are not allowed to change Vakanssi settings.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		$this->fix_base();

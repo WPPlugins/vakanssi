@@ -77,12 +77,12 @@ final class JobDuplicator {
 		check_admin_referer( self::ACTION . '_' . $source_id );
 
 		if ( ! current_user_can( 'edit_post', $source_id ) ) {
-			wp_die( esc_html__( 'You do not have permission to duplicate this job.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to duplicate this job.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		$new_id = $this->duplicate( $source_id );
 		if ( is_wp_error( $new_id ) ) {
-			wp_die( esc_html( $new_id->get_error_message() ) );
+			wp_die( esc_html( $new_id->get_error_message() ), '', array( 'response' => 500 ) );
 		}
 
 		wp_safe_redirect( admin_url( 'post.php?post=' . (int) $new_id . '&action=edit' ) );

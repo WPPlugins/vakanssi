@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.14
+Stable tag: 1.3.15
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -237,6 +237,16 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.15 =
+* New: Tools > Import warns before you import applications from WP Job Openings or Simple Job Board that are older than your retention period, because the daily clean-up would anonymize them right after the import. The notice links to the retention setting.
+* Fixed: on right-to-left sites, a cover letter or note written in a left-to-right language keeps its own reading direction, so its punctuation stays at the end.
+* Fixed: on right-to-left sites, interview emails show the time zone correctly and keep the company name and job title in their own reading direction. Interview times follow the time format in Settings > General.
+* Fixed: someone without permission for a Vakanssi settings or tools action now gets a "not allowed" page (403) instead of a server error (500).
+* Fixed: Add application says so when an older retry link can no longer bring back what you typed.
+* Fixed: after "Discard mine and load theirs", the initials on the board card and in the List follow the new name without a reload.
+* Fixed: the review request no longer draws a focus ring around the page title it moves focus to.
+* Developers: a large integer added to an audit entry through the audit filter is stored exactly, as a string. New helper vakanssi_time_format().
+
 = 1.3.14 =
 * New: once Vakanssi is in real use (two weeks after install, plus five applications or a first hire), it asks people who manage its settings for a review on WordPress.org, on Vakanssi's own screens only. Choose Leave a review, Maybe later (asks again in 30 days) or Don't ask again; the choice is saved for each person.
 * Fixed: when a candidate sends a new application to the same job with changed contact details while you are editing them, the clash message now says the candidate changed them, as it already did for another job.
@@ -248,10 +258,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: in Hebrew, a clash message that names a teammate keeps the name and the sentence in the right order.
 * Changed: staff whose role lets them add notes or change interviews but not view the application (custom roles only) no longer get teammates' notes, interview details or names back.
 * Developers: every write route answers a requester who may not view the application with the reduced shape, audit rows carry candidate_version, and schema 20 adds an index on candidates.updated_at.
-
-= 1.3.12 =
-* Changed: when a teammate rated an application a moment before you, the message now names who rated it.
-* Fixed: Add application keeps everything you typed when one field holds a character that cannot be saved, and a second refused attempt no longer loses the newer values. Values kept for a retry are cleared when you open the form again.
-* Changed: staff whose role lets them change an application but not view it (custom roles only) no longer get its contact details or history back after a change.
-* Developers: applications carry stage_version and details_key, raised by every stage, status or contact change, and REST write answers (and a 409's current) are reduced for a requester who may not view the application.
 

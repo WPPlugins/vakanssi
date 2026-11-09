@@ -786,9 +786,11 @@ class EmailTemplates {
 		$dir_attr  = $is_rtl ? ' dir="rtl"' : '';
 		$dir_style = $is_rtl ? 'direction:rtl;text-align:right;' : '';
 
+		// The company name gets dir="auto": inside a right-to-left wrapper a
+		// name ending in punctuation ("Acme Ltd.") otherwise reads ".Acme Ltd".
 		$header = '<div style="padding:20px 0;border-bottom:2px solid ' . esc_attr( $accent ) . '">'
 			. ( '' !== $logo ? '<div style="margin-bottom:8px">' . $logo . '</div>' : '' )
-			. '<span style="font-size:16px;font-weight:600;color:#134e48">' . esc_html( $company ) . '</span>'
+			. '<span dir="auto" style="font-size:16px;font-weight:600;color:#134e48">' . esc_html( $company ) . '</span>'
 			. '</div>';
 
 		$html = '<div' . $dir_attr . ' style="' . $dir_style . 'font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;color:#134e48;line-height:1.6">'

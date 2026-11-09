@@ -321,7 +321,7 @@ final class SampleContent {
 	public function handle_remove() {
 		check_admin_referer( self::ACTION );
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You are not allowed to manage Vakanssi content.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You are not allowed to manage Vakanssi content.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		$counts = $this->remove();

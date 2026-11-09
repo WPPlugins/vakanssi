@@ -238,6 +238,19 @@ function vakanssi_date_format() {
 }
 
 /**
+ * The site's own time format (Settings → General → Time Format), for a time
+ * printed next to a date Vakanssi formats itself. 'g:i a' only when the option
+ * is empty, so a time is never dropped.
+ *
+ * @return string A PHP/WordPress date-format string.
+ */
+function vakanssi_time_format() {
+	$format = (string) get_option( 'time_format' );
+
+	return '' !== trim( $format ) ? $format : 'g:i a';
+}
+
+/**
  * The date-and-time format for Vakanssi's human-facing timestamps.
  *
  * Defaults to the (filtered) Vakanssi date format plus WordPress's own time

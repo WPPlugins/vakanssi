@@ -60,7 +60,7 @@ final class AddApplicationPage {
 	 */
 	public function render_body() {
 		if ( ! current_user_can( Capabilities::EDIT_APPLICATION ) ) {
-			wp_die( esc_html__( 'You do not have permission to add applications.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to add applications.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		// The handler's redirect carries an error CODE, never a message; it
@@ -108,6 +108,9 @@ final class AddApplicationPage {
 
 			<?php if ( '' !== $error ) : ?>
 				<div class="notice notice-error" id="vak-add-error"><p><?php echo esc_html( $error ); ?></p>
+					<?php if ( $attempt['gone'] ) : ?>
+						<p><?php esc_html_e( 'Your earlier entry is no longer kept. Please enter it again.', 'vakanssi' ); ?></p>
+					<?php endif; ?>
 					<?php if ( $attempt['cv'] ) : ?>
 						<p><?php esc_html_e( 'The CV you chose was not kept. Choose the file again before you save.', 'vakanssi' ); ?></p>
 					<?php endif; ?>
@@ -192,7 +195,7 @@ final class AddApplicationPage {
 	 */
 	public function handle() {
 		if ( ! current_user_can( Capabilities::EDIT_APPLICATION ) ) {
-			wp_die( esc_html__( 'You do not have permission to add applications.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to add applications.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 		check_admin_referer( self::ACTION );
 
@@ -405,16 +408,23 @@ final class AddApplicationPage {
 	 * This user's kept submission when the redirect names it, else the form
 	 * as it first opens ({@see FormHandBack::take()} has the rules).
 	 *
+	 * A hand-back link whose entry is gone (a newer refusal replaced it, it
+	 * was read already, or it expired) is reported as `gone`, so the screen
+	 * says so rather than showing the refusal over an empty form, as Add
+	 * candidate does.
+	 *
 	 * @param bool $wanted Whether the screen shows an error to hand back for.
-	 * @return array{values: array<string, string>, field: string, cv: bool}
+	 * @return array{values: array<string, string>, field: string, cv: bool, gone: bool}
 	 */
 	private function take_attempt( $wanted ) {
-		$kept = self::hand_back()->take( $wanted );
+		$hand_back = self::hand_back();
+		$kept      = $hand_back->take( $wanted );
 
 		return array(
 			'values' => isset( $kept['values'] ) && is_array( $kept['values'] ) ? $kept['values'] : array(),
 			'field'  => isset( $kept['field'] ) ? (string) $kept['field'] : '',
 			'cv'     => ! empty( $kept['cv'] ),
+			'gone'   => $wanted && null === $kept && $hand_back->link_followed(),
 		);
 	}
 

@@ -32,9 +32,16 @@
 		notice.hidden = true;
 
 		// Focus left inside a hidden notice is lost: hand it to the page title.
+		// The title is not a control, so it shows no focus ring, and it stops
+		// being focusable once focus moves on.
 		var heading = document.querySelector( '.wrap h1' );
 		if ( hadFocus && heading ) {
 			heading.setAttribute( 'tabindex', '-1' );
+			heading.style.outline = 'none';
+			heading.addEventListener( 'blur', function () {
+				heading.removeAttribute( 'tabindex' );
+				heading.style.outline = '';
+			}, { once: true } );
 			heading.focus();
 		}
 

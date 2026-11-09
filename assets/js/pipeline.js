@@ -3660,7 +3660,13 @@
 			if ( undefined !== application.candidate_name && takeCardDetails( application ) ) {
 				setApps( function ( cur ) {
 					return ( cur || [] ).map( function ( a ) {
-						return a.id === application.id ? Object.assign( {}, a, { candidate_name: application.candidate_name, email: undefined !== application.email ? application.email : a.email } ) : a;
+						// The initials follow the name (Monogram is built from it);
+						// a card that took a new name kept the old initials.
+						return a.id === application.id ? Object.assign( {}, a, {
+							candidate_name: application.candidate_name,
+							email: undefined !== application.email ? application.email : a.email,
+							monogram: undefined !== application.monogram ? application.monogram : a.monogram,
+						} ) : a;
 					} );
 				} );
 			}
@@ -3970,6 +3976,7 @@
 					if ( ! takeCardDetails( a ) && shown[ a.id ] ) {
 						patch.candidate_name = shown[ a.id ].candidate_name;
 						patch.email = shown[ a.id ].email;
+						patch.monogram = shown[ a.id ].monogram;
 					}
 					return Object.keys( patch ).length ? Object.assign( {}, a, patch ) : a;
 				} );
@@ -4448,11 +4455,12 @@
 	 * Patch a List row's name + email in place after a drawer edit — no
 	 * reload. A no-op (never throws) when the row or its cells can't be found.
 	 *
-	 * @param {number} appId Application id.
-	 * @param {string} name  New candidate name (may be '').
-	 * @param {string} email New email (may be '').
+	 * @param {number}  appId Application id.
+	 * @param {string}  name  New candidate name (may be '').
+	 * @param {string}  email New email (may be '').
+	 * @param {?Object} mono  The row's monogram { initials, bg, fg }; absent leaves the chip as it is.
 	 */
-	function patchListNameEmail( appId, name, email ) {
+	function patchListNameEmail( appId, name, email, mono ) {
 		var row = findListRow( appId );
 		if ( ! row ) {
 			return;
@@ -4460,6 +4468,14 @@
 		var strong = row.querySelector( '.column-candidate strong' );
 		if ( strong ) {
 			strong.textContent = name || __( '(no name)', 'vakanssi' );
+		}
+		// The initials CandidatesListTable prints beside the name follow it,
+		// as the board card's do.
+		var chip = mono && mono.initials ? row.querySelector( '.column-candidate .vakanssi-monogram' ) : null;
+		if ( chip ) {
+			chip.textContent = mono.initials;
+			chip.style.background = mono.bg || '';
+			chip.style.color = mono.fg || '';
 		}
 		if ( email ) {
 			var emailLink = row.querySelector( '.column-candidate a[href^="mailto:"]' );
@@ -4689,7 +4705,7 @@
 				return false;
 			}
 			listDetailsRecRef.current[ app.id ] = { key: app.details_key, at: app.updated_at ? String( app.updated_at ) : '' };
-			patchListNameEmail( app.id, app.candidate_name, app.email );
+			patchListNameEmail( app.id, app.candidate_name, app.email, app.monogram );
 			return true;
 		}
 		// The name each drawer move was made with, for the same retry: the

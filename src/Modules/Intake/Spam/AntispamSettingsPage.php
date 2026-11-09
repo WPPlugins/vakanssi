@@ -154,7 +154,7 @@ final class AntispamSettingsPage {
 	 */
 	public function render_tab() {
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You do not have permission to access this page.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to access this page.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 
 		echo '<p class="hp-set-intro">' . esc_html__( 'The form applicants fill in on your job pages: uploads, profile fields, and spam protection.', 'vakanssi' ) . '</p>';

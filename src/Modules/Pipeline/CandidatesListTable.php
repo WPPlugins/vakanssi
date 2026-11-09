@@ -375,6 +375,10 @@ class CandidatesListTable extends \WP_List_Table {
 	 */
 	public function column_candidate( $item ) {
 		$name = trim( $item['first_name'] . ' ' . $item['last_name'] );
+		// The initials come from the stored name, as ApplicationShape builds
+		// them for the board and the List's live updates: a nameless row
+		// read "(N" here and "?" everywhere else.
+		$initials_from = $name;
 		if ( '' === $name ) {
 			$name = __( '(no name)', 'vakanssi' );
 		}
@@ -470,7 +474,7 @@ class CandidatesListTable extends \WP_List_Table {
 
 		// Candidate initials monogram (avatar fallback) — same colour/initials as
 		// the board card for the same person, so repeat applicants are easy to spot.
-		$mono      = Monogram::for_candidate( (int) $item['candidate_id'], $name );
+		$mono      = Monogram::for_candidate( (int) $item['candidate_id'], $initials_from );
 		$mono_html = sprintf(
 			'<span class="vakanssi-monogram" aria-hidden="true" style="background:%1$s;color:%2$s;">%3$s</span>',
 			esc_attr( $mono['bg'] ),

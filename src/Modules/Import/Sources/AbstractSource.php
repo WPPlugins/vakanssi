@@ -1166,13 +1166,6 @@ abstract class AbstractSource implements SourceInterface {
 	}
 
 	/**
-	 * The application's original submission time (GMT mysql datetime), or ''
-	 * when the source post carries no usable date.
-	 *
-	 * @param \WP_Post $post Source application post.
-	 * @return string
-	 */
-	/**
 	 * Retention deadline (GMT mysql datetime) for an imported application,
 	 * measured from its original submission date so importing never extends
 	 * the lawful storage window. Imported records carry no consent, so the
@@ -1182,8 +1175,32 @@ abstract class AbstractSource implements SourceInterface {
 	 * @return string
 	 */
 	protected function import_retention_until( $created_at ) {
+		return self::retention_until_from( $created_at );
+	}
+
+	/**
+	 * The window, in months, an imported application is kept for: the
+	 * no-consent setting through the same `vakanssi/retention/months` filter
+	 * the apply path uses, never under one month. The one copy both the
+	 * importer and the Import screen's warning read, so they cannot disagree.
+	 *
+	 * @return int
+	 */
+	public static function import_retention_months() {
 		$months = (int) apply_filters( 'vakanssi/retention/months', (int) vakanssi_setting( 'retention_months_no_consent', 6 ), false );
-		$months = max( 1, $months );
+
+		return max( 1, $months );
+	}
+
+	/**
+	 * Static form of {@see import_retention_until()}, for sources that do not
+	 * extend this class.
+	 *
+	 * @param string $created_at Original submission GMT datetime, or ''.
+	 * @return string
+	 */
+	public static function retention_until_from( $created_at ) {
+		$months = self::import_retention_months();
 
 		$base = '' !== $created_at ? strtotime( $created_at . ' UTC' ) : time();
 		if ( false === $base ) {
@@ -1201,6 +1218,17 @@ abstract class AbstractSource implements SourceInterface {
 	 * @return string
 	 */
 	protected function source_created_at( \WP_Post $post ) {
+		return self::original_created_at( $post );
+	}
+
+	/**
+	 * Static form of {@see source_created_at()}, for sources that do not
+	 * extend this class.
+	 *
+	 * @param \WP_Post $post Source application post.
+	 * @return string
+	 */
+	public static function original_created_at( \WP_Post $post ) {
 		$gmt = (string) $post->post_date_gmt;
 		if ( '' !== $gmt && '0000-00-00 00:00:00' !== $gmt ) {
 			return $gmt;
@@ -1212,6 +1240,83 @@ abstract class AbstractSource implements SourceInterface {
 		}
 
 		return '';
+	}
+
+	/**
+	 * How many of this source's not-yet-imported applications the daily purge
+	 * would anonymize right after the import. 0 here: only a bundled source
+	 * whose import_application() applies retention_until_from() to
+	 * original_created_at() overrides it (a subclass may store its own dates).
+	 *
+	 * @param int $after_id Only count ids after this import cursor.
+	 * @return int
+	 */
+	public function applications_past_retention( $after_id = 0 ) {
+		unset( $after_id );
+		return 0;
+	}
+
+	/**
+	 * Count source applications the importer would import (ids after the
+	 * cursor, as post_ids_after() walks them, linked to an importable source
+	 * job by the ImportRunner rule) whose original date is older than
+	 * import_retention_months(). One COUNT, no rows loaded into PHP.
+	 *
+	 * The job rule: post_parent when set, else (only for sources with link
+	 * meta) the link-meta value cast to an integer. The count can differ from
+	 * the import in these cases. It counts too many when a job fails to
+	 * import, when an earlier link-meta key holds a number that is not a job,
+	 * when a key holds a non-numeric value before a job id (PHP reads only the
+	 * first value per key), when a value like "12abc" casts to a job id, when
+	 * a key differs only in case, and during a "Run again" (the cursor
+	 * restarts at 0 and already-imported applications count). It counts too
+	 * few when a source job was imported by an earlier run or batch and then
+	 * trashed, deleted or otherwise made non-importable in the source plugin
+	 * (the importer finds the imported copy; the SQL checks the source job),
+	 * and when a link-meta value is a number to PHP but not to CAST, such as
+	 * "1e2" or one with a leading newline.
+	 * The cutoff is taken at render time, while the purge runs later, so an
+	 * application whose deadline falls in between is not counted; at a month
+	 * end the cutoff can count one whose deadline is up to three days away
+	 * (PHP rolls "Aug 31 + 6 months" over to March 3). Plain comparisons and
+	 * CAST keep it portable to the SQLite integration.
+	 *
+	 * @param string   $post_type      Source application post type ('' = none).
+	 * @param string   $jobs_post_type Source job post type.
+	 * @param string[] $link_meta_keys Job-link meta keys used when post_parent is 0.
+	 * @param int      $after_id       Import cursor.
+	 * @return int
+	 */
+	public static function count_past_import_retention( $post_type, $jobs_post_type, array $link_meta_keys = array(), $after_id = 0 ) {
+		global $wpdb;
+
+		if ( '' === (string) $post_type || '' === (string) $jobs_post_type ) {
+			return 0;
+		}
+
+		$months = self::import_retention_months();
+		$cutoff = gmdate( 'Y-m-d H:i:s', strtotime( "-{$months} months", time() ) );
+		$zero   = '0000-00-00 00:00:00';
+		$jobs   = (string) $jobs_post_type;
+		// The link-meta branch is switched off by its flag when a source has
+		// no link meta; the IN list then holds one unused placeholder.
+		$keys = array() !== $link_meta_keys ? array_values( array_map( 'strval', $link_meta_keys ) ) : array( '' );
+		$args = array_merge(
+			array( $wpdb->posts, (string) $post_type, max( 0, (int) $after_id ), $zero, $cutoff, $zero, $zero, get_date_from_gmt( $cutoff ), $wpdb->posts, $jobs, array() !== $link_meta_keys ? 1 : 0, $wpdb->postmeta, $wpdb->posts ),
+			$keys,
+			array( $jobs )
+		);
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one read-only COUNT over wp_posts; unregistered source types and statuses are invisible to WP_Query, and the warning must reflect the rows as they are now.
+		return (int) $wpdb->get_var(
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM %i a WHERE a.post_type = %s AND a.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) AND a.ID > %d"
+				. ' AND ( ( a.post_date_gmt <> %s AND a.post_date_gmt < %s ) OR ( a.post_date_gmt = %s AND a.post_date <> %s AND a.post_date < %s ) )'
+				. " AND ( ( a.post_parent > 0 AND EXISTS ( SELECT 1 FROM %i j WHERE j.ID = a.post_parent AND j.post_type = %s AND j.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) ) )"
+				. ' OR ( %d = 1 AND a.post_parent = 0 AND EXISTS ( SELECT 1 FROM %i m INNER JOIN %i j ON j.ID = CAST( m.meta_value AS UNSIGNED ) WHERE m.post_id = a.ID AND m.meta_key IN ( ' . implode( ',', array_fill( 0, count( $keys ), '%s' ) ) . " ) AND j.post_type = %s AND j.post_status NOT IN ( 'trash', 'auto-draft', 'inherit' ) ) ) )",
+				$args
+			)
+		);
 	}
 
 	/*

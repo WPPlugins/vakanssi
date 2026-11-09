@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Import;
 
 use Vakanssi\Admin\Admin;
+use Vakanssi\Modules\Import\Sources\AbstractSource;
 use Vakanssi\Security\Capabilities;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -393,7 +394,14 @@ final class ImportPage {
 			</table>
 
 			<?php foreach ( $sources as $source ) : ?>
-				<?php $this->source_details( $source, $runner->state( $source['key'] ) ); ?>
+				<?php
+				$state = $runner->state( $source['key'] );
+				// Skipped mid-import for the same reason as unsupported_notice().
+				if ( ! $just_ran ) {
+					$this->retention_notice( $source, $state );
+				}
+				$this->source_details( $source, $state );
+				?>
 			<?php endforeach; ?>
 
 			<?php $this->auto_continue( $just_ran, $active, $runner ); ?>
@@ -407,6 +415,69 @@ final class ImportPage {
 			$this->unsupported_notice();
 		}
 		?>
+		<?php
+	}
+
+	/**
+	 * Warn before an import that some applications will be anonymized at the
+	 * next daily clean-up after it. Imported applications keep their original
+	 * date and get the no-consent window from it (retention_until_from()), so
+	 * any older than that window are already past their deadline. Counts only
+	 * applications after the import cursor. Shown only while the Privacy
+	 * module's purge runs on this site and the import has not finished.
+	 *
+	 * @param array<string, mixed> $source Detected-source summary.
+	 * @param array<string, mixed> $state  Import state (may be empty).
+	 * @return void
+	 */
+	private function retention_notice( array $source, array $state ) {
+		if ( ( array() !== $state && 'done' === $state['phase'] ) || ! vakanssi_module_active( 'privacy' ) ) {
+			return;
+		}
+
+		// Only sources whose import applies this retention rule answer, and
+		// only for the applications the import has not reached yet.
+		$object = SourceRegistry::get( (string) $source['key'] );
+		$after  = isset( $state['apps_cursor'] ) ? (int) $state['apps_cursor'] : 0;
+		$count  = $object && method_exists( $object, 'applications_past_retention' ) ? (int) $object->applications_past_retention( $after ) : 0;
+		if ( $count <= 0 ) {
+			return;
+		}
+
+		$months = AbstractSource::import_retention_months();
+		$period = sprintf(
+			/* translators: %s: number of months. */
+			_n( '%s month', '%s months', $months, 'vakanssi' ),
+			number_format_i18n( $months )
+		);
+		$url = admin_url( 'admin.php?page=' . Admin::MENU_SLUG . '-settings&tab=general#card-retention' );
+		?>
+		<div class="notice notice-warning inline vakanssi-import-retention-notice">
+			<p>
+				<strong>
+				<?php
+				printf(
+					esc_html(
+						/* translators: 1: number of applications, 2: source plugin name. */
+						_n( '%1$s application from %2$s will be anonymized at the next daily clean-up after the import', '%1$s applications from %2$s will be anonymized at the next daily clean-up after the import', $count, 'vakanssi' )
+					),
+					esc_html( number_format_i18n( $count ) ),
+					esc_html( (string) $source['label'] )
+				);
+				?>
+				</strong><br />
+				<?php
+				printf(
+					esc_html(
+						/* translators: %s: retention period (e.g. "6 months"). */
+						_n( 'It is older than this site\'s retention period of %s. Imported applications keep their original dates, and the period counts from them. To keep it longer, raise the retention period before you import.', 'They are older than this site\'s retention period of %s. Imported applications keep their original dates, and the period counts from them. To keep them longer, raise the retention period before you import.', $count, 'vakanssi' )
+					),
+					esc_html( $period )
+				);
+				?>
+			</p>
+			<p><a href="<?php echo esc_url( $url ); ?>"><?php esc_html_e( 'Change the retention period', 'vakanssi' ); ?></a></p>
+		</div>
 		<?php
 	}
 
@@ -510,7 +581,7 @@ final class ImportPage {
 	 */
 	private function guard() {
 		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
-			wp_die( esc_html__( 'You do not have permission to run imports.', 'vakanssi' ) );
+			wp_die( esc_html__( 'You do not have permission to run imports.', 'vakanssi' ), '', array( 'response' => 403 ) );
 		}
 	}
 
