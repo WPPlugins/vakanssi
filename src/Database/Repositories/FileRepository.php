@@ -187,6 +187,46 @@ class FileRepository extends Repository {
 	}
 
 	/**
+	 * Stored paths for each of several content hashes, keyed by hash. Hashes
+	 * with no row are absent. Callers pass a small batch (the old-file cleanup
+	 * sends 25 at a time); `hash` has no index, and one IN query per batch is
+	 * enough for a one-off admin action.
+	 *
+	 * @param array<int, string> $hashes Lowercase sha256 hex digests.
+	 * @return array<string, array<int, string>>
+	 */
+	public function paths_for_hashes( array $hashes ) {
+		global $wpdb;
+
+		$valid = array();
+		foreach ( $hashes as $hash ) {
+			$hash = (string) $hash;
+			if ( 1 === preg_match( '/^[0-9a-f]{64}$/', $hash ) ) {
+				$valid[ $hash ] = $hash;
+			}
+		}
+		$hashes = array_values( $valid );
+		if ( array() === $hashes ) {
+			return array();
+		}
+
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_files; no WordPress API reads plugin tables, and the answer must be fresh because files are deleted on the strength of it.
+			$wpdb->prepare(
+				'SELECT hash, path FROM %i WHERE hash IN (' . implode( ', ', array_fill( 0, count( $hashes ), '%s' ) ) . ')',
+				array_merge( array( $this->full_table() ), $hashes )
+			),
+			ARRAY_A
+		);
+
+		$found = array();
+		foreach ( (array) $rows as $row ) {
+			$found[ (string) $row['hash'] ][] = (string) $row['path'];
+		}
+
+		return $found;
+	}
+
+	/**
 	 * Whether this site's table records at least one candidate file. One
 	 * indexed row read, for the storage notice that every Vakanssi screen
 	 * renders ({@see \Vakanssi\Admin\StorageNotice::files_at_stake()}). An

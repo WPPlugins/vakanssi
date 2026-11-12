@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.15
+Stable tag: 1.3.16
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -237,6 +237,11 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.16 =
+* New: after an import from WP Job Openings or Simple Job Board, Tools > Import finds the CV files the old plugin still keeps in its uploads folder, which your web server may serve to anyone with the link. Delete the files Vakanssi holds a checked copy of in one click. Files with no copy in Vakanssi are listed and need a second confirmation. Until the folder is clean, a reminder shows on Vakanssi screens, in Site Health and under Tools > Status.
+* Changed: the import's finish note no longer says you can deactivate the old plugin while its CV files are still there.
+* Developers: new options vakanssi_import_cleanup_* and vakanssi_import_check_*, and user meta vakanssi_legacy_files_snoozed, all removed on uninstall.
+
 = 1.3.15 =
 * New: Tools > Import warns before you import applications from WP Job Openings or Simple Job Board that are older than your retention period, because the daily clean-up would anonymize them right after the import. The notice links to the retention setting.
 * Fixed: on right-to-left sites, a cover letter or note written in a left-to-right language keeps its own reading direction, so its punctuation stays at the end.

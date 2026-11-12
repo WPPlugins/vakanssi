@@ -148,7 +148,9 @@ final class Inventory {
 	 * exhaustive list can reach them.
 	 *
 	 * - `vakanssi_import_`: per-source import bookkeeping
-	 *   (`_state_{source}`, `_log_{source}`, `_map_{source}`, `_lock_{source}`).
+	 *   (`_state_{source}`, `_log_{source}`, `_map_{source}`, `_lock_{source}`,
+	 *   `_cleanup_{source}` while old CV files are being deleted, and
+	 *   `_check_{source}[_user_{id}]` holding a check of those files).
 	 * - `vakanssi_csv_import_lock_`: held only while a CSV import runs; survives
 	 *   an uninstall if the run was interrupted.
 	 * - `vakanssi_stage_events_backfill_`: cursor/ceiling from an interrupted
@@ -189,6 +191,7 @@ final class Inventory {
 			'vakanssi_import_notice_snoozed_until',
 			'vakanssi_dismissed_setting_notices',
 			'vakanssi_storage_notice_snoozed',
+			'vakanssi_legacy_files_snoozed',
 			'vakanssi_review_prompt',
 		);
 	}

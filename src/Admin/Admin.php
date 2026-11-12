@@ -3710,6 +3710,12 @@ class Admin {
 		foreach ( $previous_notes as $previous_note ) {
 			$this->status_note( $previous_note );
 		}
+		// CV files an imported plugin still keeps in its own uploads folder.
+		if ( vakanssi_module_active( 'import' ) ) {
+			foreach ( ( new \Vakanssi\Modules\Import\LegacyFiles() )->pending() as $legacy ) {
+				$this->status_note( \Vakanssi\Modules\Import\LegacyFiles::pending_message( $legacy ) );
+			}
+		}
 		DeletedSites::render_status_row( $deleted_sites );
 		if ( ! $links_ok && '' !== $links_desc ) {
 			$this->status_note( $links_desc );
@@ -4386,8 +4392,9 @@ class Admin {
 		}
 
 		// The migration card additionally depends on there being something to
-		// migrate. That stays a data check, not a module check.
-		if ( $modules && $modules->is_active( 'import' ) && array() !== \Vakanssi\Modules\Import\SourceRegistry::detect_all() ) {
+		// migrate, or a finished import whose old plugin's uploads folder still
+		// needs its cleanup. That stays a data check, not a module check.
+		if ( $modules && $modules->is_active( 'import' ) && ( array() !== \Vakanssi\Modules\Import\SourceRegistry::detect_all() || array() !== ( new \Vakanssi\Modules\Import\LegacyFiles() )->review_sources() ) ) {
 			$cards['migrate'] = array(
 				'icon'   => 'plug',
 				'title'  => __( 'Migrate from another plugin', 'vakanssi' ),

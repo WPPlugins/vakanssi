@@ -113,36 +113,21 @@ class ImportRunner {
 		// read-modify-write of options, so a second concurrent batch would
 		// import the same source rows twice. add_option() is an INSERT — an
 		// atomic acquire; stale locks from crashed requests expire.
-		if ( ! $this->acquire_lock( $source->key() ) ) {
+		// The same lock keeps a batch from running while the old-file cleanup
+		// ({@see LegacyFiles}) deletes files that cleanup only judged safe
+		// because this source's import said "done".
+		if ( ! ImportLock::acquire( $source->key(), ImportLock::HOLDER_IMPORT ) ) {
+			if ( ImportLock::HOLDER_CLEANUP === ImportLock::holder( $source->key() ) ) {
+				return new \WP_Error( 'vakanssi_import_cleanup_running', __( 'Old CV files are being cleaned up. Try again in a minute.', 'vakanssi' ) );
+			}
 			return new \WP_Error( 'vakanssi_import_locked', __( 'Another import batch is already running; it continues where this one would have started.', 'vakanssi' ) );
 		}
 
 		try {
 			return $this->run_batch_locked( $source, max( 1, (int) $batch_size ) );
 		} finally {
-			delete_option( 'vakanssi_import_lock_' . $source->key() );
+			ImportLock::release( $source->key() );
 		}
-	}
-
-	/**
-	 * Acquire the per-source batch lock.
-	 *
-	 * @param string $source_key Source key.
-	 * @return bool
-	 */
-	private function acquire_lock( $source_key ) {
-		$name = 'vakanssi_import_lock_' . $source_key;
-		$held = (int) get_option( $name, 0 );
-
-		if ( $held > 0 && time() - $held < 5 * MINUTE_IN_SECONDS ) {
-			return false;
-		}
-		if ( $held > 0 ) {
-			// Stale lock from a crashed request: take it over.
-			return update_option( $name, time(), false );
-		}
-
-		return add_option( $name, time(), '', false );
 	}
 
 	/**

@@ -71,6 +71,7 @@ final class ImportPage {
 		add_action( 'admin_post_' . self::ACTION, array( $this, 'handle_run' ) );
 		add_action( 'admin_notices', array( $this, 'maybe_migration_notice' ) );
 		add_action( 'wp_ajax_' . self::DISMISS_ACTION, array( $this, 'ajax_dismiss_notice' ) );
+		( new LegacyFilesPage() )->register();
 	}
 
 	/**
@@ -355,6 +356,10 @@ final class ImportPage {
 
 		$sources = SourceRegistry::detect_all();
 		$runner  = new ImportRunner();
+		// A finished import whose old plugin still has its uploads folder keeps
+		// its cleanup here even when the old jobs are trashed, which hides the
+		// source from detection.
+		$review = ( new LegacyFiles() )->review_sources();
 		?>
 		<p class="description"><?php esc_html_e( 'Bring jobs and applications over from another hiring plugin. Imports run in small batches, can be re-run safely, and never modify or delete the source data.', 'vakanssi' ); ?></p>
 
@@ -362,13 +367,13 @@ final class ImportPage {
 			<div class="notice notice-error is-dismissible"><p><?php echo esc_html( $this->error_message( $error ) ); ?></p></div>
 		<?php endif; ?>
 
-		<?php if ( array() === $sources ) : ?>
+		<?php if ( array() === $sources && array() === $review ) : ?>
 			<div class="notice notice-info inline">
 				<p><strong><?php esc_html_e( 'Nothing to import right now.', 'vakanssi' ); ?></strong></p>
 				<p><?php esc_html_e( 'Vakanssi imports jobs from WP Job Openings, Simple Job Board, and WP Job Manager, and candidate applications from WP Job Openings and Simple Job Board. When it finds data from one of them, a prompt appears on your Hiring screens with a link here; otherwise there is nothing to do here.', 'vakanssi' ); ?></p>
 				<p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::MENU_SLUG ) ); ?>"><?php esc_html_e( 'Back to Hiring', 'vakanssi' ); ?></a></p>
 			</div>
-		<?php else : ?>
+		<?php elseif ( array() !== $sources ) : ?>
 			<table class="widefat striped">
 				<thead>
 					<tr>
@@ -406,6 +411,12 @@ final class ImportPage {
 
 			<?php $this->auto_continue( $just_ran, $active, $runner ); ?>
 		<?php endif; ?>
+
+		<?php
+		if ( ! $just_ran && array() !== $review ) {
+			( new LegacyFilesPage() )->render( array_column( $sources, 'key' ) );
+		}
+		?>
 
 		<?php
 		// Skip the (uncached, full-column) unsupported scan during the
@@ -565,6 +576,7 @@ final class ImportPage {
 	private function error_message( $code ) {
 		$messages = array(
 			'vakanssi_import_locked'          => __( 'Another import batch is already running; it continues where this one would have started. Wait a few moments, then continue the import.', 'vakanssi' ),
+			'vakanssi_import_cleanup_running' => __( 'Old CV files are being cleaned up. Try again in a minute.', 'vakanssi' ),
 			'vakanssi_import_unknown_source'  => __( 'That import source is no longer available.', 'vakanssi' ),
 			'vakanssi_import_map_save_failed' => __( "The last batch's progress could not be saved, so nothing from it was imported. Your data is safe and nothing was duplicated. Please try again.", 'vakanssi' ),
 		);
@@ -644,16 +656,7 @@ final class ImportPage {
 		}
 
 		if ( 'done' === $state['phase'] ) {
-			printf(
-				'<div class="notice notice-success inline"><p>%s</p></div>',
-				esc_html(
-					sprintf(
-						/* translators: %s: source plugin name. */
-						__( 'Import finished. Source data was not modified. You can now deactivate %s.', 'vakanssi' ),
-						$source['label']
-					)
-				)
-			);
+			$this->finish_note( (string) $source['key'], (string) $source['label'] );
 		}
 
 		$lines = ImportLog::tail( $source['key'], 50 );
@@ -664,6 +667,37 @@ final class ImportPage {
 		<h2><?php echo esc_html( sprintf( /* translators: %s: source plugin name. */ __( 'Import log: %s', 'vakanssi' ), $source['label'] ) ); ?></h2>
 		<pre class="widefat" style="max-height:20em;overflow:auto;padding:8px 12px;"><?php echo esc_html( implode( "\n", $lines ) ); ?></pre>
 		<?php
+	}
+
+	/**
+	 * The "Import finished" note. While the old plugin still keeps CV files in
+	 * its uploads folder, it says so instead of "you can deactivate":
+	 * deactivating leaves those files where they are.
+	 *
+	 * @param string $source_key Source key.
+	 * @param string $label      Source plugin name.
+	 * @return void
+	 */
+	private function finish_note( $source_key, $label ) {
+		$files = new LegacyFiles();
+		if ( array() === $files->folders( $source_key ) ) {
+			$class = 'notice-success';
+			/* translators: %s: source plugin name. */
+			$text = sprintf( __( 'Import finished. Source data was not modified. You can now deactivate %s.', 'vakanssi' ), $label );
+		} else {
+			$count = $files->quick_count( $source_key );
+			$class = $count['count'] > 0 ? 'notice-warning' : 'notice-success';
+			$text  = $count['count'] > 0
+				? sprintf(
+					/* translators: 1: source plugin name, 2: number of files. */
+					_n( 'Import finished. %1$s still keeps %2$s CV file in its uploads folder, which your web server may serve to anyone with the link. Delete it below before you deactivate %1$s.', 'Import finished. %1$s still keeps %2$s CV files in its uploads folder, which your web server may serve to anyone with the link. Delete them below before you deactivate %1$s.', $count['count'], 'vakanssi' ),
+					$label,
+					LegacyFiles::count_label( $count )
+				)
+				: __( 'Import finished.', 'vakanssi' ) . ' ' . LegacyFilesPage::clean_message( $label );
+		}
+
+		printf( '<div class="notice %s inline"><p>%s</p></div>', esc_attr( $class ), esc_html( $text ) );
 	}
 
 	/**

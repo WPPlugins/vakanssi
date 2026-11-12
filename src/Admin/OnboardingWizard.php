@@ -2654,6 +2654,8 @@ final class OnboardingWizard {
 					<?php
 					if ( 'vakanssi_import_locked' === $failed ) {
 						esc_html_e( 'Another import batch is already running, likely the Import screen in another tab. Wait a moment, then continue here or there; progress is shared.', 'vakanssi' );
+					} elseif ( 'vakanssi_import_cleanup_running' === $failed ) {
+						esc_html_e( 'Old CV files are being cleaned up. Try again in a minute.', 'vakanssi' );
 					} else {
 						esc_html_e( 'The last batch failed. Progress up to that point is saved. Try continuing, and check the log under Hiring → Tools → Import if it keeps failing.', 'vakanssi' );
 					}

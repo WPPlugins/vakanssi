@@ -181,6 +181,22 @@ class WpJobOpeningsSource implements SourceInterface {
 		return self::APPLICATIONS_POST_TYPE;
 	}
 
+	/**
+	 * The uploads folder where WP Job Openings keeps the CV files applicants sent, read by
+	 * the old-file cleanup ({@see \Vakanssi\Modules\Import\LegacyFiles}).
+	 * Per site: wp_upload_dir() answers for the current site of a network.
+	 *
+	 * @return string[] Absolute folder paths.
+	 */
+	public function legacy_upload_dirs() {
+		$uploads = wp_upload_dir( null, false );
+		if ( empty( $uploads['basedir'] ) ) {
+			return array();
+		}
+
+		return array( trailingslashit( (string) $uploads['basedir'] ) . 'awsm-job-openings' );
+	}
+
 	/*
 	---------------------------------------------------------------------
 	 * Jobs

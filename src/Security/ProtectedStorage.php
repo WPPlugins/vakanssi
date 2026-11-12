@@ -2051,11 +2051,13 @@ class ProtectedStorage {
 	 * The folders {@see resolve_path()} and the delete pair look in: the
 	 * current one first, then the previous ones ({@see previous_dirs()}).
 	 * Nothing at all while the location is not valid: a relative path names
-	 * no fixed place, so no lookup is attempted anywhere.
+	 * no fixed place, so no lookup is attempted anywhere. Public so the
+	 * importer's old-file cleanup can keep away from every one of them
+	 * ({@see \Vakanssi\Modules\Import\LegacyFiles::folders()}).
 	 *
 	 * @return array<int, string>
 	 */
-	private function lookup_dirs() {
+	public function lookup_dirs() {
 		$this->track_custom_root();
 
 		if ( ! $this->has_valid_location() ) {
