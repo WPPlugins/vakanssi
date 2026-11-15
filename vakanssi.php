@@ -3,7 +3,7 @@
  * Plugin Name:       Vakanssi: Careers Page, Hiring & Applicant Tracking
  * Plugin URI:        https://vakanssi.com/
  * Description:       All-in-one Hiring & ATS for WordPress: job listings, a careers page with Google-for-Jobs schema, applicant tracking with a drag-and-drop pipeline, confirmation and notification emails, and privacy tools.
- * Version:           1.3.16
+ * Version:           1.3.17
  * Requires at least: 6.6
  * Requires PHP:      7.4
  * Author:            Vakanssi
@@ -32,7 +32,7 @@ if ( defined( 'VAKANSSI_VERSION' ) ) {
  * Core constants.
  * ---------------------------------------------------------------------------
  */
-define( 'VAKANSSI_VERSION', '1.3.16' );
+define( 'VAKANSSI_VERSION', '1.3.17' );
 define( 'VAKANSSI_PLUGIN_FILE', __FILE__ );
 define( 'VAKANSSI_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
 define( 'VAKANSSI_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );

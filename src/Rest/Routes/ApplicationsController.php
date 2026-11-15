@@ -15,6 +15,7 @@ use Vakanssi\Database\Repositories\EmailRepository;
 use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Database\Repositories\StageRepository;
 use Vakanssi\Modules\Email\Notifications;
+use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Intake\DownloadEndpoint;
 use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Pipeline\ApplicationDetailsService;
@@ -530,6 +531,11 @@ final class ApplicationsController extends AbstractController {
 			}
 		}
 
+		// Details typed in with this application that differ from the person's
+		// stored ones (CaptureService keeps them; the person keeps theirs).
+		// Plain text, staff only: the drawer renders it as a text node.
+		$payload['details_note'] = CaptureService::submitted_details_note( isset( $payload['meta'][ CaptureService::SUBMITTED_DETAILS_KEY ] ) ? $payload['meta'][ CaptureService::SUBMITTED_DETAILS_KEY ] : null );
+
 			// Cross-link the drawer's job title to the role: the edit screen for
 			// users who can edit jobs, otherwise the public posting — so a recruiter
 			// can jump from an application to the job. esc_url_raw: JS href in JSON.
@@ -898,9 +904,21 @@ final class ApplicationsController extends AbstractController {
 					);
 				}
 
+				if ( $service->file_removal_blocked() ) {
+					return new \WP_Error(
+						'vakanssi_delete_incomplete',
+						__( 'The application could not be fully deleted (a stored file could not be removed) and was kept so you can retry after checking file permissions.', 'vakanssi' ),
+						array( 'status' => 409 )
+					);
+				}
+
+				// A lock wait that timed out, a failed query, or a cascade step
+				// that failed after the files were handled (their bytes may
+				// already be gone): file permissions were not the cause, so do
+				// not send the owner there. A retry completes the delete.
 				return new \WP_Error(
 					'vakanssi_delete_incomplete',
-					__( 'The application could not be fully deleted (a stored file could not be removed) and was kept so you can retry after checking file permissions.', 'vakanssi' ),
+					__( 'The application could not be deleted right now. Try again in a moment.', 'vakanssi' ),
 					array( 'status' => 409 )
 				);
 			}

@@ -372,7 +372,7 @@ final class AddApplicationPage {
 	 * @return string
 	 */
 	private static function error_field( $code ) {
-		if ( 'invalid_email' === $code ) {
+		if ( in_array( $code, array( 'invalid_email', 'email_taken' ), true ) ) {
 			return 'email';
 		}
 		// The job chosen takes no applications (closed, gone, a sample, or

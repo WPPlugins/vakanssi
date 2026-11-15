@@ -128,6 +128,7 @@ final class LegacyFilesPage {
 		);
 
 		$confirmed = null;
+		$checked   = null;
 		if ( $start && LegacyFiles::GROUP_UNCOPIED === $group ) {
 			// Files with no copy are deleted only from the confirmation, and
 			// only the set it listed: the posted fingerprint must match the
@@ -143,6 +144,15 @@ final class LegacyFilesPage {
 		}
 
 		$outcome = $this->run( $source_key, $group, $start, $confirmed );
+		// The run holds the confirmed list now, so this user's check is done
+		// with; one another tab has started since is kept.
+		if ( null !== $confirmed && ! isset( $outcome['error'] ) ) {
+			$store = self::confirm_store( $source_key );
+			wp_cache_delete( $store, 'options' );
+			if ( get_option( $store ) === $checked ) {
+				delete_option( $store );
+			}
+		}
 		if ( isset( $outcome['error'] ) ) {
 			$args['legacy_error'] = $outcome['error'];
 		} elseif ( empty( $outcome['done'] ) ) {
@@ -215,11 +225,14 @@ final class LegacyFilesPage {
 			$run['cursor']   = $batch['cursor'];
 			$run['deleted'] += $batch['deleted'];
 			$run['kept']    += $batch['kept'];
+			$run['time']     = time();
+			unset( $run['summary_dropped'] );
 			$this->log( $source_key, $group, $batch );
 
+			// The user's confirmation check is dropped by handle_delete(),
+			// and only if no other tab has replaced it.
 			if ( $batch['done'] ) {
 				delete_option( self::RUN_PREFIX . $source_key );
-				delete_option( self::confirm_store( $source_key ) );
 			} else {
 				update_option( self::RUN_PREFIX . $source_key, $run, false );
 			}
@@ -296,14 +309,27 @@ final class LegacyFilesPage {
 			$this->render_result( $active );
 			return;
 		}
+		self::drop_stale_checks( array_keys( $sources ) );
 		foreach ( $sources as $key => $source ) {
 			// A run left behind (its tab closed mid-run) deleted files the
-			// saved summary still counts: forget it once, here.
+			// saved summary still counts: forget it once, here. Only a run
+			// with no batch for ImportLock::STALE_AFTER, and only under the
+			// lock: a live run is never locked or written by a visit (its
+			// next batch would be refused, or its progress rolled back), and
+			// it drops the summary itself when it ends.
 			$run = get_option( self::RUN_PREFIX . $key );
-			if ( is_array( $run ) && empty( $run['summary_dropped'] ) ) {
-				LegacyFiles::forget( $key );
-				$run['summary_dropped'] = true;
-				update_option( self::RUN_PREFIX . $key, $run, false );
+			if ( self::abandoned( $run ) && ImportLock::acquire( $key, ImportLock::HOLDER_CLEANUP ) ) {
+				try {
+					wp_cache_delete( self::RUN_PREFIX . $key, 'options' );
+					$run = get_option( self::RUN_PREFIX . $key );
+					if ( self::abandoned( $run ) ) {
+						LegacyFiles::forget( $key );
+						$run['summary_dropped'] = true;
+						update_option( self::RUN_PREFIX . $key, $run, false );
+					}
+				} finally {
+					ImportLock::release( $key );
+				}
 			}
 			if ( $key === $active ) {
 				$this->render_result( $key );
@@ -415,13 +441,52 @@ final class LegacyFilesPage {
 	}
 
 	/**
-	 * Option holding this user's confirmation check of a source.
+	 * Option holding a user's confirmation check of a source.
 	 *
 	 * @param string $source_key Source key.
+	 * @param int    $user_id    User id (default: the current user).
 	 * @return string
 	 */
-	public static function confirm_store( $source_key ) {
-		return LegacyFiles::CHECK_PREFIX . $source_key . '_user_' . get_current_user_id();
+	public static function confirm_store( $source_key, $user_id = 0 ) {
+		return LegacyFiles::CHECK_PREFIX . $source_key . '_user_' . ( $user_id ? (int) $user_id : get_current_user_id() );
+	}
+
+	/**
+	 * Remove every user's confirmation check of these sources that is older
+	 * than a check may resume ({@see LegacyFiles::check()}), so nobody is
+	 * still using it. Found by option name, so a user who lost the role or
+	 * is not a member of this site is swept too. A newer one is kept.
+	 *
+	 * @param array<int, string> $source_keys Source keys.
+	 * @return void
+	 */
+	private static function drop_stale_checks( array $source_keys ) {
+		global $wpdb;
+
+		foreach ( $source_keys as $key ) {
+			$names = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- this plugin's own per-user options, found by name prefix; no WordPress API lists options by prefix, and the list must be fresh.
+				$wpdb->prepare( 'SELECT option_name FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( LegacyFiles::CHECK_PREFIX . $key . '_user_' ) . '%' )
+			);
+			foreach ( (array) $names as $store ) {
+				$state = get_option( $store );
+				if ( false !== $state && ( ! is_array( $state ) || ! isset( $state['time'] ) || time() - (int) $state['time'] >= LegacyFiles::CACHE_TTL ) ) {
+					delete_option( $store );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Whether a saved run is one a visit may mark: left behind, with no batch
+	 * for {@see ImportLock::STALE_AFTER} (a run saved before batches were
+	 * timed counts as left behind), and its summary not dropped yet.
+	 *
+	 * @param mixed $run Saved run.
+	 * @return bool
+	 */
+	private static function abandoned( $run ) {
+		return is_array( $run ) && empty( $run['summary_dropped'] )
+			&& time() - ( isset( $run['time'] ) ? (int) $run['time'] : 0 ) >= ImportLock::STALE_AFTER;
 	}
 
 	/**

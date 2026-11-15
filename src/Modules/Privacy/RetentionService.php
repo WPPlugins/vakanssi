@@ -34,9 +34,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  * scrub UPDATE) runs inside a {@see Transaction} — mirroring {@see
  * \Vakanssi\Modules\Pipeline\ApplicationService::delete()} — so a mid-cascade
  * failure can never leave a row half-purged (e.g. notes gone but
- * `anonymized_at` unset). CV byte deletion stays first and OUTSIDE that
- * transaction (filesystem deletes are not transactional); a failed byte delete
- * still keeps its file row and defers the deadline exactly as before.
+ * `anonymized_at` unset). The transaction first claims the application row, then
+ * reads its files; CV bytes are deleted before any row is touched, and a byte
+ * delete cannot be rolled back (filesystem deletes are not transactional); a
+ * failed byte delete still keeps its file row and defers the deadline exactly
+ * as before.
  */
 class RetentionService {
 
@@ -169,7 +171,36 @@ class RetentionService {
 				continue;
 			}
 
-			// Remove CV bytes first and OUTSIDE any transaction — filesystem deletes
+			$tx = new Transaction( 'retention' );
+
+			/*
+			 * Claim the application row before reading or scrubbing anything it
+			 * owns, the same way ApplicationService::delete() does, and for the
+			 * same reason, which erasure taught us and anonymisation had not
+			 * learned. The file list is read after the claim too: read before
+			 * it, a re-applied CV attached in between was missing from the list
+			 * and survived on the anonymised row.
+			 *
+			 * purge_linked() walks the child tables one at a time. A note
+			 * written by a recruiter while that walk is in progress
+			 * landed in a table the sweep had already passed and survived it,
+			 * sitting next to a row that now reports `anonymized_at` set: a
+			 * compliance record saying "this application holds no live personal
+			 * data" beside free text naming the candidate. Worse than the
+			 * erasure case, because the purge also clears `retention_until`, so
+			 * the row is never re-selected and the leak is permanent (measured:
+			 * 24 of 24 collisions).
+			 *
+			 * The lock is the same one NotesService::post_note() takes, so the
+			 * two serialise instead of interleaving.
+			 * A row that vanished under us is skipped rather than scrubbed.
+			 */
+			if ( ! $this->applications->find_for_update( $application_id ) ) {
+				$tx->rollback();
+				continue;
+			}
+
+			// Remove CV bytes before any row is touched. Filesystem deletes
 			// are not transactional, so a byte delete that already succeeded can
 			// never be undone by a later rollback. Only COLLECT the file id once its
 			// bytes are confirmed gone; on a failed physical delete keep the row (so
@@ -180,7 +211,15 @@ class RetentionService {
 			// survives a rollback because a LATER step failed, retrying it next run
 			// finds nothing and drops the row again, with an audit row, the same
 			// as any other retried row.
-			$files = $this->files->for_application( $application_id );
+			$files = $this->files->for_application_locked( $application_id );
+			if ( false === $files ) {
+				// The file list could not be read: retry next run, like any rolled-back row.
+				$tx->rollback();
+				if ( $candidate_id ) {
+					$failed_candidate_ids[ $candidate_id ] = true;
+				}
+				continue;
+			}
 
 			// Fail closed while the storage location is not valid: a CV in a
 			// reachable folder cannot be looked for, so dropping its row and
@@ -188,6 +227,7 @@ class RetentionService {
 			// no record of where it is, never to be selected again. Hold the
 			// whole application, and its candidate, untouched.
 			if ( ! $storage_valid && array() !== $files ) {
+				$tx->rollback();
 				++$held_for_storage;
 				if ( $candidate_id ) {
 					$held_candidate_ids[ $candidate_id ] = true;
@@ -232,32 +272,7 @@ class RetentionService {
 			// meta gone but `anonymized_at` unset). Every step is attempted — this
 			// mirrors ApplicationService::delete()'s cascade — and `$ok` is decided
 			// once at the end, so one failure never masks what the other steps did.
-			$tx = new Transaction( 'retention' );
 			$ok = true;
-
-			/*
-			 * Claim the application row before scrubbing anything it owns, the
-			 * same way ApplicationService::delete() does — and for the same
-			 * reason, which erasure taught us and anonymisation had not learned.
-			 *
-			 * purge_linked() walks the child tables one at a time. A note
-			 * written by a recruiter while that walk is in progress
-			 * landed in a table the sweep had already passed and survived it,
-			 * sitting next to a row that now reports `anonymized_at` set: a
-			 * compliance record saying "this application holds no live personal
-			 * data" beside free text naming the candidate. Worse than the
-			 * erasure case, because the purge also clears `retention_until`, so
-			 * the row is never re-selected and the leak is permanent (measured:
-			 * 24 of 24 collisions).
-			 *
-			 * The lock is the same one NotesService::post_note() takes, so the
-			 * two serialise instead of interleaving.
-			 * A row that vanished under us is skipped rather than scrubbed.
-			 */
-			if ( ! $this->applications->find_for_update( $application_id ) ) {
-				$tx->rollback();
-				continue;
-			}
 
 			foreach ( $file_ids_to_delete as $file_id ) {
 				if ( false === $this->files->delete( $file_id ) ) {

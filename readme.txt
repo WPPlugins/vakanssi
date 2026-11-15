@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.16
+Stable tag: 1.3.17
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -237,6 +237,14 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.17 =
+* Changed: when someone already in Vakanssi applies again, their saved name, phone and location are no longer replaced by what they typed. Empty fields are filled in. If the new details differ, the application shows a "Submitted with different details" note so you can decide what to keep.
+* Fixed: a CV sent with a new application at the moment that application was deleted, erased or purged by retention could be left behind.
+* Fixed: a delete or retention purge that hit a busy database could remove the application but keep its CV. It now stops, keeps both, and asks you to try again instead of pointing at file permissions.
+* Fixed: many CV downloads sent at once could get past the download limit.
+* Fixed: an import and the old CV file cleanup could start at the same time. Opening Tools > Import no longer interrupts a running cleanup, and the counts it shows after a stopped cleanup are current.
+* Developers: new application meta submitted_details, included in the personal data export and removed by erasure and retention.
+
 = 1.3.16 =
 * New: after an import from WP Job Openings or Simple Job Board, Tools > Import finds the CV files the old plugin still keeps in its uploads folder, which your web server may serve to anyone with the link. Delete the files Vakanssi holds a checked copy of in one click. Files with no copy in Vakanssi are listed and need a second confirmation. Until the folder is clean, a reminder shows on Vakanssi screens, in Site Health and under Tools > Status.
 * Changed: the import's finish note no longer says you can deactivate the old plugin while its CV files are still there.
@@ -251,16 +259,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: after "Discard mine and load theirs", the initials on the board card and in the List follow the new name without a reload.
 * Fixed: the review request no longer draws a focus ring around the page title it moves focus to.
 * Developers: a large integer added to an audit entry through the audit filter is stored exactly, as a string. New helper vakanssi_time_format().
-
-= 1.3.14 =
-* New: once Vakanssi is in real use (two weeks after install, plus five applications or a first hire), it asks people who manage its settings for a review on WordPress.org, on Vakanssi's own screens only. Choose Leave a review, Maybe later (asks again in 30 days) or Don't ask again; the choice is saved for each person.
-* Fixed: when a candidate sends a new application to the same job with changed contact details while you are editing them, the clash message now says the candidate changed them, as it already did for another job.
-* Developers: a resend to the same job that changed the candidate's details now logs an application_created audit row on the existing application, so that row does not always mean a new application. New user meta vakanssi_review_prompt, removed on uninstall.
-
-= 1.3.13 =
-* Fixed: when a candidate applies to another job with changed contact details while you are editing them, the clash message now says the candidate changed them, instead of blaming you or a teammate. A clash nobody can be named for no longer says a teammate caused it.
-* Fixed: "Discard mine and load theirs" now also updates the board card and the List row, not only the drawer.
-* Fixed: in Hebrew, a clash message that names a teammate keeps the name and the sentence in the right order.
-* Changed: staff whose role lets them add notes or change interviews but not view the application (custom roles only) no longer get teammates' notes, interview details or names back.
-* Developers: every write route answers a requester who may not view the application with the reduced shape, audit rows carry candidate_version, and schema 20 adds an index on candidates.updated_at.
 

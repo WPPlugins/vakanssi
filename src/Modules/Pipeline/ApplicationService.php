@@ -84,6 +84,16 @@ class ApplicationService {
 	private $storage_blocked = false;
 
 	/**
+	 * Whether the last {@see delete()} call was refused because a stored file
+	 * could not be removed (or probed as not removable). Any other refusal (a
+	 * lock wait that timed out, a failed query) leaves it false, so a caller
+	 * blames file permissions only when files were the cause.
+	 *
+	 * @var bool
+	 */
+	private $file_blocked = false;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param ApplicationRepository|null     $applications Application repo.
@@ -171,6 +181,7 @@ class ApplicationService {
 
 		$this->unfound         = array();
 		$this->storage_blocked = false;
+		$this->file_blocked    = false;
 
 		$application_id = (int) $application_id;
 		$application    = $this->applications->find( $application_id );
@@ -178,7 +189,36 @@ class ApplicationService {
 			return false;
 		}
 
-		$files = $this->files->for_application( $application_id );
+		$tx = new \Vakanssi\Support\Transaction( 'app_delete' );
+
+		/*
+		 * Claim the row before reading or touching anything it owns. Two
+		 * purposes, both established by live two-user races:
+		 *
+		 *  1. Two admins deleting the same application both passed the find()
+		 *     above before either committed, so both cascaded, both answered
+		 *     `200 deleted:true`, and the audit trail recorded the deletion
+		 *     TWICE, by two different people, with `vakanssi/application/deleted`
+		 *     (menu counts, stage-event purge, job reaper) firing twice for one
+		 *     deletion. Whoever takes this lock owns the deletion; the loser
+		 *     re-reads nothing and reports it did not delete.
+		 *  2. It is the mutex a child writer takes (see
+		 *     ApplicationRepository::find_for_update()), so a note, evaluation
+		 *     or file cannot be inserted in the middle of the cascade and
+		 *     survive it as unreachable PII. The file list is read after the
+		 *     claim for the same reason: read before it, a CV attached in
+		 *     between was missing from the list and outlived the delete.
+		 */
+		if ( ! $this->applications->find_for_update( $application_id ) ) {
+			$tx->rollback();
+			return false;
+		}
+
+		$files = $this->files->for_application_locked( $application_id );
+		if ( false === $files ) {
+			$tx->rollback();
+			return false;
+		}
 
 		// Pre-flight: probe EVERY file's deletability WITHOUT deleting any
 		// bytes yet. Without this, a permissions problem on file N would only
@@ -189,6 +229,8 @@ class ApplicationService {
 		// all-or-nothing: either every file is attempted, or none is.
 		foreach ( $files as $file ) {
 			if ( 'undeletable' === $this->storage->deletability_status( (string) $file['path'] ) ) {
+				$this->file_blocked = true;
+
 				$context = array(
 					'application_id' => $application_id,
 					'path'           => (string) $file['path'],
@@ -197,6 +239,7 @@ class ApplicationService {
 					$this->storage_blocked = true;
 					$context['reason']     = 'storage_location_invalid';
 				}
+				$tx->rollback();
 				$this->audit->log( 'file', (int) $file['id'], 'file_delete_failed', $context );
 				return false;
 			}
@@ -206,6 +249,8 @@ class ApplicationService {
 			$status = $this->storage->delete_stored_status( (string) $file['path'] );
 
 			if ( 'failed' === $status ) {
+				$this->file_blocked = true;
+				$tx->rollback();
 				$this->audit->log(
 					'file',
 					(int) $file['id'],
@@ -234,29 +279,6 @@ class ApplicationService {
 					'path'   => basename( (string) $file['path'] ),
 				);
 			}
-		}
-
-		$tx = new \Vakanssi\Support\Transaction( 'app_delete' );
-
-		/*
-		 * Claim the row before touching anything it owns. Two purposes, both
-		 * established by live two-user races:
-		 *
-		 *  1. Two admins deleting the same application both passed the find()
-		 *     above before either committed, so both cascaded, both answered
-		 *     `200 deleted:true`, and the audit trail recorded the deletion
-		 *     TWICE, by two different people — with `vakanssi/application/deleted`
-		 *     (menu counts, stage-event purge, job reaper) firing twice for one
-		 *     deletion. Whoever takes this lock owns the deletion; the loser
-		 *     re-reads nothing and reports it did not delete.
-		 *  2. It is the mutex a child writer takes (see
-		 *     ApplicationRepository::find_for_update()), so a note or
-		 *     evaluation cannot be inserted in the middle of the cascade and
-		 *     survive it as unreachable PII.
-		 */
-		if ( ! $this->applications->find_for_update( $application_id ) ) {
-			$tx->rollback();
-			return false;
 		}
 
 		// The bytes are already handled; now delete the file ROWS. On rollback
@@ -375,6 +397,16 @@ class ApplicationService {
 	 */
 	public function storage_location_blocked() {
 		return $this->storage_blocked;
+	}
+
+	/**
+	 * Whether the last {@see delete()} call was refused because a stored file
+	 * could not be removed, as opposed to a lock wait or a database error.
+	 *
+	 * @return bool
+	 */
+	public function file_removal_blocked() {
+		return $this->file_blocked;
 	}
 
 	/**
@@ -591,6 +623,17 @@ class ApplicationService {
 			return $stored;
 		}
 
+		// The application may have been deleted or anonymised while the upload
+		// was stored. Insert only while holding the live row, the lock delete()
+		// and the retention purge take before they clear it, so a file is never
+		// added to an application they already cleared.
+		$tx = new \Vakanssi\Support\Transaction( 'attach_file' );
+		if ( ! $this->applications->find_live_for_update( $application_id ) ) {
+			$tx->rollback();
+			$this->storage->delete_stored( $stored['path'] );
+			return new \WP_Error( 'vakanssi_not_found', __( 'Application not found.', 'vakanssi' ), array( 'status' => 404 ) );
+		}
+
 		$file_id = $this->files->insert(
 			array(
 				'application_id' => $application_id,
@@ -604,6 +647,9 @@ class ApplicationService {
 		);
 
 		if ( ! $file_id ) {
+			$tx->rollback();
+		}
+		if ( ! $file_id || ! $tx->commit() ) {
 			// The DB write failed after the bytes landed — delete them so nothing
 			// is orphaned, mirroring the intake capture's rollback discipline.
 			$this->storage->delete_stored( $stored['path'] );
@@ -612,10 +658,8 @@ class ApplicationService {
 
 		$this->audit->log( 'file', (int) $file_id, 'cv_uploaded', array( 'application_id' => $application_id ) );
 
-		// The application was already confirmed to exist at the top of this
-		// method, so — unlike the intake capture path, where a file can be
-		// stored before its application row exists — it is safe to fire
-		// immediately.
+		// The row was committed while the live application was locked, so it
+		// is safe to fire now.
 		/**
 		 * This action is documented in {@see \Vakanssi\Modules\Intake\CaptureService::fire_cv_stored()}.
 		 *

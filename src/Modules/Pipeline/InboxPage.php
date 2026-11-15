@@ -645,7 +645,9 @@ class InboxPage {
 			foreach ( $this->authz->filter_allowed( $user, 'delete_application', $ids ) as $id ) {
 				if ( $this->applications->delete( $id ) ) {
 					++$count;
-				} else {
+				} elseif ( ( new \Vakanssi\Database\Repositories\ApplicationRepository() )->find( $id ) ) {
+					// Only an application still there was kept; one already
+					// gone (a teammate deleted it first, a stale tab) is not.
 					++$retained;
 				}
 			}
@@ -724,19 +726,20 @@ class InboxPage {
 				esc_html( sprintf( /* translators: %d: count. */ _n( '%d application deleted.', '%d applications deleted.', $deleted, 'vakanssi' ), $deleted ) )
 			);
 		}
-		// A retained/failed count means at least one application was KEPT
-		// because a stored file could not be removed (see
-		// ApplicationService::delete()) — surface it rather than let the
+		// A retained/failed count means at least one application was KEPT:
+		// a stored file could not be removed, or the delete could not run
+		// right now (a lock wait or a failed query; see
+		// ApplicationService::delete()). Surface it rather than let the
 		// success notice above silently under-report what happened.
 		if ( $delete_retained > 0 ) {
 			printf(
 				'<div class="notice notice-warning is-dismissible"><p>%s</p></div>',
 				esc_html(
 					sprintf(
-						/* translators: %d: count of applications kept because a stored file could not be removed. */
+						/* translators: %d: count of applications kept because they could not be deleted (a stored file could not be removed, or the delete could not run right now). */
 						_n(
-							'%d application could not be deleted; a stored file could not be removed. Check file permissions and try again.',
-							'%d applications could not be deleted; a stored file could not be removed. Check file permissions and try again.',
+							'%d application could not be deleted and was kept. Try again; if it is kept again, check that the server can delete files in the candidate file folder.',
+							'%d applications could not be deleted and were kept. Try again; if they are kept again, check that the server can delete files in the candidate file folder.',
 							$delete_retained,
 							'vakanssi'
 						),

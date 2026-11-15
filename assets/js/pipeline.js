@@ -344,6 +344,7 @@
 	var ICON_PHONE = 'M4 4h4l2 5-3 2a12 12 0 0 0 6 6l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 2 6a2 2 0 0 1 2-2z';
 	var ICON_PIN = 'M12 21s7-6.2 7-11a7 7 0 1 0-14 0c0 4.8 7 11 7 11z|M12 12.4a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8z';
 	var ICON_LINK = 'M11 5.5 12.5 4a4 4 0 0 1 5.7 5.7L16.5 11.2|M13 18.5 11.5 20a4 4 0 0 1-5.7-5.7L7.5 12.8|M9 15l6-6';
+	var ICON_INFO = 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z|M12 11v5|M12 8h.01';
 
 	/**
 	 * Inline edit form for contact details + source (drawer edit mode).
@@ -1588,7 +1589,13 @@
 					railPhone ? el( 'li', null, railIcon( ICON_PHONE ), el( 'a', { href: 'tel:' + railPhone.replace( /[^+\d]/g, '' ), dir: 'ltr' }, railPhone ) ) : null,
 					railLinked ? el( 'li', null, railIcon( ICON_LINK ), el( 'a', { href: railLinked, target: '_blank', rel: 'noopener noreferrer' }, __( 'LinkedIn profile', 'vakanssi' ) ) ) : null,
 					hasCountry ? el( 'li', null, railIcon( ICON_PIN ), el( 'span', null, elig.country_name,
-						'ineligible' === elig.status ? el( 'span', { className: 'vakanssi-rail-flag' }, ' · ' + __( 'outside eligible countries', 'vakanssi' ) ) : null ) ) : null
+						'ineligible' === elig.status ? el( 'span', { className: 'vakanssi-rail-flag' }, ' · ' + __( 'outside eligible countries', 'vakanssi' ) ) : null ) ) : null,
+					// Details typed in with this application that differ from the
+					// person's stored ones, which a re-apply never replaces. The
+					// server words it; React renders it as text.
+					( 'string' === typeof data.details_note && data.details_note )
+						? el( 'li', { className: 'vakanssi-rail-details-note' }, railIcon( ICON_INFO ), el( 'span', { className: 'vakanssi-rail-muted' }, data.details_note ) )
+						: null
 				),
 				// Applied date + source live in the header subtitle ("Applied … ·
 				// via …"), so the rail doesn't repeat them — keeping it a compact,

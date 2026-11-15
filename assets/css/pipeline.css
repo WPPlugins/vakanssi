@@ -1053,6 +1053,17 @@
 	flex: 0 0 auto;
 }
 
+/* A wrapped "Submitted with different details" note: the icon sits on the
+   first line rather than the middle of the block. Other rows stay centred. */
+.vakanssi-rail-contact .vakanssi-rail-details-note {
+	align-items: flex-start;
+	line-height: 1.4;
+}
+
+.vakanssi-rail-contact .vakanssi-rail-details-note .vakanssi-icon {
+	margin-block-start: calc((1.4em - 15px) / 2);
+}
+
 .vakanssi-rail-muted {
 	color: var(--vakanssi-muted, #55736e);
 	font-style: italic;

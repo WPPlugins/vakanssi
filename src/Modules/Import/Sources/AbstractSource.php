@@ -1344,12 +1344,12 @@ abstract class AbstractSource implements SourceInterface {
 	/**
 	 * Blank out incoming name parts that would replace a fuller stored name.
 	 *
-	 * `CandidateRepository::upsert_by_identity()` only writes non-empty values
-	 * onto an existing candidate, so emptying a part here means "keep what is
-	 * already stored". A part is only allowed through when it is strictly
-	 * longer than the stored one — that is what makes "Ada L." lose to the
-	 * already-recorded "Ada Lovelace" while a genuinely fuller later spelling
-	 * still wins.
+	 * `CandidateRepository::upsert_by_identity()` never blanks a stored value,
+	 * so emptying a part here means "keep what is already stored". Since
+	 * 1.3.17 it also never replaces one (it fills only empty fields), so a
+	 * stored name always stays: a later "Ada L." still loses to a stored
+	 * "Ada Lovelace", and a fuller later spelling no longer replaces a
+	 * shorter stored one. This check is now a second guard for that rule.
 	 *
 	 * @param array{first: string, last: string} $split    Incoming split name.
 	 * @param array<string, mixed>               $existing Stored candidate row.

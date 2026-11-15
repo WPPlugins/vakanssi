@@ -61,6 +61,31 @@ class FileRepository extends Repository {
 	}
 
 	/**
+	 * All file rows for an application, as a locking read. Call it inside a
+	 * transaction that already holds the application row
+	 * ({@see ApplicationRepository::find_for_update()}): it reads the rows as
+	 * committed now, not as an older snapshot, so a file attached just before
+	 * the lock was taken is included.
+	 *
+	 * A failed query (a lock-wait timeout, a deadlock) returns false, never an
+	 * empty list: callers delete what this lists, so "could not read" must not
+	 * look like "no files".
+	 *
+	 * @param int $application_id Application id.
+	 * @return array<int, array<string, mixed>>|false
+	 */
+	public function for_application_locked( $application_id ) {
+		global $wpdb;
+
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_files; no WordPress API reads or writes plugin tables, and this locking read (FOR UPDATE) is not cached because a cached row would bypass the lock.
+			$wpdb->prepare( 'SELECT * FROM %i WHERE application_id = %d ORDER BY id ASC FOR UPDATE', array( $this->full_table(), (int) $application_id ) ),
+			ARRAY_A
+		);
+
+		return '' === $wpdb->last_error ? (array) $rows : false;
+	}
+
+	/**
 	 * ALL files for several applications at once, keyed by application id.
 	 *
 	 * The batched twin of {@see for_application()} — same columns, same order

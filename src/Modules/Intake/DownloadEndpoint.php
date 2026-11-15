@@ -11,6 +11,7 @@ use Vakanssi\Audit\AuditLogger;
 use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Security\AuthorizationPolicy;
 use Vakanssi\Security\ProtectedStorage;
+use Vakanssi\Support\RateCounter;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -241,21 +242,17 @@ class DownloadEndpoint {
 	}
 
 	/**
-	 * Per-user download rate limiting.
+	 * Per-user download rate limiting: at most `vakanssi/intake/download_rate_limit`
+	 * downloads (default 30) per user in a one-minute window.
 	 *
-	 * @return bool
+	 * @return bool Whether this request is over the limit.
 	 */
 	private function is_rate_limited() {
 		$max = (int) apply_filters( 'vakanssi/intake/download_rate_limit', 30 );
-		$key = 'vakanssi_dl_' . get_current_user_id();
 
-		$count = (int) get_transient( $key );
-		if ( $count >= $max ) {
-			return true;
-		}
-
-		set_transient( $key, $count + 1, MINUTE_IN_SECONDS );
-
-		return false;
+		// Count first, then judge the count this request produced: a
+		// get_transient() / set_transient() pair let a parallel burst all read
+		// the same under-limit value and all be served.
+		return RateCounter::increment( 'download_' . get_current_user_id(), MINUTE_IN_SECONDS ) > $max;
 	}
 }

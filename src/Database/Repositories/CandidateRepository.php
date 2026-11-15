@@ -225,6 +225,11 @@ class CandidateRepository extends Repository {
 	const CONTACT_COLUMNS = array( 'email', 'email_normalized', 'first_name', 'last_name', 'phone', 'location', 'meta' );
 
 	/**
+	 * The person's details upsert_by_identity() fills in but never replaces.
+	 */
+	const DETAIL_FIELDS = array( 'first_name', 'last_name', 'phone', 'location' );
+
+	/**
 	 * {@inheritDoc}
 	 */
 	protected function table() {
@@ -315,12 +320,22 @@ class CandidateRepository extends Repository {
 	 * fill-in update() right below — also serialises concurrent retries
 	 * against each other.
 	 *
-	 * @param array<string, mixed> $data Candidate fields (email, first_name, …).
+	 * An existing person keeps their name, phone and location: a submitted
+	 * value only fills a field that is empty on the stored row (owner decision
+	 * 2026-11-15). The submitted values that differ from the stored ones are
+	 * handed back through `$differing`, so a caller that creates an
+	 * application can keep them on it.
+	 *
+	 * @param array<string, mixed>  $data      Candidate fields (email, first_name, …).
+	 * @param array<string, string> $differing Out: field => submitted value, for each
+	 *                                         submitted value the stored person kept
+	 *                                         a different value for. Empty for a new person.
 	 * @return int Candidate id (0 on failure).
 	 */
-	public function upsert_by_identity( array $data ) {
-		$email    = isset( $data['email'] ) ? (string) $data['email'] : '';
-		$identity = EmailIdentity::normalize( $email );
+	public function upsert_by_identity( array $data, &$differing = array() ) {
+		$differing = array();
+		$email     = isset( $data['email'] ) ? (string) $data['email'] : '';
+		$identity  = EmailIdentity::normalize( $email );
 
 		// Store NULL (not '') when there is no identity, so the unique key allows
 		// multiple email-less candidates.
@@ -329,7 +344,7 @@ class CandidateRepository extends Repository {
 		if ( '' !== $identity ) {
 			$existing = $this->find_by_identity( $identity );
 			if ( $existing ) {
-				$this->fill_in_non_empty( (int) $existing['id'], $data );
+				$differing = $this->fill_in_empty( $existing, $data );
 				return (int) $existing['id'];
 			}
 		}
@@ -348,30 +363,60 @@ class CandidateRepository extends Repository {
 			return 0;
 		}
 
-		$this->fill_in_non_empty( (int) $existing['id'], $data );
+		$differing = $this->fill_in_empty( $existing, $data );
 		return (int) $existing['id'];
 	}
 
 	/**
-	 * Apply newly-provided, non-empty values onto an existing candidate row.
-	 * Fields left blank/absent in $data are never used to blank out an
-	 * existing value. Shared by the found-on-first-check path and the
-	 * identity-race retry path in upsert_by_identity() above.
+	 * Fill the existing candidate's EMPTY fields from the submitted values,
+	 * and report the submitted values that differ from a stored one. A stored
+	 * value is never replaced, and a blank submitted value never blanks one.
+	 * Shared by the found-on-first-check path and the identity-race retry
+	 * path in upsert_by_identity() above.
 	 *
-	 * @param int                  $id   Existing candidate id.
-	 * @param array<string, mixed> $data Candidate fields (email, first_name, …).
-	 * @return void
+	 * A difference ignores case and spacing, and for a phone everything but
+	 * the digits, so "+972 50-123 4567" does not differ from "+972501234567".
+	 *
+	 * @param array<string, mixed> $existing Existing candidate row.
+	 * @param array<string, mixed> $data     Candidate fields (email, first_name, …).
+	 * @return array<string, string> Field => submitted value that differs from the stored one.
 	 */
-	private function fill_in_non_empty( $id, array $data ) {
-		$update = array();
-		foreach ( array( 'first_name', 'last_name', 'phone', 'location' ) as $field ) {
-			if ( ! empty( $data[ $field ] ) ) {
+	private function fill_in_empty( array $existing, array $data ) {
+		$update    = array();
+		$differing = array();
+		foreach ( self::DETAIL_FIELDS as $field ) {
+			$submitted = isset( $data[ $field ] ) ? trim( (string) $data[ $field ] ) : '';
+			$stored    = isset( $existing[ $field ] ) ? trim( (string) $existing[ $field ] ) : '';
+			if ( '' === $submitted ) {
+				continue;
+			}
+			if ( '' === $stored ) {
 				$update[ $field ] = $data[ $field ];
+			} elseif ( self::comparable( $field, $submitted ) !== self::comparable( $field, $stored ) ) {
+				$differing[ $field ] = $submitted;
 			}
 		}
 		if ( $update ) {
-			$this->update( $id, $update );
+			$this->update( (int) $existing['id'], $update );
 		}
+
+		return $differing;
+	}
+
+	/**
+	 * A detail reduced to what makes it a different value.
+	 *
+	 * @param string $field Field name.
+	 * @param string $value Value.
+	 * @return string
+	 */
+	private static function comparable( $field, $value ) {
+		if ( 'phone' === $field ) {
+			return (string) preg_replace( '/\D+/', '', $value );
+		}
+		$value = (string) preg_replace( '/\s+/', ' ', $value );
+
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $value, 'UTF-8' ) : strtolower( $value );
 	}
 
 	/**

@@ -46,6 +46,14 @@ class CaptureService {
 	const PERSIST_ATTEMPTS = 6;
 
 	/**
+	 * The applications staff created in this request (Add application), as
+	 * "site id:application id" => true. See {@see staff_created()}.
+	 *
+	 * @var array<string, bool>
+	 */
+	private static $staff_created = array();
+
+	/**
 	 * @var CandidateRepository
 	 */
 	private $candidates;
@@ -394,6 +402,14 @@ class CaptureService {
 	const COVER_LETTER_MAX = 20000;
 
 	/**
+	 * Application meta key holding the details typed in that differ from the
+	 * person's stored ones (JSON object of field => value). Candidate PII:
+	 * the privacy export, the eraser and the retention purge cover it with
+	 * the rest of the application's meta.
+	 */
+	const SUBMITTED_DETAILS_KEY = 'submitted_details';
+
+	/**
 	 * The first field that is longer than we are willing to store.
 	 *
 	 * For most fields "willing" means the column width. The cover letter has no
@@ -535,15 +551,24 @@ class CaptureService {
 		// it, so the audit row below can say whether this application changed
 		// a returning candidate's details.
 		$returning    = $this->candidates->find_by_identity( EmailIdentity::normalize( isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '' ) );
-		$candidate_id = $this->candidates->upsert_by_identity(
-			array(
-				'email'      => isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '',
-				'first_name' => isset( $data['first_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['first_name'] ) ) : '',
-				'last_name'  => isset( $data['last_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['last_name'] ) ) : '',
-				'phone'      => isset( $data['phone'] ) ? Sanitizer::without_null_bytes( $this->normalize_phone( $data['phone'] ) ) : '',
-				'source'     => isset( $data['source'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['source'] ) ) : '',
-			)
+		$differing    = array();
+		$person       = array(
+			'email'      => isset( $data['email'] ) ? sanitize_email( $data['email'] ) : '',
+			'first_name' => isset( $data['first_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['first_name'] ) ) : '',
+			'last_name'  => isset( $data['last_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['last_name'] ) ) : '',
+			'phone'      => isset( $data['phone'] ) ? Sanitizer::without_null_bytes( $this->normalize_phone( $data['phone'] ) ) : '',
+			'source'     => isset( $data['source'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( $data['source'] ) ) : '',
 		);
+		$candidate_id = $this->candidates->upsert_by_identity( $person, $differing );
+
+		// The details this submission gave at all: a field left blank says
+		// nothing about the stored one (see keep_submitted_details()).
+		$resubmitted = array();
+		foreach ( CandidateRepository::DETAIL_FIELDS as $field ) {
+			if ( isset( $person[ $field ] ) && '' !== trim( (string) $person[ $field ] ) ) {
+				$resubmitted[] = $field;
+			}
+		}
 
 		if ( ! $candidate_id ) {
 			return $this->fail( $tx, $stored_cv, 'vakanssi_candidate', __( 'We could not save your details. Please try again.', 'vakanssi' ) );
@@ -559,8 +584,8 @@ class CaptureService {
 		// application that was anonymized IN PLACE (status still 'active', but
 		// excluded via `anonymized_at IS NULL` — see the same docblock) — only
 		// a genuinely live ACTIVE one does. Treated as idempotent success: the
-		// candidate upsert above still commits (their contact details stay
-		// fresh), but no second application/file row is written and the
+		// candidate upsert above still commits (it fills only details the
+		// person was missing), but no second application/file row is written and the
 		// "created" hook does not fire again (no duplicate confirmation email,
 		// and nothing hooked to it runs twice). Not an enumeration oracle: the
 		// submitter supplied their own email, so nothing here reveals
@@ -582,6 +607,8 @@ class CaptureService {
 		if ( $block_duplicate_active ) {
 			$existing_application_id = $this->applications->find_active_for_job_candidate( $job_id, $candidate_id );
 			if ( $existing_application_id ) {
+				// Merged into the note an earlier resend may have left.
+				$this->keep_submitted_details( (int) $existing_application_id, $differing, $resubmitted, true );
 				$tx->commit();
 
 				// The CV is the one thing a re-applying candidate is usually
@@ -589,9 +616,8 @@ class CaptureService {
 				// "Thank you", so someone who noticed they had attached the
 				// wrong file could resubmit, be told it worked, and leave the
 				// recruiter reading the wrong document. Everything else about
-				// the resubmission was already being kept — the candidate
-				// upsert above commits their corrected name and phone — so
-				// dropping only the attachment was the odd one out.
+				// the resubmission is kept: details that differ from the
+				// person's stored ones go on this application, just above.
 				//
 				// Attaching it to the SAME application preserves every property
 				// this guard exists for: one application, one pipeline card, no
@@ -779,6 +805,10 @@ class CaptureService {
 			}
 		}
 
+		// Details typed in that differ from the person's stored ones, which
+		// the upsert kept (see CandidateRepository::upsert_by_identity()).
+		$this->keep_submitted_details( $application_id, $differing, $resubmitted );
+
 		$tx->commit();
 
 		// 6. Audit + extension hook (after the commit, so observers see a durable row).
@@ -793,6 +823,10 @@ class CaptureService {
 			$this->fire_cv_stored( $stored_cv, $application_id );
 		}
 
+		if ( ! $native ) {
+			self::$staff_created[ self::staff_key( $application_id ) ] = true;
+		}
+
 		/**
 		 * Fires after an application has been captured.
 		 *
@@ -805,6 +839,95 @@ class CaptureService {
 		do_action( 'vakanssi/application/created', $application_id, $candidate_id, $data );
 
 		return $application_id;
+	}
+
+	/**
+	 * Keep the submitted details that differ from the person's stored ones on
+	 * the application, for the drawer note ({@see submitted_details_note()}).
+	 *
+	 * Merged field by field into any note the application already has (a
+	 * resend to the same job): a field given again and differing sets its
+	 * value; a field given again and matching the person's record (or filling
+	 * an empty one) is taken out of the note; a field left blank keeps what
+	 * the note had. The row is removed when nothing is left.
+	 *
+	 * @param int                   $application_id Application id.
+	 * @param array<string, string> $differing      Field => submitted value that differs.
+	 * @param string[]              $resubmitted    Fields this submission gave a value for.
+	 * @param bool                  $merge          Merge into a note the application may already have.
+	 * @return void
+	 */
+	private function keep_submitted_details( $application_id, array $differing, array $resubmitted, $merge = false ) {
+		$note = array();
+		if ( $merge ) {
+			$row     = $this->meta->find_for( (int) $application_id, self::SUBMITTED_DETAILS_KEY );
+			$decoded = $row ? json_decode( (string) $row['meta_value'], true ) : null;
+			$note    = is_array( $decoded ) ? $decoded : array();
+		} elseif ( array() === $differing ) {
+			return;
+		}
+		$before = $note;
+
+		foreach ( $resubmitted as $field ) {
+			if ( isset( $differing[ $field ] ) ) {
+				$note[ $field ] = $differing[ $field ];
+			} else {
+				unset( $note[ $field ] );
+			}
+		}
+
+		if ( $note !== $before || ! $merge ) {
+			// A blank value deletes the row (ApplicationMetaRepository::set()).
+			$this->meta->set( (int) $application_id, self::SUBMITTED_DETAILS_KEY, array() === $note ? '' : (string) wp_json_encode( $note ) );
+		}
+	}
+
+	/**
+	 * Whether staff created this application in the current request (the
+	 * Add application screen, `$native` false), for a listener on
+	 * `vakanssi/application/created` that must tell the two producers apart.
+	 *
+	 * @param int $application_id Application id.
+	 * @return bool
+	 */
+	public static function staff_created( $application_id ) {
+		return isset( self::$staff_created[ self::staff_key( $application_id ) ] );
+	}
+
+	/**
+	 * The {@see $staff_created} key: the site as well as the id, since a
+	 * multisite request can switch sites and ids repeat across sites.
+	 *
+	 * @param int $application_id Application id.
+	 * @return string
+	 */
+	private static function staff_key( $application_id ) {
+		return get_current_blog_id() . ':' . (int) $application_id;
+	}
+
+	/**
+	 * The staff note for an application's stored submitted details, e.g.
+	 * "Submitted with different details: phone number +972 50 000 0000, last
+	 * name Levi." Empty when there are none. Plain text: the caller escapes.
+	 *
+	 * @param mixed $stored The stored meta value (JSON object of field => value).
+	 * @return string
+	 */
+	public static function submitted_details_note( $stored ) {
+		$values = is_string( $stored ) ? json_decode( $stored, true ) : null;
+		$limits = self::length_limits();
+		$parts  = array();
+		foreach ( is_array( $values ) ? $values : array() as $field => $value ) {
+			if ( isset( $limits[ $field ] ) && is_scalar( $value ) && '' !== (string) $value ) {
+				$parts[] = $limits[ $field ][1] . ' ' . (string) $value;
+			}
+		}
+		if ( array() === $parts ) {
+			return '';
+		}
+
+		/* translators: %s: a list of fields and the values typed in, e.g. "phone number +972 50 000 0000, last name Levi". */
+		return sprintf( __( 'Submitted with different details: %s.', 'vakanssi' ), implode( ', ', $parts ) );
 	}
 
 	/**
@@ -916,12 +1039,26 @@ class CaptureService {
 			return;
 		}
 
+		// persist() has already committed, so the application may be deleted
+		// (erasure) or anonymised (retention purge) before this row lands. Lock
+		// the live row first, the same mutex NotesService::post_note() takes:
+		// if the delete or purge committed first, this finds nothing and keeps
+		// nothing; if this commits first, ApplicationService::delete(), which
+		// reads the file list under the same lock, removes the new row too.
+		$tx = new Transaction( 'reapply_cv' );
+		if ( ! $this->applications->find_live_for_update( $application_id ) ) {
+			$tx->rollback();
+			$this->delete_stored_cv( $stored_cv );
+			return;
+		}
+
 		$existing = (array) $this->files->for_application( $application_id );
 
 		foreach ( $existing as $file ) {
 			if ( '' !== (string) $stored_cv['hash'] && (string) $file['hash'] === (string) $stored_cv['hash'] ) {
 				// Byte-identical to something already on the application: this
 				// is a resubmit, not a correction. Nothing to keep.
+				$tx->rollback();
 				$this->delete_stored_cv( $stored_cv );
 				return;
 			}
@@ -937,6 +1074,7 @@ class CaptureService {
 		$max = (int) apply_filters( 'vakanssi/intake/max_files_per_application', 10, $application_id );
 
 		if ( $max > 0 && count( $existing ) >= $max ) {
+			$tx->rollback();
 			$this->delete_stored_cv( $stored_cv );
 			return;
 		}
@@ -954,14 +1092,17 @@ class CaptureService {
 		);
 
 		if ( ! $file_id ) {
+			$tx->rollback();
+		}
+		if ( ! $file_id || ! $tx->commit() ) {
 			$this->delete_stored_cv( $stored_cv );
 			return;
 		}
 
 		$this->audit->log( 'application', $application_id, 'cv_reattached', array( 'file_id' => (int) $file_id ) );
 
-		// The application already existed (found via find_active_for_job_candidate()
-		// before this method was ever called), so it is safe to fire immediately.
+		// The row was committed while the live application was locked, so it
+		// is safe to fire now.
 		$this->fire_cv_stored( $stored_cv, $application_id );
 	}
 

@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Privacy;
 
 use Vakanssi\Database\Schema;
+use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Support\EmailIdentity;
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -103,13 +104,15 @@ final class AdditionalRecords {
 	 */
 	private static function labels() {
 		return array(
-			'created_at'      => __( 'Date', 'vakanssi' ),
-			'comment'         => __( 'Comment', 'vakanssi' ),
-			'recommendation'  => __( 'Recommendation', 'vakanssi' ),
-			'scores'          => __( 'Scores', 'vakanssi' ),
-			'tag'             => __( 'Tags', 'vakanssi' ),
-			'country'         => __( 'Country', 'vakanssi' ),
-			'first_viewed_at' => __( 'First viewed by the hiring team', 'vakanssi' ),
+			'created_at'        => __( 'Date', 'vakanssi' ),
+			'comment'           => __( 'Comment', 'vakanssi' ),
+			'recommendation'    => __( 'Recommendation', 'vakanssi' ),
+			'scores'            => __( 'Scores', 'vakanssi' ),
+			'tag'               => __( 'Tags', 'vakanssi' ),
+			'country'           => __( 'Country', 'vakanssi' ),
+			'first_viewed_at'   => __( 'First viewed by the hiring team', 'vakanssi' ),
+			// CaptureService::SUBMITTED_DETAILS_KEY.
+			'submitted_details' => __( 'Submitted details', 'vakanssi' ),
 		);
 	}
 
@@ -211,6 +214,11 @@ final class AdditionalRecords {
 					continue;
 				}
 				$text = self::readable( $value );
+				if ( CaptureService::SUBMITTED_DETAILS_KEY === $key ) {
+					// The details typed in with this application that differ
+					// from the stored ones, in the drawer's own words.
+					$text = CaptureService::submitted_details_note( $value );
+				}
 				if ( '_at' === substr( $key, -3 ) ) {
 					// A stored timestamp (first_viewed_at): UTC, like every
 					// other date in the export.
