@@ -455,6 +455,7 @@ class RetentionService {
 			);
 
 			if ( $scrubbed > 0 ) {
+				$tags_cleared = true;
 
 				// The candidate row itself is scrubbed above, but the person-level
 				// enrichment (linkedin_url/country/website/headline/note) lives
@@ -469,7 +470,7 @@ class RetentionService {
 				// AdditionalRecords.
 				// A failure is not retried here (the candidate is already
 				// blanked), so it is recorded: ids only, no personal data.
-				$leftovers_cleared = ( new AdditionalRecords() )->clear_candidate( $candidate_id, $email );
+				$leftovers_cleared = ( new AdditionalRecords() )->clear_candidate( $candidate_id, $email ) && $tags_cleared;
 				foreach ( $earlier as $address ) {
 					$leftovers_cleared = ( new AdditionalRecords() )->clear_candidate( $candidate_id, $address ) && $leftovers_cleared;
 				}

@@ -210,12 +210,18 @@ class CandidateRepository extends Repository {
 			$wpdb->last_error = $error; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- restores the property the rollback cleared.
 			return false;
 		}
+		// Both checked: a merge runs this inside its own transaction, and
+		// after a failed statement nothing more may run (a deadlock rolls
+		// the whole transaction back; what runs next commits on its own).
 		if ( $moves ) {
 			$this->bump_details_version( (int) $id );
+			if ( '' !== (string) $wpdb->last_error ) {
+				$tx->rollback();
+				return false;
+			}
 		}
-		$tx->commit();
 
-		return $result;
+		return $tx->commit() ? $result : false;
 	}
 
 	/**
@@ -330,9 +336,13 @@ class CandidateRepository extends Repository {
 	 * @param array<string, string> $differing Out: field => submitted value, for each
 	 *                                         submitted value the stored person kept
 	 *                                         a different value for. Empty for a new person.
+	 * @param bool                  $current   Find the person with a locking (current)
+	 *                                         read, for a caller re-resolving inside a
+	 *                                         transaction whose snapshot still shows a
+	 *                                         row deleted since.
 	 * @return int Candidate id (0 on failure).
 	 */
-	public function upsert_by_identity( array $data, &$differing = array() ) {
+	public function upsert_by_identity( array $data, &$differing = array(), $current = false ) {
 		$differing = array();
 		$email     = isset( $data['email'] ) ? (string) $data['email'] : '';
 		$identity  = EmailIdentity::normalize( $email );
@@ -342,7 +352,7 @@ class CandidateRepository extends Repository {
 		$data['email_normalized'] = '' !== $identity ? $identity : null;
 
 		if ( '' !== $identity ) {
-			$existing = $this->find_by_identity( $identity );
+			$existing = $this->find_by_identity( $identity, (bool) $current );
 			if ( $existing ) {
 				$differing = $this->fill_in_empty( $existing, $data );
 				return (int) $existing['id'];
@@ -420,6 +430,18 @@ class CandidateRepository extends Repository {
 	}
 
 	/**
+	 * Whether two values of a detail are the same value, by {@see comparable()}.
+	 *
+	 * @param string $field Field name.
+	 * @param mixed  $a     One value.
+	 * @param mixed  $b     The other.
+	 * @return bool
+	 */
+	public static function same_detail( $field, $a, $b ) {
+		return self::comparable( (string) $field, trim( (string) $a ) ) === self::comparable( (string) $field, trim( (string) $b ) );
+	}
+
+	/**
 	 * A candidate's display name and email, for addressing or snapshotting.
 	 *
 	 * Both interview controllers hand-rolled this as a raw `$wpdb->get_row()`
@@ -485,8 +507,18 @@ class CandidateRepository extends Repository {
 	}
 
 	/**
+	 * Key in the `meta` blob for what merges did not keep: one entry per
+	 * merge, each the duplicate's values that differed from this person's.
+	 * Staff-only; not enrichment, so never in {@see META_KEYS}. Written and
+	 * cleared only through {@see set_meta()}.
+	 */
+	const MERGED_DETAILS_KEY = 'merged_details';
+
+	/**
 	 * Merge an enrichment patch into a candidate's meta. Allowlisted keys only;
 	 * a '' or null value removes the key. Returns false if the row is missing.
+	 * {@see MERGED_DETAILS_KEY} is kept unless the patch names it: a list
+	 * replaces it, anything else removes it.
 	 *
 	 * @param int                    $candidate_id Candidate id.
 	 * @param array<string, ?string> $patch       Key => value (allowlisted).
@@ -519,6 +551,13 @@ class CandidateRepository extends Repository {
 		$replaced = self::decode_emails( $row, self::REPLACED_EMAILS_KEY );
 		if ( $replaced ) {
 			$current[ self::REPLACED_EMAILS_KEY ] = $replaced;
+		}
+
+		// Keep the merge record too: an enrichment edit must not drop it.
+		$decoded = json_decode( (string) ( $row['meta'] ?? '' ), true );
+		$merged  = array_key_exists( self::MERGED_DETAILS_KEY, $patch ) ? $patch[ self::MERGED_DETAILS_KEY ] : ( $decoded[ self::MERGED_DETAILS_KEY ] ?? null );
+		if ( is_array( $merged ) && array() !== $merged ) {
+			$current[ self::MERGED_DETAILS_KEY ] = array_values( $merged );
 		}
 
 		return false !== $this->update( (int) $candidate_id, array( 'meta' => wp_json_encode( $current ) ) );
@@ -880,5 +919,75 @@ class CandidateRepository extends Repository {
 		$wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
 			$wpdb->prepare( 'UPDATE %i SET details_version = details_version + 1 WHERE id = %d', array( $table, (int) $id ) )
 		);
+	}
+
+	/**
+	 * Delete a candidate only while no application points at them.
+	 *
+	 * The erasure and the staff delete remove every application first, but an
+	 * application captured for the person after that list was read would be
+	 * left pointing at a deleted candidate. The check is in the DELETE itself,
+	 * like RetentionService's NOT EXISTS: read-then-act is not a check.
+	 *
+	 * The row is locked first, so a capture holding lock_existing() is waited
+	 * for: measured on MySQL 8.0, the bare DELETE deadlocked with that
+	 * capture's INSERT and was killed, while lock-then-delete waits for the
+	 * capture to commit and then deletes nothing.
+	 *
+	 * @param int $id Candidate id.
+	 * @return int|false 1 when the person is gone (deleted now, or already
+	 *                   gone), 0 when an application points at them, false on
+	 *                   a database error (a lock wait timeout, a deadlock).
+	 */
+	public function delete_if_no_applications( $id ) {
+		global $wpdb;
+
+		$tx     = new Transaction( 'candidate_delete_guarded' );
+		$exists = $this->lock_existing( (int) $id );
+		$error  = $wpdb->last_error;
+		if ( ! $exists ) {
+			$tx->rollback();
+			// Already gone (two deletes of one person) is success, as it was
+			// before the guard.
+			return '' === $error ? 1 : false;
+		}
+
+		$deleted = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_candidates and vakanssi_applications (candidates written, applications checked in the same statement); no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+			$wpdb->prepare( 'DELETE FROM %i WHERE id = %d AND NOT EXISTS ( SELECT 1 FROM %i WHERE candidate_id = %d )', array( $this->full_table(), (int) $id, vakanssi_table( 'applications' ), (int) $id ) )
+		);
+		if ( false === $deleted ) {
+			$tx->rollback();
+			return false;
+		}
+
+		return $tx->commit() ? (int) $deleted : false;
+	}
+
+	/**
+	 * Whether the candidate still exists, holding the row locked until the
+	 * caller's transaction ends, so a delete cannot remove the person before
+	 * an application inserted for them commits.
+	 *
+	 * FOR UPDATE, not a shared lock: the capture goes on to write this row
+	 * (the country and LinkedIn seeds), and on MariaDB 10.11 that upgrade from
+	 * a shared lock deadlocked with a staff delete and lost the application.
+	 *
+	 * @param int         $id       Candidate id.
+	 * @param string|null $identity Also require this normalised email ('' for
+	 *                              a person without one), so a row the purge
+	 *                              blanked or staff re-addressed is not this
+	 *                              applicant. Null: any row with this id.
+	 * @return bool False when the row is gone, no longer matches, or the read failed.
+	 */
+	public function lock_existing( $id, $identity = null ) {
+		global $wpdb;
+
+		if ( null === $identity ) {
+			$found = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i WHERE id = %d FOR UPDATE', array( $this->full_table(), (int) $id ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this locking read is not cached because a cached row would bypass the lock.
+		} else {
+			$found = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM %i WHERE id = %d AND COALESCE( email_normalized, '' ) = %s FOR UPDATE", array( $this->full_table(), (int) $id, (string) $identity ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_candidates; no WordPress API reads or writes plugin tables, and this locking read is not cached because a cached row would bypass the lock.
+		}
+
+		return null !== $found;
 	}
 }

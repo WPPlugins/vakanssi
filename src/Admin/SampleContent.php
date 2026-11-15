@@ -17,6 +17,7 @@ use Vakanssi\Modules\Pipeline\ApplicationService;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\EmailIdentity;
+use Vakanssi\Support\Transaction;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -264,18 +265,20 @@ final class SampleContent {
 		// 2. Candidates recorded at seed time — and only those with zero
 		// remaining applications, so a candidate who later applied for a real
 		// job is kept.
-		$option       = (array) vakanssi_option( self::OPTION, array() );
-		$candidates   = new CandidateRepository();
-		$applications = new ApplicationRepository();
-		$ids          = isset( $option['candidates'] ) ? array_map( 'intval', (array) $option['candidates'] ) : array();
+		$option     = (array) vakanssi_option( self::OPTION, array() );
+		$candidates = new CandidateRepository();
+		$ids        = isset( $option['candidates'] ) ? array_map( 'intval', (array) $option['candidates'] ) : array();
 		foreach ( $ids as $candidate_id ) {
-			if ( array() !== $applications->ids_for_candidate( $candidate_id ) ) {
-				continue;
-			}
-			// $wpdb->delete() answers 0, not false, when the row was already
-			// gone (a person deleted it, or an earlier removal did), and that
-			// was counted as a removal.
-			if ( (int) $candidates->delete( $candidate_id ) > 0 ) {
+			// The row is locked first, as every candidate delete does, and
+			// the "no application" check is in the DELETE itself: read
+			// first, an application arriving in between was orphaned. A row
+			// already gone (a person deleted it, or an earlier removal did)
+			// is not counted as a removal.
+			$tx      = new Transaction( 'sample_candidate_delete' );
+			$removed = $candidates->lock_existing( $candidate_id ) && 1 === (int) $candidates->delete_if_no_applications( $candidate_id );
+			if ( ! $removed ) {
+				$tx->rollback();
+			} elseif ( $tx->commit() ) {
 				++$counts['candidates'];
 			}
 		}

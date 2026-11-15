@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.17
+Stable tag: 1.3.18
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -237,6 +237,15 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.18 =
+* Fixed: when someone applied again at the same moment their application, person or data was deleted, erased or purged, the new details or the whole application could be left behind or attached to nobody. Every write onto an existing application or person now waits for, or is refused by, a delete in progress.
+* Fixed: deleting or erasing a person while they applied again no longer leaves their new application and CV attached to no one, and a returning applicant can no longer be told their application arrived when it was not saved.
+* Fixed: a LinkedIn URL typed on a new application that differs from the one on file is shown in the "Submitted with different details" note and included in the personal data export.
+* Fixed: the personal data export now includes the star rating staff gave each application.
+* Fixed: importing from Simple Job Board copies only the applicant's own CV, never another applicant's file named in a form field.
+* Fixed: "Remove all applicant data" no longer says "0 stored file(s) could not be removed" when the storage folder was already gone.
+* Developers: Transaction::after_commit() runs a callback after the outermost commit; vakanssi/application/deleted and its audit row now fire only once a delete has committed.
+
 = 1.3.17 =
 * Changed: when someone already in Vakanssi applies again, their saved name, phone and location are no longer replaced by what they typed. Empty fields are filled in. If the new details differ, the application shows a "Submitted with different details" note so you can decide what to keep.
 * Fixed: a CV sent with a new application at the moment that application was deleted, erased or purged by retention could be left behind.
@@ -249,14 +258,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * New: after an import from WP Job Openings or Simple Job Board, Tools > Import finds the CV files the old plugin still keeps in its uploads folder, which your web server may serve to anyone with the link. Delete the files Vakanssi holds a checked copy of in one click. Files with no copy in Vakanssi are listed and need a second confirmation. Until the folder is clean, a reminder shows on Vakanssi screens, in Site Health and under Tools > Status.
 * Changed: the import's finish note no longer says you can deactivate the old plugin while its CV files are still there.
 * Developers: new options vakanssi_import_cleanup_* and vakanssi_import_check_*, and user meta vakanssi_legacy_files_snoozed, all removed on uninstall.
-
-= 1.3.15 =
-* New: Tools > Import warns before you import applications from WP Job Openings or Simple Job Board that are older than your retention period, because the daily clean-up would anonymize them right after the import. The notice links to the retention setting.
-* Fixed: on right-to-left sites, a cover letter or note written in a left-to-right language keeps its own reading direction, so its punctuation stays at the end.
-* Fixed: on right-to-left sites, interview emails show the time zone correctly and keep the company name and job title in their own reading direction. Interview times follow the time format in Settings > General.
-* Fixed: someone without permission for a Vakanssi settings or tools action now gets a "not allowed" page (403) instead of a server error (500).
-* Fixed: Add application says so when an older retry link can no longer bring back what you typed.
-* Fixed: after "Discard mine and load theirs", the initials on the board card and in the List follow the new name without a reload.
-* Fixed: the review request no longer draws a focus ring around the page title it moves focus to.
-* Developers: a large integer added to an audit entry through the audit filter is stored exactly, as a string. New helper vakanssi_time_format().
 

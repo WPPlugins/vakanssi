@@ -151,12 +151,15 @@ final class ApplicationDetailsService {
 		// (contact fields on the candidate, source on the application) and the
 		// token covers both, so a concurrent edit to either must invalidate this
 		// one. Inside the transaction, so a lost claim rolls back cleanly and the
-		// winning claim holds its row lock for the rest of the write.
+		// winning claim holds its row lock for the rest of the write. The
+		// candidate row first, then the application: the order every candidate
+		// delete, erasure and merge takes. Application first deadlocked with a
+		// staff delete of the same person (review r1 of PR #543).
 		if ( $has_precondition ) {
 			list( $expected_app, $expected_candidate ) = self::split_version( (string) $expected_version );
 
-			$claimed = 1 === $this->applications->claim_details_version( (int) $application_id, $expected_app )
-				&& 1 === $this->candidates->claim_details_version( (int) $application['candidate_id'], $expected_candidate );
+			$claimed = 1 === $this->candidates->claim_details_version( (int) $application['candidate_id'], $expected_candidate )
+				&& 1 === $this->applications->claim_details_version( (int) $application_id, $expected_app );
 
 			if ( ! $claimed ) {
 				$tx->rollback();
@@ -172,6 +175,11 @@ final class ApplicationDetailsService {
 					)
 				);
 			}
+		} elseif ( ! $this->candidates->lock_existing( (int) $application['candidate_id'] ) ) {
+			global $wpdb;
+			$failed = '' !== $wpdb->last_error;
+			$tx->rollback();
+			return $failed ? new \WP_Error( 'vakanssi_update_failed', __( 'Could not save the changes.', 'vakanssi' ), array( 'status' => 500 ) ) : new \WP_Error( 'vakanssi_not_found', __( 'Candidate not found.', 'vakanssi' ), array( 'status' => 404 ) );
 		}
 
 		$changed         = array();
@@ -213,8 +221,8 @@ final class ApplicationDetailsService {
 		// token, or someone who DID opt in would keep a token that still looks
 		// current after this edit landed.
 		if ( ! $has_precondition ) {
-			$this->applications->bump_details_version( (int) $application_id );
 			$this->candidates->bump_details_version( (int) $application['candidate_id'] );
+			$this->applications->bump_details_version( (int) $application_id );
 		}
 
 		if ( ! $tx->commit() ) {

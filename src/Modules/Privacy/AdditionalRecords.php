@@ -7,6 +7,7 @@
 
 namespace Vakanssi\Modules\Privacy;
 
+use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Database\Schema;
 use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Support\EmailIdentity;
@@ -203,6 +204,25 @@ final class AdditionalRecords {
 			}
 		}
 
+		// What merges did not keep (Merged details), once, with the profile.
+		$row = $first_page ? ( new CandidateRepository() )->find( (int) $candidate_id ) : null;
+		foreach ( self::merged_details( $row ? $row : array() ) as $n => $entry ) {
+			$data = array(
+				array(
+					'name'  => __( 'Merged details', 'vakanssi' ),
+					/* translators: %s: date and time of the merge, UTC. */
+					'value' => sprintf( __( 'Merged on %s', 'vakanssi' ), $entry['at'] ),
+				),
+			);
+			foreach ( $entry['fields'] as $label => $value ) {
+				$data[] = array(
+					'name'  => $label,
+					'value' => $value,
+				);
+			}
+			$items[] = $this->item( 'merged-' . (int) $candidate_id . '-' . $n, $data );
+		}
+
 		$shown = self::shown_meta_keys();
 		foreach ( $app_ids as $app_id ) {
 			$data = array();
@@ -253,7 +273,9 @@ final class AdditionalRecords {
 	public function clear_candidate( $candidate_id, $email ) {
 		global $wpdb;
 
-		$ok = true;
+		// The Merged details record holds the person's own earlier values.
+		$repo = new CandidateRepository();
+		$ok   = ! $repo->find( (int) $candidate_id ) || $repo->set_meta( (int) $candidate_id, array( CandidateRepository::MERGED_DETAILS_KEY => '' ) );
 
 		foreach ( self::linked_tables() as $table => $definition ) {
 			if ( 'candidate_id' !== $definition['link'] || ! Schema::table_exists( $table ) ) {
@@ -399,6 +421,47 @@ final class AdditionalRecords {
 			'name'  => __( 'Position', 'vakanssi' ),
 			'value' => isset( $titles[ $app_id ] ) ? $titles[ $app_id ] : '',
 		);
+	}
+
+	/**
+	 * A candidate's Merged details record, readable: each merge's UTC time and
+	 * the duplicate's differing values, by field label. Shared by the export
+	 * and the candidate profile, so both say the same thing.
+	 *
+	 * @param array<string, mixed> $row Candidate row.
+	 * @return array<int, array{at: string, fields: array<string, string>}>
+	 */
+	public static function merged_details( array $row ) {
+		$labels  = array(
+			'first_name'   => __( 'First name', 'vakanssi' ),
+			'last_name'    => __( 'Last name', 'vakanssi' ),
+			'phone'        => __( 'Phone', 'vakanssi' ),
+			'location'     => __( 'Location', 'vakanssi' ),
+			'linkedin_url' => __( 'LinkedIn', 'vakanssi' ),
+			'country'      => __( 'Country', 'vakanssi' ),
+			'website'      => __( 'Website', 'vakanssi' ),
+			'headline'     => __( 'Headline', 'vakanssi' ),
+			'note'         => __( 'Recruiter note', 'vakanssi' ),
+		);
+		$decoded = json_decode( (string) ( $row['meta'] ?? '' ), true );
+		$entries = is_array( $decoded ) && is_array( $decoded[ CandidateRepository::MERGED_DETAILS_KEY ] ?? null ) ? $decoded[ CandidateRepository::MERGED_DETAILS_KEY ] : array();
+		$out     = array();
+		foreach ( $entries as $entry ) {
+			$fields = array();
+			foreach ( (array) ( is_array( $entry ) ? ( $entry['fields'] ?? array() ) : array() ) as $key => $value ) {
+				if ( isset( $labels[ $key ] ) && is_scalar( $value ) && '' !== (string) $value ) {
+					$fields[ $labels[ $key ] ] = (string) $value;
+				}
+			}
+			if ( array() !== $fields ) {
+				$out[] = array(
+					'at'     => PrivacyExporter::utc( (string) ( $entry['at'] ?? '' ) ),
+					'fields' => $fields,
+				);
+			}
+		}
+
+		return $out;
 	}
 
 	/**

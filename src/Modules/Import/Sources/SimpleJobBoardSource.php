@@ -370,7 +370,7 @@ class SimpleJobBoardSource extends AbstractSource {
 		}
 
 		foreach ( $resume_meta as $value ) {
-			$file = $this->resolve_file_reference( $value );
+			$file = $this->resolve_file_reference( $value, (int) $post->ID, $log );
 			if ( '' !== $file ) {
 				$this->import_local_file( $file, $application_id, $candidate_id, (int) $post->ID, $log, self::strip_upload_prefix( basename( $file ) ) );
 				return;

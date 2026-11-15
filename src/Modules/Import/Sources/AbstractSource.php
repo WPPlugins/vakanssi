@@ -1055,14 +1055,22 @@ abstract class AbstractSource implements SourceInterface {
 	 * attachment id, an upload array (`file`/`path`/`url` keys or a plain
 	 * list), a URL inside the uploads dir, or an absolute path.
 	 *
-	 * @param mixed $value Raw meta value.
+	 * An attachment (by id, or a URL WordPress maps to one) is used only when
+	 * it is filed under the application being imported: these values come
+	 * from fields the applicant typed, so another applicant's attachment id
+	 * would otherwise copy that person's CV onto this application.
+	 *
+	 * @param mixed          $value     Raw meta value.
+	 * @param int            $source_id Source application post id (0: no
+	 *                                  attachment is accepted).
+	 * @param ImportLog|null $log       Where a refused attachment is logged.
 	 * @return string
 	 */
-	protected function resolve_file_reference( $value ) {
+	protected function resolve_file_reference( $value, $source_id = 0, ?ImportLog $log = null ) {
 		if ( is_array( $value ) ) {
 			foreach ( array( 'file', 'path', 'url' ) as $key ) {
 				if ( isset( $value[ $key ] ) && is_scalar( $value[ $key ] ) ) {
-					$file = $this->resolve_file_reference( $value[ $key ] );
+					$file = $this->resolve_file_reference( $value[ $key ], $source_id, $log );
 					if ( '' !== $file ) {
 						return $file;
 					}
@@ -1070,7 +1078,7 @@ abstract class AbstractSource implements SourceInterface {
 			}
 			foreach ( $value as $item ) {
 				if ( is_scalar( $item ) ) {
-					$file = $this->resolve_file_reference( $item );
+					$file = $this->resolve_file_reference( $item, $source_id, $log );
 					if ( '' !== $file ) {
 						return $file;
 					}
@@ -1088,6 +1096,9 @@ abstract class AbstractSource implements SourceInterface {
 			return '';
 		}
 
+		if ( is_numeric( $value ) && ! $this->owns_attachment( (int) $value, $source_id, $log ) ) {
+			return '';
+		}
 		if ( is_numeric( $value ) ) {
 			$file = get_attached_file( (int) $value );
 			return $file && file_exists( $file ) ? $file : '';
@@ -1095,6 +1106,9 @@ abstract class AbstractSource implements SourceInterface {
 
 		if ( preg_match( '#^https?://#i', $value ) ) {
 			$attachment_id = attachment_url_to_postid( $value );
+			if ( $attachment_id > 0 && ! $this->owns_attachment( $attachment_id, $source_id, $log ) ) {
+				return '';
+			}
 			if ( $attachment_id > 0 ) {
 				$file = get_attached_file( $attachment_id );
 				if ( $file && file_exists( $file ) ) {
@@ -1111,14 +1125,66 @@ abstract class AbstractSource implements SourceInterface {
 			$baseurl = (string) $uploads['baseurl'];
 			if ( '' !== $baseurl && 0 === strpos( $value, $baseurl ) ) {
 				$mapped = trailingslashit( $uploads['basedir'] ) . ltrim( substr( $value, strlen( $baseurl ) ), '/' );
-				return $this->confine_to_uploads( $mapped );
+				return $this->unless_foreign( $this->confine_to_uploads( $mapped ), $source_id, $log );
 			}
 			return '';
 		}
 
 		// Raw paths come from SOURCE meta the plugin never wrote — applicant-
 		// defined form fields can put anything here.
-		return $this->confine_to_uploads( $value );
+		return $this->unless_foreign( $this->confine_to_uploads( $value ), $source_id, $log );
+	}
+
+	/**
+	 * A resolved uploads file, or '' when it is another record's attachment.
+	 * A URL spelled differently (a doubled slash) or a plain path reaches the
+	 * same file without attachment_url_to_postid() matching, so the file is
+	 * looked up by the path WordPress stores for an attachment.
+	 *
+	 * @param string         $real      Confined real path, or ''.
+	 * @param int            $source_id Source application post id.
+	 * @param ImportLog|null $log       Import log.
+	 * @return string
+	 */
+	private function unless_foreign( $real, $source_id, ?ImportLog $log ) {
+		$root = realpath( (string) wp_upload_dir()['basedir'] );
+		if ( '' === $real || false === $root ) {
+			return $real;
+		}
+		$ids = get_posts(
+			array(
+				'post_type'   => 'attachment',
+				'post_status' => 'any',
+				'fields'      => 'ids',
+				'numberposts' => 1,
+				'meta_key'    => '_wp_attached_file', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- one exact lookup per resume reference during an import.
+				'meta_value'  => ltrim( substr( $real, strlen( $root ) ), '/' ), // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- as above.
+			)
+		);
+
+		return $ids && ! $this->owns_attachment( (int) $ids[0], $source_id, $log ) ? '' : $real;
+	}
+
+	/**
+	 * Whether an attachment is filed under the source application (its
+	 * post_parent); logs the refusal when it is not.
+	 *
+	 * @param int            $attachment_id Attachment post id.
+	 * @param int            $source_id     Source application post id.
+	 * @param ImportLog|null $log           Import log.
+	 * @return bool
+	 */
+	private function owns_attachment( $attachment_id, $source_id, ?ImportLog $log ) {
+		if ( (int) $source_id > 0 && (int) wp_get_post_parent_id( $attachment_id ) === (int) $source_id ) {
+			return true;
+		}
+		// A number that is not an attachment was never a file: nothing to log.
+		if ( $log && 'attachment' === get_post_type( $attachment_id ) ) {
+			/* translators: 1: attachment id, 2: source application id. */
+			$log->add( sprintf( __( 'Skipped attachment %1$d for application %2$d: it belongs to a different record.', 'vakanssi' ), (int) $attachment_id, (int) $source_id ) );
+		}
+
+		return false;
 	}
 
 	/**

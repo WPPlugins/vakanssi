@@ -243,7 +243,9 @@ final class DataReset {
 		// tells that apart from the genuine "nothing survived" case, so a
 		// guard-abort is never reported as "All applicant data has been
 		// deleted" while every CV byte is still on disk.
-		$storage_ok = ! empty( $storage_result['ok'] ) && 0 === $storage_remaining;
+		// A storage folder that is not there holds no CV either: the same
+		// outcome Multisite::delete_site_files() already counts as clean.
+		$storage_ok = 0 === $storage_remaining && ( ! empty( $storage_result['ok'] ) || ProtectedStorage::OUTCOME_ABSENT === $storage_result['reason'] );
 		$storage->ensure();
 
 		// Re-seed the default pipeline stages so the board still works.

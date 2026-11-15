@@ -362,15 +362,24 @@ class ApplicationService {
 
 		$tx->commit();
 
-		$this->audit->log( 'application', (int) $application_id, 'application_deleted', array( 'job_id' => (int) $application['job_id'] ) );
+		// After the OUTERMOST commit: run inside a candidate delete or an
+		// erasure, a listener that throws (or reads the row back) must not see
+		// work that can still roll back after the CV bytes are gone. On its
+		// own, this runs at once, as before.
+		$audit = $this->audit;
+		\Vakanssi\Support\Transaction::after_commit(
+			static function () use ( $audit, $application_id, $application ) {
+				$audit->log( 'application', (int) $application_id, 'application_deleted', array( 'job_id' => (int) $application['job_id'] ) );
 
-		/**
-		 * Fires after an application is permanently deleted.
-		 *
-		 * @param int                  $application_id Application id.
-		 * @param array<string, mixed> $application    The deleted row.
-		 */
-		do_action( 'vakanssi/application/deleted', (int) $application_id, $application );
+				/**
+				 * Fires after an application is permanently deleted.
+				 *
+				 * @param int                  $application_id Application id.
+				 * @param array<string, mixed> $application    The deleted row.
+				 */
+				do_action( 'vakanssi/application/deleted', (int) $application_id, $application );
+			}
+		);
 
 		return true;
 	}

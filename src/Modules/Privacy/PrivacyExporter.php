@@ -406,6 +406,17 @@ class PrivacyExporter {
 				),
 			);
 
+			// The team's star rating is an opinion about the applicant, so it is
+			// their personal data too. 0 means not rated.
+			$rating = isset( $application['rating'] ) ? (int) $application['rating'] : 0;
+			if ( $rating > 0 ) {
+				$items[] = array(
+					'name'  => __( 'Rating', 'vakanssi' ),
+					/* translators: %d: rating out of four. */
+					'value' => sprintf( __( 'Rated %d of 4', 'vakanssi' ), $rating ),
+				);
+			}
+
 			// Cover letter, if the applicant supplied one.
 			$app_meta = isset( $meta_by_app[ $app_id ] ) ? $meta_by_app[ $app_id ] : array();
 			if ( ! empty( $app_meta['cover_letter'] ) ) {

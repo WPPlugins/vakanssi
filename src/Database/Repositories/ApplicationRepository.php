@@ -617,6 +617,29 @@ class ApplicationRepository extends Repository {
 	}
 
 	/**
+	 * The one path for writing what a candidate sent onto an application that
+	 * already exists (a resend's details note, a re-applied CV, screening
+	 * answers): runs the writes in a transaction holding the live row, the
+	 * lock delete, erasure and the retention purge take before they clear it.
+	 * If one of them committed first, the row is gone or anonymised and
+	 * nothing runs. CandidateDataWritersLockedParticipantsTest lists the callers.
+	 *
+	 * @param string   $name  Transaction label.
+	 * @param int      $id    Application id.
+	 * @param callable $write Does the writes; returns false to undo them.
+	 * @return bool Whether the writes were kept.
+	 */
+	public function write_while_live( $name, $id, callable $write ) {
+		$tx = new Transaction( $name );
+		if ( ! $this->find_live_for_update( (int) $id ) || ! $write() ) {
+			$tx->rollback();
+			return false;
+		}
+
+		return $tx->commit();
+	}
+
+	/**
 	 * Set the status only while the row still carries the stage AND status the
 	 * caller derived its new value from.
 	 *

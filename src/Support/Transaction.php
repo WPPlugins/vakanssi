@@ -107,6 +107,27 @@ final class Transaction {
 	private $closed = false;
 
 	/**
+	 * Protected Transactions open in this process (savepoints included).
+	 *
+	 * @var int
+	 */
+	private static $open = 0;
+
+	/**
+	 * Callbacks {@see after_commit()} queued, each with the level it was queued at.
+	 *
+	 * @var array<int, array{0:int, 1:callable}>
+	 */
+	private static $after_commit = array();
+
+	/**
+	 * This instance's level among the open ones; 0 once settled.
+	 *
+	 * @var int
+	 */
+	private $level = 0;
+
+	/**
 	 * Begin a transaction (or savepoint when already inside one).
 	 *
 	 * @param string $name A short label used to derive a unique savepoint name.
@@ -126,6 +147,71 @@ final class Transaction {
 				++self::$depth;
 			}
 		}
+		if ( $this->protected ) {
+			$this->level = ++self::$open;
+		}
+	}
+
+	/**
+	 * Run a callback once the outermost open Transaction commits: at once when
+	 * none is open, never when the work it reports is rolled back. For audit
+	 * rows and hooks that must not see, or undo, work an outer transaction
+	 * can still roll back (an application delete nested in a candidate delete).
+	 *
+	 * @param callable $callback Callback.
+	 * @return void
+	 */
+	public static function after_commit( callable $callback ) {
+		if ( 0 === self::$open ) {
+			$callback();
+			return;
+		}
+		self::$after_commit[] = array( self::$open, $callback );
+	}
+
+	/**
+	 * Close this instance's level: drop what was queued inside it unless it
+	 * was kept, hand a kept nested level's queue to its parent (so a later
+	 * sibling that rolls back cannot drop committed work's callbacks), and
+	 * run the queue when the outermost one commits.
+	 *
+	 * @param bool $kept Whether its work was committed.
+	 * @return void
+	 */
+	private function settle( $kept ) {
+		$level       = $this->level;
+		$this->level = 0;
+		if ( 0 === $level ) {
+			return;
+		}
+		self::$open = max( 0, self::$open - 1 );
+		if ( ! $kept ) {
+			self::$after_commit = array_filter(
+				self::$after_commit,
+				static function ( $entry ) use ( $level ) {
+					return $entry[0] < $level;
+				}
+			);
+		} elseif ( self::$open > 0 ) {
+			foreach ( self::$after_commit as $i => $entry ) {
+				if ( $entry[0] >= $level ) {
+					self::$after_commit[ $i ][0] = $level - 1;
+				}
+			}
+		} else {
+			$queued             = self::$after_commit;
+			self::$after_commit = array();
+			foreach ( $queued as $entry ) {
+				call_user_func( $entry[1] );
+			}
+		}
+	}
+
+	/**
+	 * A Transaction dropped without commit() or rollback() keeps nothing queued.
+	 */
+	public function __destruct() {
+		$this->settle( false );
 	}
 
 	/**
@@ -172,6 +258,7 @@ final class Transaction {
 			self::$depth = max( 0, self::$depth - 1 );
 		}
 		$this->closed = true;
+		$this->settle( $ok );
 
 		return $ok;
 	}
@@ -203,6 +290,7 @@ final class Transaction {
 			self::$depth = max( 0, self::$depth - 1 );
 		}
 		$this->closed = true;
+		$this->settle( false );
 	}
 
 	/**
@@ -311,7 +399,9 @@ final class Transaction {
 	 * @return void
 	 */
 	public static function reset_depth_for_tests() {
-		self::$depth = 0;
+		self::$depth        = 0;
+		self::$open         = 0;
+		self::$after_commit = array();
 	}
 
 	/**

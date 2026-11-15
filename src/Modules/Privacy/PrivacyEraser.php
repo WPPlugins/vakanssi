@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Privacy;
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\CandidateRepository;
 use Vakanssi\Modules\Pipeline\ApplicationService;
+use Vakanssi\Support\Transaction;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -73,6 +74,7 @@ class PrivacyEraser {
 	 * @return array{items_removed: int, items_retained: int, messages: array<int, string>, done: bool}
 	 */
 	public function erase( $email, $page = 1 ) { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- $page is part of the eraser callback signature.
+		global $wpdb;
 		$candidates = new CandidateRepository();
 		// Everyone this address is about (see find_all_for_privacy()), handled
 		// one at a time: the first until it is gone, then the next.
@@ -101,12 +103,13 @@ class PrivacyEraser {
 			// addresses stay on the row until it is deleted, so a later page,
 			// or a request made with a merged duplicate's address, still finds
 			// them (one staff replaced never does: REPLACED_EMAILS_KEY).
-			$addresses = $candidates->erasable_emails( $candidate );
+			$addresses    = $candidates->erasable_emails( $candidate );
+			$tags_cleared = true;
 
 			// The candidate's rows in plugin tables that no application
 			// cascade reaches, and stored copies of their details. Idempotent,
 			// so it runs on every page for the same reason as the meta clear.
-			$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], (string) $candidate['email'] );
+			$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], (string) $candidate['email'] ) && $tags_cleared;
 			foreach ( array_diff( $addresses, array( (string) $candidate['email'] ) ) as $address ) {
 				$additional_cleared = ( new AdditionalRecords() )->clear_candidate( (int) $candidate['id'], $address ) && $additional_cleared;
 			}
@@ -118,13 +121,41 @@ class PrivacyEraser {
 			 */
 			$batch = max( 1, (int) apply_filters( 'vakanssi/privacy/eraser_batch', self::BATCH_SIZE ) );
 
-			$ids       = ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] );
-			$chunk     = array_slice( $ids, 0, $batch );
 			$lifecycle = new ApplicationService();
+			$listing   = new ApplicationRepository();
+			$tried     = array();
 
+			// Each application is erased in a short transaction that locks the
+			// candidate row and lists the applications under that lock, the
+			// order the staff delete and the merge take: a merge cannot move
+			// one onto another person between the list and the delete. The
+			// last list is read after the last delete, so it is what remains.
+			// The application delete's audit row and hook wait for its commit
+			// (Transaction::after_commit()).
 			$batch_removed = 0;
-			foreach ( $chunk as $application_id ) {
-				if ( $lifecycle->delete( $application_id ) ) {
+			while ( true ) {
+				$tx = new Transaction( 'erase_application' );
+				if ( ! $candidates->lock_existing( (int) $candidate['id'] ) ) {
+					// Gone (merged or deleted meanwhile): nothing of theirs is
+					// left. A failed lock read: left unknown, reported retained.
+					$ids       = '' === $wpdb->last_error ? array() : null;
+					$retained += null === $ids ? 1 : 0;
+					$tx->rollback();
+					break;
+				}
+				$ids  = $listing->ids_for_candidate( (int) $candidate['id'] );
+				$todo = array_values( array_diff( $ids, $tried ) );
+				if ( array() === $todo || count( $tried ) >= $batch ) {
+					$tx->rollback();
+					break;
+				}
+				$application_id = (int) $todo[0];
+				$tried[]        = $application_id;
+				$erased         = $lifecycle->delete( $application_id );
+				if ( ! $erased ) {
+					$tx->rollback();
+				}
+				if ( $erased && $tx->commit() ) {
 					++$removed;
 					++$batch_removed;
 
@@ -168,23 +199,28 @@ class PrivacyEraser {
 			// of the next batch. Only promise another page while that makes
 			// progress: if this whole batch failed, stop (done) and report the
 			// rows as retained instead of looping forever.
-			if ( count( $ids ) > count( $chunk ) && $batch_removed > 0 ) {
+			if ( ( null === $ids || array() !== array_diff( $ids, $tried ) ) && $batch_removed > 0 ) {
 				$done = false;
 			} else {
 				// This is as far as this run can take the candidate: either the
 				// chunk covered every remaining application id, or the whole
-				// batch failed and looping forever isn't acceptable. Re-query
-				// rather than trust this call's own counters — an earlier page
-				// could have left retained rows further down the (freshly
-				// queried) id list — and only remove the candidate row once
+				// batch failed and looping forever isn't acceptable. Use the list
+				// read under the lock after the last delete rather than this
+				// call's own counters (an earlier page could have left retained
+				// rows further down it), and only remove the candidate row once
 				// truly NOTHING is left. Deleting it while any application
 				// survives would orphan that application from its email
 				// identity, so a later privacy request could never find the
 				// candidate again to retry.
-				$remaining = ( new ApplicationRepository() )->ids_for_candidate( (int) $candidate['id'] );
+				$remaining = $ids;
 
-				if ( array() === $remaining && $additional_cleared ) {
-					if ( false !== $candidates->delete( (int) $candidate['id'] ) ) {
+				$deleted = array() === $remaining && $additional_cleared ? $candidates->delete_if_no_applications( (int) $candidate['id'] ) : null;
+				if ( 0 === $deleted ) {
+					// The person applied again after the list above was read: the
+					// row stays, and the next page erases that application first.
+					$done = false;
+				} elseif ( null !== $deleted ) {
+					if ( false !== $deleted ) {
 						++$removed;
 						// Another candidate this address is about (a merged
 						// duplicate's address that applied again) is next.

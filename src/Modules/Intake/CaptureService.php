@@ -570,8 +570,28 @@ class CaptureService {
 			}
 		}
 
+		// An erasure, staff delete, merge or retention purge can remove or blank
+		// the person between the upsert finding them and this application
+		// committing. Lock the row, still at this address, until the commit; if
+		// it is gone or no longer this address, resolve again with a current
+		// read, which creates the person anew.
+		if ( $candidate_id && ! $this->candidates->lock_existing( $candidate_id, EmailIdentity::normalize( $person['email'] ) ) ) {
+			$candidate_id = $this->candidates->upsert_by_identity( $person, $differing, true );
+		}
+
 		if ( ! $candidate_id ) {
 			return $this->fail( $tx, $stored_cv, 'vakanssi_candidate', __( 'We could not save your details. Please try again.', 'vakanssi' ) );
+		}
+
+		// A LinkedIn URL other than the person's stored one joins the details
+		// note by the same rules (owner decision 2026-11-15).
+		$linkedin = self::linkedin_url( $data );
+		$on_file  = '' !== $linkedin ? (string) ( $this->candidates->get_meta( $candidate_id )['linkedin_url'] ?? '' ) : '';
+		if ( '' !== $on_file ) {
+			$resubmitted[] = 'linkedin_url';
+			if ( self::linkedin_profile( $on_file ) !== self::linkedin_profile( $linkedin ) ) {
+				$differing['linkedin_url'] = $linkedin;
+			}
 		}
 
 		// 2b. Duplicate-active-application guard: a double-click or an anxious
@@ -607,9 +627,14 @@ class CaptureService {
 		if ( $block_duplicate_active ) {
 			$existing_application_id = $this->applications->find_active_for_job_candidate( $job_id, $candidate_id );
 			if ( $existing_application_id ) {
-				// Merged into the note an earlier resend may have left.
+				if ( ! $tx->commit() ) {
+					return $this->persist_retry();
+				}
+
+				// Merged into the note an earlier resend may have left, through
+				// the live-row lock: a delete, erasure or purge may have
+				// landed since the application was found.
 				$this->keep_submitted_details( (int) $existing_application_id, $differing, $resubmitted, true );
-				$tx->commit();
 
 				// The CV is the one thing a re-applying candidate is usually
 				// here to fix. This branch used to delete it and answer
@@ -690,13 +715,11 @@ class CaptureService {
 				// would only manufacture the "could not save" error that lost
 				// real applications. Hand it back to capture() to replay.
 				//
-				// The rollback below is bookkeeping for Transaction's depth
+				// The rollback in persist_retry() is bookkeeping for Transaction's depth
 				// counter; the database has already discarded the work. The
 				// stored CV bytes are deliberately NOT deleted — the replay
 				// reuses them.
-				$tx->rollback();
-
-				return new \WP_Error( 'vakanssi_persist_retry', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+				return $this->persist_retry( $tx );
 			}
 
 			if ( 0 === $application_id ) {
@@ -766,50 +789,62 @@ class CaptureService {
 			}
 		}
 
-		// 5. Store optional custom fields.
+		// 5. Store optional custom fields. Each write is checked: a deadlock
+		// rolls the whole transaction back, and the writes after it would land
+		// outside it, on an application that no longer exists.
+		$ok = true;
 		if ( ! empty( $data['cover_letter'] ) ) {
-			$this->meta->add( $application_id, 'cover_letter', Sanitizer::without_null_bytes( sanitize_textarea_field( $data['cover_letter'] ) ) );
+			$ok = (bool) $this->meta->add( $application_id, 'cover_letter', Sanitizer::without_null_bytes( sanitize_textarea_field( $data['cover_letter'] ) ) );
 		}
 
 		// Self-declared country (remote roles only) — validated against the ISO
 		// list so only a real country code is ever stored.
-		if ( ! empty( $data['applicant_country'] ) ) {
+		if ( $ok && ! empty( $data['applicant_country'] ) ) {
 			$code = strtoupper( sanitize_text_field( $data['applicant_country'] ) );
 			if ( isset( Iso::countries()[ $code ] ) ) {
-				$this->meta->add( $application_id, 'country', $code );
+				$ok = (bool) $this->meta->add( $application_id, 'country', $code );
 
 				// Person attributes also seed the candidate (canonical), not just the
 				// application, so the profile + drawer read one value. Only-if-empty:
 				// an applicant can't overwrite a recruiter-curated country. Legacy
 				// rows still resolve via PersonEnrichment's application_meta fallback.
 				$existing_meta = $this->candidates->get_meta( $candidate_id );
-				if ( empty( $existing_meta['country'] ) ) {
-					$this->candidates->set_meta( $candidate_id, array( 'country' => $code ) );
+				if ( $ok && empty( $existing_meta['country'] ) ) {
+					$ok = $this->candidates->set_meta( $candidate_id, array( 'country' => $code ) );
 				}
 			}
 		}
 
-		// LinkedIn profile URL — kept only while the field is enabled and the
-		// value survives http(s)-only sanitisation, so junk and forged posts
-		// store nothing. The gate lives here so every capture path honours it.
-		if ( ! empty( $data['linkedin_url'] ) && is_string( $data['linkedin_url'] ) && vakanssi_setting( 'enable_linkedin', true ) ) {
-			$linkedin = esc_url_raw( $data['linkedin_url'], array( 'http', 'https' ) );
-			if ( '' !== $linkedin && preg_match( '#^https?://#', $linkedin ) && strlen( $linkedin ) <= 255 ) {
-				$this->meta->add( $application_id, 'linkedin_url', $linkedin );
+		// LinkedIn profile URL, as linkedin_url() kept it.
+		if ( $ok && '' !== $linkedin ) {
+			$ok = (bool) $this->meta->add( $application_id, 'linkedin_url', $linkedin );
 
-				// Same only-if-empty seed as country, above.
-				$existing_meta = $this->candidates->get_meta( $candidate_id );
-				if ( empty( $existing_meta['linkedin_url'] ) ) {
-					$this->candidates->set_meta( $candidate_id, array( 'linkedin_url' => $linkedin ) );
-				}
+			// Same only-if-empty seed as country, above.
+			if ( $ok && '' === $on_file ) {
+				$ok = $this->candidates->set_meta( $candidate_id, array( 'linkedin_url' => $linkedin ) );
 			}
 		}
 
 		// Details typed in that differ from the person's stored ones, which
 		// the upsert kept (see CandidateRepository::upsert_by_identity()).
-		$this->keep_submitted_details( $application_id, $differing, $resubmitted );
-
-		$tx->commit();
+		// A failed step or commit replays the whole save: never report an
+		// application the database did not keep. Where the rollback undid
+		// nothing (non-transactional tables), a replay would find this
+		// application and take the resend branch, so it stands, logged.
+		if ( ! $ok || ! $this->keep_submitted_details( $application_id, $differing, $resubmitted ) ) {
+			if ( $tx->supported() ) {
+				$tx->rollback();
+				if ( null === $this->applications->find( (int) $application_id ) ) {
+					return $this->persist_retry();
+				}
+			} else {
+				$tx->commit();
+			}
+			// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- the site owner's only signal; no dedicated logger exists, and the line carries no applicant data.
+			error_log( sprintf( 'vakanssi: application %d was saved without all its details: a write failed and the database could not undo it.', (int) $application_id ) );
+		} elseif ( ! $tx->commit() ) {
+			return $this->persist_retry();
+		}
 
 		// 6. Audit + extension hook (after the commit, so observers see a durable row).
 		// An application that changed a returning candidate's details records
@@ -855,31 +890,73 @@ class CaptureService {
 	 * @param array<string, string> $differing      Field => submitted value that differs.
 	 * @param string[]              $resubmitted    Fields this submission gave a value for.
 	 * @param bool                  $merge          Merge into a note the application may already have.
-	 * @return void
+	 * @return bool Whether the note was kept (true when there was none to keep).
 	 */
 	private function keep_submitted_details( $application_id, array $differing, array $resubmitted, $merge = false ) {
-		$note = array();
-		if ( $merge ) {
-			$row     = $this->meta->find_for( (int) $application_id, self::SUBMITTED_DETAILS_KEY );
-			$decoded = $row ? json_decode( (string) $row['meta_value'], true ) : null;
-			$note    = is_array( $decoded ) ? $decoded : array();
-		} elseif ( array() === $differing ) {
-			return;
+		if ( ! $merge && array() === $differing ) {
+			return true;
 		}
-		$before = $note;
 
-		foreach ( $resubmitted as $field ) {
-			if ( isset( $differing[ $field ] ) ) {
-				$note[ $field ] = $differing[ $field ];
-			} else {
-				unset( $note[ $field ] );
+		return $this->applications->write_while_live(
+			'details_note',
+			$application_id,
+			function () use ( $application_id, $differing, $resubmitted, $merge ) {
+				$note = array();
+				if ( $merge ) {
+					$row     = $this->meta->find_for( (int) $application_id, self::SUBMITTED_DETAILS_KEY );
+					$decoded = $row ? json_decode( (string) $row['meta_value'], true ) : null;
+					$note    = is_array( $decoded ) ? $decoded : array();
+				}
+				$before = $note;
+
+				foreach ( $resubmitted as $field ) {
+					if ( isset( $differing[ $field ] ) ) {
+						$note[ $field ] = $differing[ $field ];
+					} else {
+						unset( $note[ $field ] );
+					}
+				}
+
+				if ( $note !== $before || ! $merge ) {
+					// A blank value deletes the row (ApplicationMetaRepository::set()).
+					$this->meta->set( (int) $application_id, self::SUBMITTED_DETAILS_KEY, array() === $note ? '' : (string) wp_json_encode( $note ) );
+				}
+
+				return true;
 			}
-		}
+		);
+	}
 
-		if ( $note !== $before || ! $merge ) {
-			// A blank value deletes the row (ApplicationMetaRepository::set()).
-			$this->meta->set( (int) $application_id, self::SUBMITTED_DETAILS_KEY, array() === $note ? '' : (string) wp_json_encode( $note ) );
+	/**
+	 * A LinkedIn URL reduced to the profile it names: host without `www.`,
+	 * `m.` or linkedin.com's country prefix (`il.`), and path, lower case, with no
+	 * trailing slash; scheme, query and fragment ignored.
+	 *
+	 * @param string $url URL.
+	 * @return string
+	 */
+	private static function linkedin_profile( $url ) {
+		$parts = wp_parse_url( strtolower( trim( $url ) ) );
+		$host  = preg_replace( array( '/^(?:www|m)\./', '/^[a-z]{2}\.(linkedin\.com)$/' ), array( '', '$1' ), isset( $parts['host'] ) ? $parts['host'] : '' );
+
+		return $host . untrailingslashit( isset( $parts['path'] ) ? $parts['path'] : '' );
+	}
+
+	/**
+	 * The LinkedIn profile URL a submission gave, or '' when it gave none
+	 * worth keeping: the field is off, or the value is not an http(s) URL of
+	 * at most 255 characters, so junk and forged posts store nothing.
+	 *
+	 * @param array<string, mixed> $data Submission data.
+	 * @return string
+	 */
+	private static function linkedin_url( array $data ) {
+		if ( empty( $data['linkedin_url'] ) || ! is_string( $data['linkedin_url'] ) || ! vakanssi_setting( 'enable_linkedin', true ) ) {
+			return '';
 		}
+		$url = esc_url_raw( $data['linkedin_url'], array( 'http', 'https' ) );
+
+		return '' !== $url && preg_match( '#^https?://#', $url ) && strlen( $url ) <= 255 ? $url : '';
 	}
 
 	/**
@@ -915,11 +992,14 @@ class CaptureService {
 	 */
 	public static function submitted_details_note( $stored ) {
 		$values = is_string( $stored ) ? json_decode( $stored, true ) : null;
-		$limits = self::length_limits();
-		$parts  = array();
+		$labels = array( 'linkedin_url' => __( 'LinkedIn', 'vakanssi' ) );
+		foreach ( self::length_limits() as $field => $limit ) {
+			$labels[ $field ] = $limit[1];
+		}
+		$parts = array();
 		foreach ( is_array( $values ) ? $values : array() as $field => $value ) {
-			if ( isset( $limits[ $field ] ) && is_scalar( $value ) && '' !== (string) $value ) {
-				$parts[] = $limits[ $field ][1] . ' ' . (string) $value;
+			if ( isset( $labels[ $field ] ) && is_scalar( $value ) && '' !== (string) $value ) {
+				$parts[] = $labels[ $field ] . ' ' . (string) $value;
 			}
 		}
 		if ( array() === $parts ) {
@@ -995,6 +1075,21 @@ class CaptureService {
 	}
 
 	/**
+	 * The internal error capture() answers by replaying persist(), reusing the
+	 * stored CV bytes. Rolls back $tx when it is still open.
+	 *
+	 * @param Transaction|null $tx The open transaction, or null when already closed.
+	 * @return \WP_Error
+	 */
+	private function persist_retry( $tx = null ) {
+		if ( $tx ) {
+			$tx->rollback();
+		}
+
+		return new \WP_Error( 'vakanssi_persist_retry', __( 'We could not save your application. Please try again.', 'vakanssi' ) );
+	}
+
+	/**
 	 * Roll back the capture transaction, delete any stored CV bytes, and return
 	 * the error — so a failed persistence never orphans an untracked file.
 	 *
@@ -1040,61 +1135,53 @@ class CaptureService {
 		}
 
 		// persist() has already committed, so the application may be deleted
-		// (erasure) or anonymised (retention purge) before this row lands. Lock
-		// the live row first, the same mutex NotesService::post_note() takes:
-		// if the delete or purge committed first, this finds nothing and keeps
-		// nothing; if this commits first, ApplicationService::delete(), which
-		// reads the file list under the same lock, removes the new row too.
-		$tx = new Transaction( 'reapply_cv' );
-		if ( ! $this->applications->find_live_for_update( $application_id ) ) {
-			$tx->rollback();
-			$this->delete_stored_cv( $stored_cv );
-			return;
-		}
+		// (erasure) or anonymised (retention purge) before this row lands:
+		// write_while_live() keeps nothing then.
+		$file_id = 0;
+		$kept    = $this->applications->write_while_live(
+			'reapply_cv',
+			$application_id,
+			function () use ( $application_id, $candidate_id, $stored_cv, &$file_id ) {
+				$existing = (array) $this->files->for_application( $application_id );
 
-		$existing = (array) $this->files->for_application( $application_id );
+				foreach ( $existing as $file ) {
+					if ( '' !== (string) $stored_cv['hash'] && (string) $file['hash'] === (string) $stored_cv['hash'] ) {
+						// Byte-identical to something already on the application: this
+						// is a resubmit, not a correction. Nothing to keep.
+						return false;
+					}
+				}
 
-		foreach ( $existing as $file ) {
-			if ( '' !== (string) $stored_cv['hash'] && (string) $file['hash'] === (string) $stored_cv['hash'] ) {
-				// Byte-identical to something already on the application: this
-				// is a resubmit, not a correction. Nothing to keep.
-				$tx->rollback();
-				$this->delete_stored_cv( $stored_cv );
-				return;
+				/**
+				 * Filters how many CVs one application may accumulate from repeated
+				 * public applications.
+				 *
+				 * @param int $max            Maximum files per application. Default 10.
+				 * @param int $application_id Application id.
+				 */
+				$max = (int) apply_filters( 'vakanssi/intake/max_files_per_application', 10, $application_id );
+
+				if ( $max > 0 && count( $existing ) >= $max ) {
+					return false;
+				}
+
+				$file_id = (int) $this->files->insert(
+					array(
+						'application_id' => $application_id,
+						'candidate_id'   => (int) $candidate_id,
+						'path'           => $stored_cv['path'],
+						'filename'       => $stored_cv['filename'],
+						'mime'           => $stored_cv['mime'],
+						'size'           => $stored_cv['size'],
+						'hash'           => $stored_cv['hash'],
+					)
+				);
+
+				return $file_id > 0;
 			}
-		}
-
-		/**
-		 * Filters how many CVs one application may accumulate from repeated
-		 * public applications.
-		 *
-		 * @param int $max            Maximum files per application. Default 10.
-		 * @param int $application_id Application id.
-		 */
-		$max = (int) apply_filters( 'vakanssi/intake/max_files_per_application', 10, $application_id );
-
-		if ( $max > 0 && count( $existing ) >= $max ) {
-			$tx->rollback();
-			$this->delete_stored_cv( $stored_cv );
-			return;
-		}
-
-		$file_id = $this->files->insert(
-			array(
-				'application_id' => $application_id,
-				'candidate_id'   => (int) $candidate_id,
-				'path'           => $stored_cv['path'],
-				'filename'       => $stored_cv['filename'],
-				'mime'           => $stored_cv['mime'],
-				'size'           => $stored_cv['size'],
-				'hash'           => $stored_cv['hash'],
-			)
 		);
 
-		if ( ! $file_id ) {
-			$tx->rollback();
-		}
-		if ( ! $file_id || ! $tx->commit() ) {
+		if ( ! $kept ) {
 			$this->delete_stored_cv( $stored_cv );
 			return;
 		}
@@ -1118,6 +1205,13 @@ class CaptureService {
 	 * @return void
 	 */
 	private function delete_stored_cv( $stored_cv ) {
+		// Never bytes a file row points at (an earlier attempt's, on tables
+		// that could not roll it back).
+		$hash = is_array( $stored_cv ) && isset( $stored_cv['hash'] ) ? (string) $stored_cv['hash'] : '';
+		$rows = '' !== $hash ? $this->files->paths_for_hashes( array( $hash ) ) : array();
+		if ( isset( $rows[ $hash ] ) && in_array( (string) $stored_cv['path'], $rows[ $hash ], true ) ) {
+			return;
+		}
 		if ( is_array( $stored_cv ) && ! empty( $stored_cv['path'] ) ) {
 			$path = $this->storage->resolve_path( $stored_cv['path'] );
 			if ( false !== $path ) {
