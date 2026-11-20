@@ -333,8 +333,12 @@ class JobDetails {
 			// The jump can be turned off in Settings, which skips it before its
 			// `vakanssi/jobs/apply_jump_markup` filter, as `hide_related` does
 			// for "Other open roles". The form it points at is unaffected.
+			// Off unless asked for (owner, 2026-11-20): a site that never saved
+			// `hide_apply_jump` gets no button; only a stored `false` (the box
+			// unticked on the Jobs & Careers tab) shows it. Admin's
+			// render_hide_apply_jump_field() reads the same default.
 			$apply = $this->apply_html( $post_id );
-			$jump  = $this->setting_on( 'hide_apply_jump' ) ? '' : wp_kses( Svg::strip_unsafe_elements( $this->apply_jump_html( $post_id, $apply ) ), Svg::apply_form() );
+			$jump  = $this->setting_on( 'hide_apply_jump', true ) ? '' : wp_kses( Svg::strip_unsafe_elements( $this->apply_jump_html( $post_id, $apply ) ), Svg::apply_form() );
 
 			return $sample . $jump . $content . wp_kses(
 				Svg::strip_unsafe_elements( $details . $apply . $related . $this->back_link_html() ),
@@ -1015,12 +1019,13 @@ class JobDetails {
 	}
 
 	/**
-	 * Whether a boolean expiry-display setting is enabled.
+	 * Whether a boolean display setting is enabled.
 	 *
-	 * @param string $key Setting key in `vakanssi_settings`.
+	 * @param string $key     Setting key in `vakanssi_settings`.
+	 * @param bool   $default What a site that never saved the key gets.
 	 * @return bool
 	 */
-	private function setting_on( $key ) {
-		return ! empty( vakanssi_setting( $key, false ) );
+	private function setting_on( $key, $default = false ) {
+		return ! empty( vakanssi_setting( $key, $default ) );
 	}
 }

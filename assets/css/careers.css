@@ -80,18 +80,51 @@
 	   details, form, related roles, back link), in em of the UI base. */
 	--vakanssi-block-gap: 1.75em;
 
-	/* Controls: one border, one focus ring, one hover timing for every
-	   candidate control. The border is the lightest that still clears 3:1
-	   on the surface the control sits on (it read as near black at 4.6:1).
-	   Form controls sit on the form's own white surface: 3.0:1. The jobs
-	   bar, its selects and the page arrows sit on the theme's page, which
-	   may be tinted, so theirs clears 3:1 on every page measured: white
-	   3.9:1, Twenty Twenty-One's green 3.0:1, Twenty Twenty's cream 3.4:1.
-	   Hover darkens to 4.6:1 on white; focus turns it to the accent, and
-	   the ring is a solid outline in the accent, which Branding darkens
-	   until it clears 4.5:1 on white. */
+	/* Controls: one border system, one focus ring, one hover timing for
+	   every candidate control. A field draws its 3:1 boundary on its bottom
+	   edge only (WCAG 1.4.11 asks for one visual that identifies the
+	   control, and that line is it); its other three sides are a light line
+	   that draws the box without weighing on it. All four sides at 3:1 read
+	   as too much dark border (owner, 2026-11-20), and before that all four
+	   at 4.6:1 read as near black. Buttons, the page arrows and the switch
+	   track keep one colour all round.
+
+	   Each 3:1 colour is the lightest that clears it on the surface the
+	   control sits on. Form fields sit on the form's own white surface:
+	   3.02:1. The jobs bar, its selects, the page arrows and the switch sit
+	   on the theme's page, which may be tinted: white 4.11:1, Twenty
+	   Twenty-One's green 3.10:1, Twenty Twenty's cream 3.58:1, Twenty
+	   Twenty-Five "Morning" (#dfdcd7) 3.01:1, where the old #758091 was
+	   2.92:1. One light page measured stays under 3:1: Twenty Twenty-Four
+	   "Fossil" (#d6d2ce), 2.73:1 (2.66:1 before), where the white fill
+	   itself is 1.50:1. Clearing it takes #6c7788 (4.53:1 on white), the
+	   near-black look the owner rejected, so it is a known miss. On a dark
+	   page those controls' white fill clears 3:1 against the page by
+	   itself (17.22:1 on Twenty Twenty-Five "Evening", #1b1b1b).
+
+	   The light sides are mixed from the tokens, not fixed (the block after
+	   this one; the values here are the static fallback for a browser
+	   without color-mix(), and what the mix gives on the defaults). On the
+	   form: the form border at 35% on the surface, #d7dadf on white
+	   (1.40:1); a site that sets a dark --vakanssi-surface gets a dark rim,
+	   #45484d on #1e1e1e (1.82:1). On the page: the page border at 30%,
+	   see-through, painted over the page itself (those controls clip their
+	   white fill to the padding box), so it follows the page: #d5d8dd on
+	   white, #b5c5c5 on Twenty Twenty-One's green, and a dark grey,
+	   #36393e, on "Evening". A dark page never gets a light line round a
+	   field.
+
+	   Hover darkens all four sides to 4.60:1 on white, so the whole box
+	   answers the pointer; focus turns all four to the accent, and the ring
+	   is a solid outline in the accent, which Branding darkens until it
+	   clears 4.5:1 on white. The invalid mark repaints all four in the
+	   danger colour. Every ratio here is WCAG 2 relative-luminance contrast
+	   of the colours as painted (sampled from Chrome screenshots where a
+	   colour is mixed or see-through). */
 	--vakanssi-control-border: #8c95a3;
-	--vakanssi-control-border-page: #758091;
+	--vakanssi-control-border-soft: #d7dadf;
+	--vakanssi-control-border-page: #737e8f;
+	--vakanssi-control-border-soft-page: rgba(115, 126, 143, 0.3);
 	--vakanssi-control-border-hover: #6b7686;
 	--vakanssi-focus-width: 2px;
 	--vakanssi-focus-offset: 2px;
@@ -147,6 +180,19 @@
 @supports (color: color-mix(in srgb, red 70%, blue)) {
 	[class*="vakanssi-"] {
 		--vakanssi-accent-text: color-mix(in srgb, var(--vakanssi-accent, #0f766e) 70%, var(--vakanssi-ink, #1e2936));
+	}
+}
+
+/* The light sides of the fields (see "Controls" in the :root block), mixed
+   from the border and surface tokens wherever they are used, so a site that
+   sets --vakanssi-control-border, --vakanssi-control-border-page or
+   --vakanssi-surface on a wrapper moves the sides with them. Declared on
+   every plugin element for the same reason as the accent text above, and
+   guarded the same way: without color-mix() the :root values stand. */
+@supports (color: color-mix(in srgb, red 70%, blue)) {
+	[class*="vakanssi-"] {
+		--vakanssi-control-border-soft: color-mix(in srgb, var(--vakanssi-control-border, #8c95a3) 35%, var(--vakanssi-surface, #ffffff));
+		--vakanssi-control-border-soft-page: color-mix(in srgb, var(--vakanssi-control-border-page, #737e8f) 30%, transparent);
 	}
 }
 
@@ -509,12 +555,18 @@ html:has(.vakanssi-single-job) {
 	padding-inline: 0.7em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
+	/* The fill stops inside the border, so the see-through sides show the
+	   page under them (see "Controls" at the top of this sheet). */
+	background-clip: padding-box;
 	/* Its own surface, so its own text colour: on a dark theme the page's
 	   light text must not reach the field (see "Text on a dark page"). */
 	color: #3a4552;
 	color: var(--vakanssi-text, #3a4552);
-	border: 1px solid #758091;
-	border: 1px solid var(--vakanssi-control-border-page, #758091);
+	/* Light sides, the 3:1 line at the bottom. */
+	border: 1px solid rgba(115, 126, 143, 0.3);
+	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.3));
+	border-bottom-color: #737e8f;
+	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	transition: border-color 0.2s ease;
@@ -645,8 +697,12 @@ html:has(.vakanssi-single-job) {
 	color: var(--vakanssi-ink, #1e2936);
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
-	border: 1px solid #758091;
-	border: 1px solid var(--vakanssi-control-border-page, #758091);
+	background-clip: padding-box;
+	/* Light sides, the 3:1 line at the bottom, like the search field. */
+	border: 1px solid rgba(115, 126, 143, 0.3);
+	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.3));
+	border-bottom-color: #737e8f;
+	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	padding-block: 0.5em;
@@ -744,8 +800,8 @@ html:has(.vakanssi-single-job) {
 	flex: none;
 	inline-size: 2.1em;
 	block-size: 1.2em;
-	background: #758091;
-	background: var(--vakanssi-control-border-page, #758091);
+	background: #737e8f;
+	background: var(--vakanssi-control-border-page, #737e8f);
 	border: 1px solid transparent;
 	border-radius: 999px;
 	transition: background 0.2s ease;
@@ -948,8 +1004,8 @@ html:has(.vakanssi-single-job) {
 	block-size: 36px;
 	margin: 0;
 	padding: 0;
-	border: 1px solid #758091;
-	border: 1px solid var(--vakanssi-control-border-page, #758091);
+	border: 1px solid #737e8f;
+	border: 1px solid var(--vakanssi-control-border-page, #737e8f);
 	border-radius: 999px;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
@@ -1951,8 +2007,12 @@ html:has(.vakanssi-single-job) {
 	padding: 0.55em 0.8em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
-	border: 1px solid #8c95a3;
-	border: 1px solid var(--vakanssi-control-border, #8c95a3);
+	/* Light sides, the 3:1 line at the bottom (see "Controls" at the top of
+	   this sheet). Hover, focus and the invalid mark recolour all four. */
+	border: 1px solid #d7dadf;
+	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
+	border-bottom-color: #8c95a3;
+	border-block-end-color: var(--vakanssi-control-border, #8c95a3);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	box-shadow: none;
@@ -2037,8 +2097,10 @@ html:has(.vakanssi-single-job) {
 	padding: 0.45em 0.5em;
 	background: #f6f8fa;
 	background: var(--vakanssi-surface-subtle, #f6f8fa);
-	border: 1px solid #8c95a3;
-	border: 1px solid var(--vakanssi-control-border, #8c95a3);
+	border: 1px solid #d7dadf;
+	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
+	border-bottom-color: #8c95a3;
+	border-block-end-color: var(--vakanssi-control-border, #8c95a3);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	color: #525e6c;
@@ -2059,9 +2121,12 @@ html:has(.vakanssi-single-job) {
 	padding: 0.35em 0.9em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
-	/* On the field's subtle fill, not on white: the page value clears 3.8:1 there. */
-	border: 1px solid #758091;
-	border: 1px solid var(--vakanssi-control-border-page, #758091);
+	/* Light sides and a 3:1 bottom, like the field. It sits on the field's
+	   subtle fill, not on white: the page value clears 3.86:1 there. */
+	border: 1px solid #d7dadf;
+	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
+	border-bottom-color: #737e8f;
+	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
 	border-radius: 4px;
 	border-radius: var(--vakanssi-radius-sm, 4px);
 	color: #3a4552;

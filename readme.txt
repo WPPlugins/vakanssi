@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.19
+Stable tag: 1.3.20
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,10 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.20 =
+* Improved: form fields on the careers page and the application form now have a light outline with a clear bottom edge, so the form looks calmer while every field stays easy to see.
+* Changed: the "Apply for this position" button under a job's title is now off by default. If you never changed this setting, the button no longer shows after this update; turn it back on under Hiring → Settings → Jobs & Careers, "Apply button at the top". The application form further down the page is unchanged.
+
 = 1.3.19 =
 * New: AI assistants connected through the WordPress Abilities API (WordPress 6.9+, with the MCP Adapter plugin) can list jobs, read a job and create a job draft. Drafts are never published, and scripts are stripped from the text.
 * Improved: sample data now includes CVs, ratings, notes, an interview, email history and activity, so the board looks lived in.
@@ -174,12 +178,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: importing from Simple Job Board copies only the applicant's own CV, never another applicant's file named in a form field.
 * Fixed: "Remove all applicant data" no longer says "0 stored file(s) could not be removed" when the storage folder was already gone.
 * Developers: Transaction::after_commit() runs a callback after the outermost commit; vakanssi/application/deleted and its audit row now fire only once a delete has committed.
-
-= 1.3.17 =
-* Changed: when someone already in Vakanssi applies again, their saved name, phone and location are no longer replaced by what they typed. Empty fields are filled in. If the new details differ, the application shows a "Submitted with different details" note so you can decide what to keep.
-* Fixed: a CV sent with a new application at the moment that application was deleted, erased or purged by retention could be left behind.
-* Fixed: a delete or retention purge that hit a busy database could remove the application but keep its CV. It now stops, keeps both, and asks you to try again instead of pointing at file permissions.
-* Fixed: many CV downloads sent at once could get past the download limit.
-* Fixed: an import and the old CV file cleanup could start at the same time. Opening Tools > Import no longer interrupts a running cleanup, and the counts it shows after a stopped cleanup are current.
-* Developers: new application meta submitted_details, included in the personal data export and removed by erasure and retention.
 

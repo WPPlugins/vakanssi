@@ -2095,7 +2095,8 @@ class Admin {
 	 * @return void
 	 */
 	public function render_hide_apply_jump_field() {
-		$checked = ! empty( vakanssi_setting( 'hide_apply_jump', false ) );
+		// Never saved = hidden, as JobDetails reads it, so the box starts ticked.
+		$checked = ! empty( vakanssi_setting( 'hide_apply_jump', true ) );
 		?>
 		<label>
 			<input type="checkbox" name="<?php echo esc_attr( self::SETTINGS_OPTION ); ?>[hide_apply_jump]" value="1" <?php checked( $checked ); ?> />
