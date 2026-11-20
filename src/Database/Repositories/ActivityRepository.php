@@ -195,6 +195,44 @@ class ActivityRepository extends Repository {
 	}
 
 	/**
+	 * Delete specific activity rows, and only those that still belong to one of
+	 * the given entities.
+	 *
+	 * The audit trail is otherwise never deleted. This exists for sample
+	 * content, whose seed writes the history a real application would have
+	 * (received, moved) so the drawer's Activity tab is not empty, and whose
+	 * removal must take exactly those rows away again: they record nothing
+	 * anyone did. The caller passes the ids it wrote; the entity condition is a
+	 * second key, and `$marker`, text the caller put in each row's `changes`,
+	 * a third. Ids and entity ids both come back when the tables are emptied
+	 * and their counters restart, so only the marker tells a recorded row from
+	 * a real one that later took its id; a row without it is left alone.
+	 *
+	 * @param int[]  $ids         Row ids.
+	 * @param string $entity_type Entity type the rows must carry.
+	 * @param int[]  $entity_ids  Entity ids one of which each row must carry.
+	 * @param string $marker      Text each row's `changes` must contain. Required:
+	 *                            an empty marker deletes nothing.
+	 * @return int|false Rows deleted, or false on a database error.
+	 */
+	public function delete_ids_for_entities( array $ids, $entity_type, array $entity_ids, $marker ) {
+		global $wpdb;
+
+		$ids        = array_values( array_unique( array_filter( array_map( 'intval', $ids ) ) ) );
+		$entity_ids = array_values( array_unique( array_filter( array_map( 'intval', $entity_ids ) ) ) );
+		if ( ! $ids || ! $entity_ids || '' === (string) $marker ) {
+			return 0;
+		}
+
+		return $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_activity; no WordPress API reads or writes plugin tables, and a write has nothing to cache.
+			$wpdb->prepare(
+				'DELETE FROM %i WHERE entity_type = %s AND id IN (' . implode( ', ', array_fill( 0, count( $ids ), '%d' ) ) . ') AND entity_id IN (' . implode( ', ', array_fill( 0, count( $entity_ids ), '%d' ) ) . ') AND changes LIKE %s',
+				array_merge( array( $this->full_table(), (string) $entity_type ), $ids, $entity_ids, array( '%' . $wpdb->esc_like( (string) $marker ) . '%' ) )
+			)
+		);
+	}
+
+	/**
 	 * The single most recent activity row across several sources, or null.
 	 *
 	 * Each source names an entity type, the entity ids to search, and the

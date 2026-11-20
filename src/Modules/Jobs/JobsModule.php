@@ -7,6 +7,8 @@
 
 namespace Vakanssi\Modules\Jobs;
 
+use Vakanssi\Abilities\AbilitiesBootstrap;
+use Vakanssi\Abilities\JobAbilities;
 use Vakanssi\Core\Container;
 use Vakanssi\Core\Modules\AbstractModule;
 
@@ -109,6 +111,11 @@ final class JobsModule extends AbstractModule {
 		( new JobDataReaper() )->register();
 		( new PermalinkConflicts() )->register();
 		( new LegacyBlockThemeArchive() )->register();
+
+		// AI assistants (WordPress 6.9+ Abilities API): list, read and draft
+		// jobs, with the same permissions as the REST API for jobs. On an
+		// older WordPress this hooks nothing.
+		( new AbilitiesBootstrap() )->add( array( new JobAbilities(), 'register' ) );
 
 		// Flush rewrite rules once, after the CPT/taxonomies have registered.
 		add_action( 'init', array( $this, 'maybe_flush_rewrites' ), 99 );

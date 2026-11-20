@@ -94,6 +94,14 @@ class PipelineService {
 	 * its own column (or a client retrying a request that already landed)
 	 * never double-logs or double-emails.
 	 *
+	 * The destination must be a stage of the pipeline the application's job
+	 * uses ({@see StageService::for_job()}); any other stage is refused with
+	 * `vakanssi_stage_not_in_pipeline` before anything is written, unless it is
+	 * the stage the application sits in when the write is attempted. A stale
+	 * `$expected_from_stage_id` is reported as the conflict first. The origin
+	 * is not checked, so an application left in a stage its job no longer uses
+	 * can still be moved into the job's current pipeline.
+	 *
 	 * @param int      $application_id         Application id.
 	 * @param int      $stage_id               Destination stage id.
 	 * @param int|null $expected_from_stage_id Optional precondition: the stage id the
@@ -115,6 +123,14 @@ class PipelineService {
 		if ( ! $stage ) {
 			return new \WP_Error( 'vakanssi_bad_stage', __( 'Unknown pipeline stage.', 'vakanssi' ) );
 		}
+
+		// Only a stage of the pipeline this application's job uses: the same
+		// list the board draws its columns from (GET /stages?job=), i.e. the
+		// job's own stages, else the shared template. Checking only that the
+		// stage exists let any job's stage id through, and the application then
+		// sat in a column no board for its job shows. Checked inside the loop,
+		// against the row each attempt reads.
+		$pipeline = $this->stages->map_for_job( (int) $application['job_id'] );
 
 		for ( $attempt = 0; $attempt < 3; $attempt++ ) {
 			// Derived fresh on every attempt, from the row this attempt actually
@@ -145,6 +161,16 @@ class PipelineService {
 			// than silently applying against a stage the caller never agreed to.
 			if ( null !== $expected_from_stage_id && $expected_from_stage_id !== $from ) {
 				return $this->conflict_error();
+			}
+
+			// The stage this attempt read the application in is exempt, so a card
+			// re-dropped on its own (retired) column is not refused for that
+			// reason. Checked per attempt: exempting it from the first read let a
+			// retry write the retired stage after a concurrent move took the
+			// application out of it. After the precondition, so a stale client
+			// still gets the conflict and the live row.
+			if ( $from !== $stage_id && ! isset( $pipeline[ $stage_id ] ) ) {
+				return new \WP_Error( 'vakanssi_stage_not_in_pipeline', __( 'That stage is not in this job\'s pipeline.', 'vakanssi' ), array( 'status' => 400 ) );
 			}
 
 			// Already in the desired end state — either because the caller

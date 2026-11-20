@@ -800,6 +800,76 @@ class Notifications {
 	}
 
 	/**
+	 * Record a candidate email as sent without sending anything.
+	 *
+	 * For sample content only ({@see \Vakanssi\Admin\SampleContent::seed()}):
+	 * a sample application's email history should hold the messages a real one
+	 * would have, but sample candidates have @example.com addresses and nothing
+	 * may be mailed, so this never reaches wp_mail() and fires no `vakanssi/*`
+	 * action. (The merge context runs the same filters a real send runs.)
+	 *
+	 * The row is the one {@see Mailer::send()} leaves after a successful send,
+	 * so every reader of the log treats it as one: a real template key (never
+	 * a label, see the `template` hazard in {@see is_resendable()}), the subject
+	 * that template renders from the same merge context, in the site's
+	 * language, the candidate's address, status `sent`, and the once-only
+	 * dedupe key, so a later automatic send of the same template is not sent a
+	 * second time. A Resend from the drawer then rebuilds the body from the
+	 * template, exactly as for a real row.
+	 *
+	 * Only candidate-facing templates are accepted: a staff template's row would
+	 * name a staff address this method has no business inventing.
+	 *
+	 * @param string $key            Template id: `confirmation`, `reject` or `offer`.
+	 * @param int    $application_id Application id.
+	 * @param string $at             When it was "sent", UTC `Y-m-d H:i:s`.
+	 * @param int    $stage_id       The stage the real send would have named in
+	 *                               `{stage}`: the destination of the move for a
+	 *                               rejection or offer, 0 (no stage, as
+	 *                               {@see on_created()} sends it) for a
+	 *                               confirmation. Never the stage the application
+	 *                               sits in now, which is later than the email.
+	 * @return int The log row id, or 0 when nothing was recorded.
+	 */
+	public function log_sample_send( $key, $application_id, $at, $stage_id = 0 ) {
+		$key = (string) $key;
+		if ( ! Mailer::sending_enabled()
+			|| null === ( new EmailTemplates() )->get( $key )
+			|| EmailTemplates::AUDIENCE_CANDIDATE !== EmailTemplates::audience( $key )
+			|| EmailTemplates::is_staff_template( $key ) ) {
+			return 0;
+		}
+
+		$application = $this->applications->find( (int) $application_id );
+		$candidate   = $application && ! empty( $application['candidate_id'] ) ? $this->candidates->find( (int) $application['candidate_id'] ) : null;
+		$recipient   = $candidate ? sanitize_email( (string) ( $candidate['email'] ?? '' ) ) : '';
+		if ( ! $application || ! is_email( $recipient ) ) {
+			return 0;
+		}
+
+		$context   = $this->context_from_records( $application, $candidate, (int) $stage_id, (int) $application_id, $key );
+		$templates = new EmailTemplates();
+		$subject   = Mailer::in_site_locale(
+			static function () use ( $templates, $key, $context ) {
+				return $templates->subject( $key, $context );
+			}
+		);
+
+		return ( new EmailRepository() )->insert_if_application_exists(
+			array(
+				'application_id' => (int) $application_id,
+				'template'       => $key,
+				'dedupe_key'     => Mailer::dedupe_key( $application_id, $key ),
+				'recipient'      => $recipient,
+				'subject'        => Mailer::plain_subject( (string) $subject ),
+				'status'         => 'sent',
+				'sent_at'        => (string) $at,
+				'created_at'     => (string) $at,
+			)
+		);
+	}
+
+	/**
 	 * Build merge context from raw submission data.
 	 *
 	 * @param array<string, mixed> $data           Submission data.

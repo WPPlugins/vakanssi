@@ -51,6 +51,23 @@ class Mailer {
 	}
 
 	/**
+	 * The once-only dedupe key of a templated send to one application.
+	 *
+	 * One definition, because two writers put it on a log row: {@see send()}
+	 * when it claims a send, and {@see Notifications::log_sample_send()} when
+	 * sample content records a send that never happened. Both must write the
+	 * same key, or the duplicate guard would not recognise a sample row and a
+	 * later automatic send of the same template would go out a second time.
+	 *
+	 * @param int    $application_id Application id.
+	 * @param string $key            Template id.
+	 * @return string
+	 */
+	public static function dedupe_key( $application_id, $key ) {
+		return sprintf( 'app:%d:tpl:%s', (int) $application_id, (string) $key );
+	}
+
+	/**
 	 * Send a templated message.
 	 *
 	 * Claims the send before attempting delivery: the log row is INSERTed with
@@ -107,7 +124,7 @@ class Mailer {
 		// and application-less sends, which are allowed to happen any number
 		// of times (MySQL permits multiple NULLs in a UNIQUE index).
 		$dedupe_key = ( ! $allow_resend && $application_id > 0 )
-			? sprintf( 'app:%d:tpl:%s', (int) $application_id, $key )
+			? self::dedupe_key( $application_id, $key )
 			: null;
 
 		// Don't re-send the same templated message for the same application —

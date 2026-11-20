@@ -109,6 +109,8 @@ final class Inventory {
 			'vakanssi_email_templates_custom',
 			'vakanssi_email_automation_rules',
 			'vakanssi_webhooks',
+			// Whether AI assistants may read candidate details.
+			'vakanssi_abilities',
 			'vakanssi_antispam',
 			// The per-provider "these keys were verified" cache written beside
 			// vakanssi_antispam. A separate row, so the exact-name delete of
@@ -117,6 +119,9 @@ final class Inventory {
 			'vakanssi_collaboration',
 			'vakanssi_scheduling',
 			'vakanssi_scorecards',
+			// Saved only through options.php, so the uninstall test's source
+			// scan missed it until it read register_setting() too.
+			'vakanssi_scorecards_blind',
 			'vakanssi_screening_default',
 
 			// A one-time alert's "already emailed" latch, and a notice's per-user

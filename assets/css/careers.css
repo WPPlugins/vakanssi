@@ -16,7 +16,7 @@
 	/* Ink (text). */
 	--vakanssi-ink: #1e2936;
 	--vakanssi-text: #3a4552;
-	--vakanssi-muted: #5f6b7a;
+	--vakanssi-muted: #525e6c;
 	--vakanssi-faint: #98a2b0;
 
 	/* Surfaces and lines. */
@@ -100,6 +100,54 @@
 	   every kind of field: a text box, a select, a group of checkboxes. */
 	--vakanssi-invalid-edge: 4px;
 	--vakanssi-hover-duration: 0.2s;
+
+	/* Dark pages. The palette above is a light one, and most of the careers
+	   list paints its text straight onto the theme's page, so on a dark theme
+	   the titles measured 1.17:1. The theme's own text colour tells us which
+	   kind of page we are on: light text means a dark page. These two are
+	   pieces of a relative colour (`rgb(from currentColor ...)`) and mean
+	   nothing on their own; the "Text on a dark page" block at the end of
+	   this sheet is their only user. The switch is a step on the sRGB luma
+	   (0 to 255) of the inherited text: 0 up to 140, 1 above it. It is a
+	   guess, because CSS cannot read the page's background, and grey text is
+	   where it can guess wrong: #8a8a8a (138) and darker read as a light
+	   page, #999 (153) and lighter as a dark one. Light themes' text sits far
+	   below (#111 to #555), Twenty Twenty-Five's dark variations far above
+	   (203 to 212). The two known misses are a light theme with text greyer
+	   than #8a8a8a (already under 3.4:1 on white) and a dark theme with text
+	   darker than #999. page-text is the inherited text colour, opaque only
+	   when the switch is 1.
+
+	   Site owners can overrule the guess on any container in Custom CSS:
+	   `--vakanssi-page-text: transparent` keeps the light palette (a white
+	   section on a dark site whose text colour stays light),
+	   `--vakanssi-page-text: currentColor` follows the text (a dark section
+	   whose text is grey).
+
+	   Known limit: the block rebuilds each token at full opacity (or its set
+	   fade), so a colour token set see-through in Custom CSS (for example
+	   `--vakanssi-border: transparent` to hide the row lines) comes out solid.
+	   Set token overrides as solid colours; to hide a line, set its width. */
+	--vakanssi-dark-switch: clamp(0, (0.2126 * r + 0.7152 * g + 0.0722 * b - 140) * 100, 1);
+	--vakanssi-page-text: rgb(from currentColor r g b / var(--vakanssi-dark-switch));
+}
+
+/* The accent as text on the theme's page (team label, Remote/Hybrid,
+   chevron, outlined Apply, back link, the closed job's action): the accent
+   with 30% ink mixed in. The accent clears 4.5:1 on white only (Branding
+   darkens a brand colour to exactly that), and a tinted page took it under:
+   4.0:1 on Twenty Twenty-Five "Morning" (#dfdcd7). Fills, buttons, rings
+   and emails keep the accent itself.
+
+   Declared on every plugin element, not on :root, so the mix reads the
+   accent where it is used: a site that sets --vakanssi-accent on a wrapper
+   recolours this text too (a :root declaration resolved once, at the
+   root). Guarded: a browser without color-mix() leaves it undefined, and
+   each use falls back to the accent, as before. */
+@supports (color: color-mix(in srgb, red 70%, blue)) {
+	[class*="vakanssi-"] {
+		--vakanssi-accent-text: color-mix(in srgb, var(--vakanssi-accent, #0f766e) 70%, var(--vakanssi-ink, #1e2936));
+	}
 }
 
 /* ------------------------------------------------------------------ *
@@ -461,6 +509,10 @@ html:has(.vakanssi-single-job) {
 	padding-inline: 0.7em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
+	/* Its own surface, so its own text colour: on a dark theme the page's
+	   light text must not reach the field (see "Text on a dark page"). */
+	color: #3a4552;
+	color: var(--vakanssi-text, #3a4552);
 	border: 1px solid #758091;
 	border: 1px solid var(--vakanssi-control-border-page, #758091);
 	border-radius: 6px;
@@ -649,8 +701,8 @@ html:has(.vakanssi-single-job) {
 	gap: 0.55em;
 	font-size: 0.8125em;
 	font-size: var(--vakanssi-text-xs, 0.8125em);
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	cursor: pointer;
 	-webkit-user-select: none;
 	user-select: none;
@@ -805,8 +857,8 @@ html:has(.vakanssi-single-job) {
 	margin: 0;
 	font-size: 0.875em;
 	font-size: var(--vakanssi-text-sm, 0.875em);
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 }
 
 /* Listing pagination (the built-in archive, and paginated Pages): a range
@@ -852,8 +904,8 @@ html:has(.vakanssi-single-job) {
 .vakanssi-jobs-pagination .vakanssi-jobs-pagination__range {
 	margin: 0;
 	padding: 0;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-size: 0.9375em;
 	font-size: var(--vakanssi-text-md, 0.9375em);
 	font-variant-numeric: tabular-nums;
@@ -876,8 +928,8 @@ html:has(.vakanssi-single-job) {
 
 .vakanssi-jobs-pagination .vakanssi-jobs-pagination__page {
 	margin-inline-end: 0.35em;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
@@ -1192,7 +1244,7 @@ html:has(.vakanssi-single-job) {
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 	/* 0.3em of the UI base between the team and the title. */
 	margin-block-end: 0.4em;
 }
@@ -1228,8 +1280,8 @@ html:has(.vakanssi-single-job) {
 	overflow: hidden;
 	/* 0.4em of the UI base between the title and the facts. */
 	margin-block-start: 0.45em;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-size: 0.875em;
 	font-size: var(--vakanssi-text-sm, 0.875em);
 	line-height: 1.45;
@@ -1264,7 +1316,7 @@ html:has(.vakanssi-single-job) {
 .vakanssi-job-fact--remote,
 .vakanssi-job-fact--workplace {
 	color: #0c615a;
-	color: var(--vakanssi-accent-strong, #0c615a);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent-strong, #0c615a));
 	font-weight: 600;
 }
 
@@ -1307,7 +1359,7 @@ html:has(.vakanssi-single-job) {
 .vakanssi-job-link:hover .vakanssi-job-go,
 .vakanssi-job-link:focus-visible .vakanssi-job-go {
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 	transform: translateX(3px);
 }
 
@@ -1357,7 +1409,7 @@ html:has(.vakanssi-single-job) {
 	border-radius: 7px;
 	background: transparent;
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 	font-family: inherit;
 	font-size: 0.8125em;
 	font-weight: 600;
@@ -1402,8 +1454,8 @@ html:has(.vakanssi-single-job) {
 	padding-block: 2.15em;
 	padding-inline: 1.6em;
 	text-align: center;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-size: 0.9375em;
 	font-size: var(--vakanssi-text-md, 0.9375em);
 	background: #f6f8fa;
@@ -1433,6 +1485,12 @@ html:has(.vakanssi-single-job) {
 	border-block-end: 0;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
+	/* A card paints its own surface, so it sets its own text colour too. The
+	   row rules inside it read the colour they inherit to tell a dark page
+	   from a light one ("Text on a dark page"); a dark theme's light text
+	   reaching them here turned them light on this white card. */
+	color: #3a4552;
+	color: var(--vakanssi-text, #3a4552);
 	border: 1px solid #e2e6eb;
 	border: 1px solid var(--vakanssi-border, #e2e6eb);
 	border-radius: 10px;
@@ -1477,8 +1535,8 @@ html:has(.vakanssi-single-job) {
 	padding-block: 2.65em;
 	padding-inline: 1.6em;
 	text-align: center;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-size: 0.9375em;
 	font-size: var(--vakanssi-text-md, 0.9375em);
 	background: #f6f8fa;
@@ -1503,6 +1561,9 @@ html:has(.vakanssi-single-job) {
 	padding-inline: 1.35em;
 	background: #f6f8fa;
 	background: var(--vakanssi-surface-subtle, #f6f8fa);
+	/* Its own surface, so its own text colour (see "Text on a dark page"). */
+	color: #3a4552;
+	color: var(--vakanssi-text, #3a4552);
 	border: 1px solid #e2e6eb;
 	border: 1px solid var(--vakanssi-border, #e2e6eb);
 	border-radius: 10px;
@@ -1533,8 +1594,8 @@ html:has(.vakanssi-single-job) {
 	font-weight: 600;
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 }
 
 /* `padding: 0` too: Twenty Twenty-One indents every dd with
@@ -1573,8 +1634,8 @@ html:has(.vakanssi-single-job) {
 	font-weight: 600;
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 }
 
 /* Theme-proofing for the list box model, at (0,2,0) on purpose, exactly as the
@@ -1678,7 +1739,7 @@ html:has(.vakanssi-single-job) {
 	box-shadow: none;
 	line-height: 1.4;
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 	text-decoration: none;
 }
 
@@ -1795,8 +1856,8 @@ html:has(.vakanssi-single-job) {
 }
 
 .vakanssi-apply--soon {
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-style: italic;
 }
 
@@ -1956,8 +2017,8 @@ html:has(.vakanssi-single-job) {
    faint (2.6:1). The search box's placeholder is the same hint. */
 .vakanssi-field ::placeholder,
 .vakanssi-jobs-bar .vakanssi-jobs-searchinput::placeholder {
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	opacity: 1;
 }
 
@@ -1980,8 +2041,8 @@ html:has(.vakanssi-single-job) {
 	border: 1px solid var(--vakanssi-control-border, #8c95a3);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 	font-family: inherit;
 	font-size: 0.875em;
 	font-size: var(--vakanssi-text-sm, 0.875em);
@@ -2099,8 +2160,8 @@ html:has(.vakanssi-single-job) {
 	font-size: var(--vakanssi-text-xs, 0.8125em);
 	font-weight: 400;
 	line-height: 1.5;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 }
 
 /* The retention note is fine print beneath the button, the way sign-up and
@@ -2223,8 +2284,8 @@ html:has(.vakanssi-single-job) {
 	font-weight: 600;
 	letter-spacing: 0.05em;
 	text-transform: uppercase;
-	color: #5f6b7a;
-	color: var(--vakanssi-muted, #5f6b7a);
+	color: #525e6c;
+	color: var(--vakanssi-muted, #525e6c);
 }
 
 /* A real sequence, so a numbered list, drawn with our own counters: themes
@@ -2361,8 +2422,15 @@ html:has(.vakanssi-single-job) {
 	text-decoration: none;
 }
 
-/* The link's resting paint, restated for its focused state: a theme's focus
-   wash must not replace it. */
+/* The link's resting paint, at rest and restated for its focused state: a
+   theme's focus wash must not replace it, and a theme's or a block's link
+   colour (core prints `.wp-elements-N a` at (0,1,1) for a Group with a link
+   colour) must not reach the row. The row's text reads the colour it
+   inherits through this link to tell a dark page from a light one ("Text on
+   a dark page"); an orange link colour on a light page turned the titles
+   orange at 2.51:1. */
+.vakanssi-jobs li.vakanssi-job a.vakanssi-job-link,
+:root .vakanssi-related li.vakanssi-related-item > a,
 .vakanssi-jobs li.vakanssi-job a.vakanssi-job-link:focus,
 :root .vakanssi-related li.vakanssi-related-item > a:focus {
 	background: transparent;
@@ -2390,7 +2458,7 @@ html:has(.vakanssi-single-job) {
 :root p.vakanssi-single-back a:any-link:focus {
 	background: transparent;
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 }
 
 /* The ring. One solid outline in the accent, set off from the control, on
@@ -2521,13 +2589,13 @@ html:has(.vakanssi-single-job) {
 	background: transparent;
 	box-shadow: none;
 	color: #0f766e;
-	color: var(--vakanssi-accent, #0f766e);
+	color: var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e));
 	font-size: 0.9375em;
 	font-size: var(--vakanssi-text-md, 0.9375em);
 	font-weight: 600;
 	line-height: 1.3;
-	transition: background 0.2s ease, color 0.2s ease;
-	transition: background var(--vakanssi-hover-duration, 0.2s) ease, color var(--vakanssi-hover-duration, 0.2s) ease;
+	transition: background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+	transition: background var(--vakanssi-hover-duration, 0.2s) ease, color var(--vakanssi-hover-duration, 0.2s) ease, border-color var(--vakanssi-hover-duration, 0.2s) ease;
 }
 
 :root p.vakanssi-apply--closed a.vakanssi-closed-action:hover {
@@ -2805,5 +2873,184 @@ html:has(.vakanssi-single-job) {
 		animation: none;
 		border-inline-end-color: currentColor;
 		opacity: 0.6;
+	}
+}
+
+/* The external-link icon in a focused Apply button: white on the fill. The
+   dark-page block keeps the button's `color` on the page for its ring and
+   paints the label with -webkit-text-fill-color, which an SVG stroke does
+   not read. */
+.vakanssi-jobs li.vakanssi-job a.vakanssi-job-apply:focus-visible > svg {
+	color: #ffffff;
+	color: var(--vakanssi-accent-contrast, #ffffff);
+}
+
+/* Forced colours repaint the focused buttons' fill but not a text fill
+   colour, which left the white label on a white Canvas (1:1). */
+@media (forced-colors: active) {
+	.vakanssi-jobs li.vakanssi-job a.vakanssi-job-apply:focus-visible,
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action:focus-visible {
+		-webkit-text-fill-color: currentColor;
+	}
+}
+
+/* ------------------------------------------------------------------ *
+ *  Text on a dark page
+ * ------------------------------------------------------------------ */
+
+/* The list rows, the count and pagination lines, the related roles and the
+   back link paint their text straight onto the theme's page, in the light
+   palette's dark ink. On a dark theme that measured 1.17:1 for a job title
+   (Twenty Twenty-Five "Evening"). The cards, fields and buttons paint their
+   own surface and are not here.
+
+   Each rule below restates one of those colours as a switch on the text
+   colour the element inherits from the theme (the tokens at the top of this
+   sheet). On a light page the switch is 0 and the result is the token itself,
+   to the digit, including a brand accent from Settings or a token set in
+   Custom CSS. On a dark page it is the theme's own text colour, which the
+   theme already made readable there: as is for titles, salaries and the
+   closed notice, at 85% for the muted lines, at 55% for the decorative dots
+   and chevron, and mixed with 20% of the accent for the accent text, so the
+   brand still shows. The hover band and the hairlines follow the same way.
+
+   How it works: color-mix() weighs the token at 0.1% against page-text,
+   which is fully transparent on a light page (so only the token is left) and
+   opaque on a dark one (so the token's 0.1% is lost in it). The outer
+   rgb(from ...) then sets the alpha. Its `alpha` is the mix's own, which
+   runs from 0.001 (light page) to 1 (dark page); `(alpha - 0.001) / 0.999`
+   maps that onto 0 to 1, so the faded roles fade only on a dark page and a
+   light page gets an alpha of exactly 1.
+
+   Browsers without relative colours or color-mix() keep the light palette
+   above, unchanged. The guard tests the constructs the block uses (a
+   currentColor origin, channel and alpha arithmetic), not just the
+   syntax: every value below goes through var(), so a browser that took
+   the syntax but not these would drop the declarations to `unset`, not to
+   the light palette. Every selector repeats its rule's, so it ties on weight
+   and wins by coming last. */
+@supports (color: rgb(from currentColor r g b / clamp(0, (0.2126 * r + 0.7152 * g + 0.0722 * b - 140) * 100, 1))) and (color: rgb(from color-mix(in srgb, red 0.1%, blue) r g b / calc(1 - 0.2 * (alpha - 0.001) / 0.999))) {
+	.vakanssi-job-title,
+	.vakanssi-job-fact--salary,
+	.vakanssi-jobs-pagination .vakanssi-jobs-pagination__range strong {
+		color: rgb(from color-mix(in srgb, var(--vakanssi-ink, #1e2936) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1);
+	}
+
+	.vakanssi-jobs-count,
+	.vakanssi-jobs-remote,
+	.vakanssi-job-meta,
+	.vakanssi-related-heading,
+	.vakanssi-apply--soon,
+	.vakanssi-jobs-pagination .vakanssi-jobs-pagination__range,
+	.vakanssi-jobs-pagination .vakanssi-jobs-pagination__page {
+		color: rgb(from color-mix(in srgb, var(--vakanssi-muted, #525e6c) 0.1%, var(--vakanssi-page-text, transparent)) r g b / calc(1 - 0.15 * (alpha - 0.001) / 0.999));
+	}
+
+	.vakanssi-job-fact::before,
+	.vakanssi-job-go {
+		color: rgb(from color-mix(in srgb, var(--vakanssi-faint, #98a2b0) 0.1%, var(--vakanssi-page-text, transparent)) r g b / calc(1 - 0.45 * (alpha - 0.001) / 0.999));
+	}
+
+	.vakanssi-job-dept,
+	.vakanssi-job-link:hover .vakanssi-job-go,
+	.vakanssi-job-link:focus-visible .vakanssi-job-go,
+	.vakanssi-single-back a:any-link,
+	:root p.vakanssi-single-back a:any-link:focus {
+		color: color-mix(in srgb, rgb(from color-mix(in srgb, var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e)) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1) 80%, var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e)));
+	}
+
+	.vakanssi-job-fact--remote,
+	.vakanssi-job-fact--workplace {
+		color: color-mix(in srgb, rgb(from color-mix(in srgb, var(--vakanssi-accent-text, var(--vakanssi-accent-strong, #0c615a)) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1) 80%, var(--vakanssi-accent-text, var(--vakanssi-accent-strong, #0c615a)));
+	}
+
+	/* "This position is now closed." The words (in bold) carry the meaning, so
+	   on a dark page it is the page's text, untinted: its "View current
+	   openings" link takes its colour from this one, and a red tint here
+	   under the link's own accent tint left the link at 4.06:1 on a purple
+	   page (Twenty Twenty-Five "Midnight"). */
+	.vakanssi-apply--closed {
+		color: rgb(from color-mix(in srgb, var(--vakanssi-danger-text, #9f3a38) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1);
+	}
+
+	/* The outlined links: the row's Apply button and the closed job's "View
+	   current openings". Text and border; hover and focus fill them on their
+	   own (heavier) rules. */
+	.vakanssi-jobs .vakanssi-job-apply,
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action {
+		color: color-mix(in srgb, rgb(from color-mix(in srgb, var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e)) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1) 80%, var(--vakanssi-accent-text, var(--vakanssi-accent, #0f766e)));
+		/* The border is the text: in border-color, currentColor is the link's
+		   own colour, the line above. Running the switch again here would
+		   read that already tinted colour, and near the step the tint tipped
+		   it back to the plain accent, 2.8:1 on a dark page. */
+		border-color: currentColor;
+	}
+
+	/* The states that change the text colour keep the accent border they
+	   had; on a light page this is exactly the border of the rules above. */
+	.vakanssi-jobs li.vakanssi-job a.vakanssi-job-apply:focus,
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action:focus,
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action:hover {
+		border-color: var(--vakanssi-accent, #0f766e);
+	}
+
+	/* The keyboard ring of the row's Apply button and the closed job's
+	   action. Focused, they paint their own fill and label colour, so a ring
+	   in currentColor followed the label, not the page: the plain accent,
+	   1.55:1 on a purple page. Here `color` stays the page-following accent
+	   (the ring is currentColor) and the label is painted with
+	   -webkit-text-fill-color instead. */
+	.vakanssi-jobs li.vakanssi-job a.vakanssi-job-apply:focus-visible,
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action:focus-visible {
+		color: color-mix(in srgb, rgb(from color-mix(in srgb, var(--vakanssi-accent, #0f766e) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1) 80%, var(--vakanssi-accent, #0f766e));
+		outline-color: currentColor;
+	}
+
+	.vakanssi-jobs li.vakanssi-job a.vakanssi-job-apply:focus-visible {
+		-webkit-text-fill-color: var(--vakanssi-accent-contrast, #ffffff);
+	}
+
+	:root p.vakanssi-apply--closed a.vakanssi-closed-action:focus-visible {
+		-webkit-text-fill-color: var(--vakanssi-accent-strong, #0c615a);
+	}
+
+	/* The focus ring of the links that sit on the page. In outline-color,
+	   currentColor is the link's own colour. The row and related links take
+	   the page's text (their resting rule sets `color: inherit`), so the
+	   ring runs the switch on it. The back link's colour is the switched
+	   accent already, so its ring is simply that colour. */
+	.vakanssi-jobs li.vakanssi-job a.vakanssi-job-link:focus-visible,
+	:root .vakanssi-related li.vakanssi-related-item > a:focus-visible {
+		outline-color: color-mix(in srgb, rgb(from color-mix(in srgb, var(--vakanssi-accent, #0f766e) 0.1%, var(--vakanssi-page-text, transparent)) r g b / 1) 80%, var(--vakanssi-accent, #0f766e));
+	}
+
+	:root p.vakanssi-single-back a:any-link:focus-visible {
+		outline-color: currentColor;
+	}
+
+	/* The hover and focus band of the list rows and of "Other open roles":
+	   the light wash on a light page, a faint veil of the page's text colour
+	   on a dark one (a light wash there put the now light text back on a
+	   light ground, 1.5:1). 5%, with the muted lines at 85%: at 8% and 80%
+	   the muted facts on a hovered row fell to 4.29:1 on Twenty Twenty-Five
+	   "Midnight". */
+	.vakanssi-jobs-board .vakanssi-jobs:not(.vakanssi-jobs--grid) .vakanssi-job::before,
+	.vakanssi-related .vakanssi-related-item::before {
+		background: rgb(from color-mix(in srgb, var(--vakanssi-surface-subtle, #f6f8fa) 0.1%, var(--vakanssi-page-text, transparent)) r g b / calc(1 - 0.95 * (alpha - 0.001) / 0.999));
+	}
+
+	/* The hairlines between the rows and above the lists: the light palette's
+	   near-white rule read as a bright stripe on a dark page, louder than on
+	   white. There they are the page's text colour at 25%. A grid card's own
+	   border is on a heavier rule and is not affected. */
+	.vakanssi-jobs-bar + .vakanssi-jobs-meta,
+	.vakanssi-jobs,
+	.vakanssi-related .vakanssi-related-list {
+		border-block-start-color: rgb(from color-mix(in srgb, var(--vakanssi-border, #e2e6eb) 0.1%, var(--vakanssi-page-text, transparent)) r g b / calc(1 - 0.75 * (alpha - 0.001) / 0.999));
+	}
+
+	.vakanssi-job,
+	.vakanssi-related .vakanssi-related-item {
+		border-block-end-color: rgb(from color-mix(in srgb, var(--vakanssi-border, #e2e6eb) 0.1%, var(--vakanssi-page-text, transparent)) r g b / calc(1 - 0.75 * (alpha - 0.001) / 0.999));
 	}
 }

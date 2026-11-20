@@ -338,6 +338,12 @@ class EmailRepository extends Repository {
 	 * is indistinguishable from "nothing was sent", and Site Health reported a
 	 * site that had never sent an email as one whose email was working.
 	 *
+	 * Rows of sample applications are not counted. Sample content records the
+	 * emails a real application would have produced without mailing anything
+	 * ({@see \Vakanssi\Modules\Email\Notifications::log_sample_send()}), so
+	 * counting them would hand a fresh install that has never sent a message
+	 * the same green tick this denominator exists to withhold.
+	 *
 	 * @param string $since MySQL datetime (GMT).
 	 * @return int
 	 */
@@ -346,10 +352,10 @@ class EmailRepository extends Repository {
 
 		$table = $this->full_table();
 
-		$count = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_emails; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+		$count = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_emails and vakanssi_application_meta; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM %i WHERE status = 'sent' AND created_at >= %s",
-				array( $table, $since )
+				"SELECT COUNT(*) FROM %i e WHERE e.status = 'sent' AND e.created_at >= %s AND NOT EXISTS ( SELECT 1 FROM %i m WHERE m.application_id = e.application_id AND m.meta_key = %s )",
+				array( $table, $since, vakanssi_table( 'application_meta' ), \Vakanssi\Admin\SampleContent::APP_FLAG )
 			)
 		);
 
