@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.20
+Stable tag: 1.3.21
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,11 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.21 =
+* Improved: form fields on the careers page and the application form now have one even outline on all four sides. The heavier bottom edge from 1.3.20 is gone.
+* Improved: a field that needs fixing after a failed application, and a field marked invalid in the admin, are now outlined evenly in red, and error and success messages on the careers page have an even border.
+* Fixed: after a failed application, "Please attach your CV again." no longer stays under the field once a new CV is chosen. It comes back if the file is removed.
+
 = 1.3.20 =
 * Improved: form fields on the careers page and the application form now have a light outline with a clear bottom edge, so the form looks calmer while every field stays easy to see.
 * Changed: the "Apply for this position" button under a job's title is now off by default. If you never changed this setting, the button no longer shows after this update; turn it back on under Hiring → Settings → Jobs & Careers, "Apply button at the top". The application form further down the page is unchanged.

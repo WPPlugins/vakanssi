@@ -594,7 +594,18 @@
 
 		// The control is described by the chosen name and any problem, never
 		// by the Remove button's label.
-		var own = [ base + '_chosen_name', base + '_chosen_problem' ];
+		var own = [ base + '_chosen_name', base + '_chosen_problem', base + '_note' ];
+
+		// After a failed submission the server prints "Please attach your CV
+		// again." under the control (ApplicationForm, id <base>_note). It is
+		// true only while no file is chosen: it stayed on screen under
+		// "Chosen file: cv.pdf" (2026-11-21). It hides with a file and comes
+		// back when the file is removed, and describes the control only while
+		// it shows.
+		// Looked up inside this form: a second apply form on the page has its
+		// own note.
+		var note = form.querySelector( '[id="' + base + '_note"]' );
+		var noteIds = note ? [ note.id ] : [];
 		function describe( ids ) {
 			var keep = ( input.getAttribute( 'aria-describedby' ) || '' ).split( ' ' ).filter( function ( id ) {
 				return id && -1 === own.indexOf( id );
@@ -623,9 +634,12 @@
 			while ( line.firstChild ) {
 				line.removeChild( line.firstChild );
 			}
+			if ( note ) {
+				note.hidden = !! file;
+			}
 			if ( ! file ) {
 				line.classList.remove( 'has-file', 'has-problem' );
-				describe( [] );
+				describe( noteIds );
 				return;
 			}
 

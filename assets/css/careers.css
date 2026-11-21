@@ -81,50 +81,48 @@
 	--vakanssi-block-gap: 1.75em;
 
 	/* Controls: one border system, one focus ring, one hover timing for
-	   every candidate control. A field draws its 3:1 boundary on its bottom
-	   edge only (WCAG 1.4.11 asks for one visual that identifies the
-	   control, and that line is it); its other three sides are a light line
-	   that draws the box without weighing on it. All four sides at 3:1 read
-	   as too much dark border (owner, 2026-11-20), and before that all four
-	   at 4.6:1 read as near black. Buttons, the page arrows and the switch
-	   track keep one colour all round.
+	   every candidate control.
 
-	   Each 3:1 colour is the lightest that clears it on the surface the
-	   control sits on. Form fields sit on the form's own white surface:
-	   3.02:1. The jobs bar, its selects, the page arrows and the switch sit
-	   on the theme's page, which may be tinted: white 4.11:1, Twenty
-	   Twenty-One's green 3.10:1, Twenty Twenty's cream 3.58:1, Twenty
-	   Twenty-Five "Morning" (#dfdcd7) 3.01:1, where the old #758091 was
-	   2.92:1. One light page measured stays under 3:1: Twenty Twenty-Four
-	   "Fossil" (#d6d2ce), 2.73:1 (2.66:1 before), where the white fill
-	   itself is 1.50:1. Clearing it takes #6c7788 (4.53:1 on white), the
-	   near-black look the owner rejected, so it is a known miss. On a dark
-	   page those controls' white fill clears 3:1 against the page by
-	   itself (17.22:1 on Twenty Twenty-Five "Evening", #1b1b1b).
+	   Fields (the form's inputs, select, textarea and file field, the jobs
+	   bar's search and selects) draw one even line on all four sides, a mid
+	   grey: about 2.3:1 against white. That is under the 3:1 WCAG 1.4.11
+	   asks of a control's boundary, chosen by the owner (2026-11-21) over
+	   both ways of meeting it: all four sides at 3:1 read as too much dark
+	   border (2026-11-20; all four at 4.6:1 before that read as near black),
+	   and a 3:1 line on the bottom edge only, with light sides, read as
+	   uneven: on a rounded corner the two colours blend into each other. A
+	   field still has its visible label right above it. Hover darkens the
+	   line, focus turns it to the accent and adds the ring, the invalid mark
+	   paints it in the danger colour.
 
-	   The light sides are mixed from the tokens, not fixed (the block after
+	   The 3:1 colours below stay for the controls that are not fields
+	   (the page arrows and the switch track), each the lightest that
+	   clears 3:1 on the surface it sits on. The CV field's Remove button is
+	   the exception: it takes the field line so it does not outweigh the
+	   field above it, and its label names it.
+	   On the form's own white surface: 3.02:1. On the theme's page, which
+	   may be tinted: white 4.11:1, Twenty Twenty-One's green 3.10:1, Twenty
+	   Twenty's cream 3.58:1, Twenty Twenty-Five "Morning" (#dfdcd7) 3.01:1,
+	   where the old #758091 was 2.92:1. One light page measured stays under
+	   3:1: Twenty Twenty-Four "Fossil" (#d6d2ce), 2.73:1 (2.66:1 before).
+	   Clearing it takes #6c7788 (4.53:1 on white), the near-black look the
+	   owner rejected, so it is a known miss.
+
+	   The field line is mixed from those tokens, not fixed (the block after
 	   this one; the values here are the static fallback for a browser
 	   without color-mix(), and what the mix gives on the defaults). On the
-	   form: the form border at 35% on the surface, #d7dadf on white
-	   (1.40:1); a site that sets a dark --vakanssi-surface gets a dark rim,
-	   #45484d on #1e1e1e (1.82:1). On the page: the page border at 30%,
-	   see-through, painted over the page itself (those controls clip their
-	   white fill to the padding box), so it follows the page: #d5d8dd on
-	   white, #b5c5c5 on Twenty Twenty-One's green, and a dark grey,
-	   #36393e, on "Evening". A dark page never gets a light line round a
-	   field.
-
-	   Hover darkens all four sides to 4.60:1 on white, so the whole box
-	   answers the pointer; focus turns all four to the accent, and the ring
-	   is a solid outline in the accent, which Branding darkens until it
-	   clears 4.5:1 on white. The invalid mark repaints all four in the
-	   danger colour. Every ratio here is WCAG 2 relative-luminance contrast
-	   of the colours as painted (sampled from Chrome screenshots where a
-	   colour is mixed or see-through). */
+	   form: the 3:1 colour at 80% on the surface, #a3aab5 on white
+	   (2.34:1). On the page: the page colour at 65%, see-through, painted
+	   over the page itself (those controls clip their white fill to the
+	   padding box), so it follows the page: #a4abb6 on white (2.31:1),
+	   #999fa8 on "Morning", and a dark grey, #545b66, on Twenty Twenty-Five
+	   "Evening" (#1b1b1b), so a dark page never gets a light line round a
+	   field. Every ratio here is WCAG 2 relative-luminance contrast of the
+	   colours as painted. */
 	--vakanssi-control-border: #8c95a3;
-	--vakanssi-control-border-soft: #d7dadf;
+	--vakanssi-control-border-soft: #a3aab5;
 	--vakanssi-control-border-page: #737e8f;
-	--vakanssi-control-border-soft-page: rgba(115, 126, 143, 0.3);
+	--vakanssi-control-border-soft-page: rgba(115, 126, 143, 0.65);
 	--vakanssi-control-border-hover: #6b7686;
 	--vakanssi-focus-width: 2px;
 	--vakanssi-focus-offset: 2px;
@@ -183,16 +181,16 @@
 	}
 }
 
-/* The light sides of the fields (see "Controls" in the :root block), mixed
+/* The fields' even line (see "Controls" in the :root block), mixed
    from the border and surface tokens wherever they are used, so a site that
    sets --vakanssi-control-border, --vakanssi-control-border-page or
-   --vakanssi-surface on a wrapper moves the sides with them. Declared on
+   --vakanssi-surface on a wrapper moves the line with them. Declared on
    every plugin element for the same reason as the accent text above, and
    guarded the same way: without color-mix() the :root values stand. */
 @supports (color: color-mix(in srgb, red 70%, blue)) {
 	[class*="vakanssi-"] {
-		--vakanssi-control-border-soft: color-mix(in srgb, var(--vakanssi-control-border, #8c95a3) 35%, var(--vakanssi-surface, #ffffff));
-		--vakanssi-control-border-soft-page: color-mix(in srgb, var(--vakanssi-control-border-page, #737e8f) 30%, transparent);
+		--vakanssi-control-border-soft: color-mix(in srgb, var(--vakanssi-control-border, #8c95a3) 80%, var(--vakanssi-surface, #ffffff));
+		--vakanssi-control-border-soft-page: color-mix(in srgb, var(--vakanssi-control-border-page, #737e8f) 65%, transparent);
 	}
 }
 
@@ -562,11 +560,9 @@ html:has(.vakanssi-single-job) {
 	   light text must not reach the field (see "Text on a dark page"). */
 	color: #3a4552;
 	color: var(--vakanssi-text, #3a4552);
-	/* Light sides, the 3:1 line at the bottom. */
-	border: 1px solid rgba(115, 126, 143, 0.3);
-	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.3));
-	border-bottom-color: #737e8f;
-	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
+	/* One even line all round (see "Controls" at the top of this sheet). */
+	border: 1px solid rgba(115, 126, 143, 0.65);
+	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.65));
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	transition: border-color 0.2s ease;
@@ -698,11 +694,9 @@ html:has(.vakanssi-single-job) {
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
 	background-clip: padding-box;
-	/* Light sides, the 3:1 line at the bottom, like the search field. */
-	border: 1px solid rgba(115, 126, 143, 0.3);
-	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.3));
-	border-bottom-color: #737e8f;
-	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
+	/* One even line all round, like the search field. */
+	border: 1px solid rgba(115, 126, 143, 0.65);
+	border: 1px solid var(--vakanssi-control-border-soft-page, rgba(115, 126, 143, 0.65));
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	padding-block: 0.5em;
@@ -2007,12 +2001,10 @@ html:has(.vakanssi-single-job) {
 	padding: 0.55em 0.8em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
-	/* Light sides, the 3:1 line at the bottom (see "Controls" at the top of
-	   this sheet). Hover, focus and the invalid mark recolour all four. */
-	border: 1px solid #d7dadf;
-	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
-	border-bottom-color: #8c95a3;
-	border-block-end-color: var(--vakanssi-control-border, #8c95a3);
+	/* One even line all round (see "Controls" at the top of this sheet).
+	   Hover, focus and the invalid mark recolour it. */
+	border: 1px solid #a3aab5;
+	border: 1px solid var(--vakanssi-control-border-soft, #a3aab5);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	box-shadow: none;
@@ -2097,10 +2089,8 @@ html:has(.vakanssi-single-job) {
 	padding: 0.45em 0.5em;
 	background: #f6f8fa;
 	background: var(--vakanssi-surface-subtle, #f6f8fa);
-	border: 1px solid #d7dadf;
-	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
-	border-bottom-color: #8c95a3;
-	border-block-end-color: var(--vakanssi-control-border, #8c95a3);
+	border: 1px solid #a3aab5;
+	border: 1px solid var(--vakanssi-control-border-soft, #a3aab5);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	color: #525e6c;
@@ -2121,12 +2111,9 @@ html:has(.vakanssi-single-job) {
 	padding: 0.35em 0.9em;
 	background: #ffffff;
 	background: var(--vakanssi-surface, #ffffff);
-	/* Light sides and a 3:1 bottom, like the field. It sits on the field's
-	   subtle fill, not on white: the page value clears 3.86:1 there. */
-	border: 1px solid #d7dadf;
-	border: 1px solid var(--vakanssi-control-border-soft, #d7dadf);
-	border-bottom-color: #737e8f;
-	border-block-end-color: var(--vakanssi-control-border-page, #737e8f);
+	/* The field's even line, all round. */
+	border: 1px solid #a3aab5;
+	border: 1px solid var(--vakanssi-control-border-soft, #a3aab5);
 	border-radius: 4px;
 	border-radius: var(--vakanssi-radius-sm, 4px);
 	color: #3a4552;
@@ -2216,6 +2203,10 @@ html:has(.vakanssi-single-job) {
    Theme-proofed like every other candidate rule (specificity 0,2,0 and every
    reset-prone property declared), because a bare span inherits the theme's
    body size and reads as a stray paragraph. */
+.vakanssi-apply-form .vakanssi-field-note[hidden] {
+	display: none;
+}
+
 .vakanssi-apply-form .vakanssi-field-note {
 	display: block;
 	margin: 0.4em 0 0;
@@ -2435,9 +2426,10 @@ html:has(.vakanssi-single-job) {
 	padding: 0.8em 1.05em;
 	padding-block: 0.8em;
 	padding-inline: 1.05em;
+	/* One even line: a heavier start edge tapered into the rounded corners
+	   (removed 2026-11-21). The tint and the coloured text carry the tone. */
 	border: 1px solid #e2e6eb;
 	border: 1px solid var(--vakanssi-border, #e2e6eb);
-	border-inline-start-width: 3px;
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	font-size: 0.9375em;
@@ -2450,7 +2442,6 @@ html:has(.vakanssi-single-job) {
 	background: var(--vakanssi-success-bg, #f2f8f4);
 	border-color: #b9dcc6;
 	border-color: var(--vakanssi-success-border, #b9dcc6);
-	border-inline-start-color: var(--vakanssi-success-text, #1d5a34);
 	color: #1d5a34;
 	color: var(--vakanssi-success-text, #1d5a34);
 }
@@ -2460,7 +2451,6 @@ html:has(.vakanssi-single-job) {
 	background: var(--vakanssi-danger-bg, #fbf4f4);
 	border-color: #e7c6c5;
 	border-color: var(--vakanssi-danger-border, #e7c6c5);
-	border-inline-start-color: var(--vakanssi-danger-text, #9f3a38);
 	color: #9f3a38;
 	color: var(--vakanssi-danger-text, #9f3a38);
 }
@@ -2586,12 +2576,17 @@ html:has(.vakanssi-single-job) {
 
 /* A field the server named in its error (aria-invalid="true", set by
    ApplicationForm on the field the message is about) takes the danger
-   colour, 6.5:1 on white, and a 4px start edge, so it reads as marked
-   without relying on colour. A checkbox keeps its platform box and gets a
-   ring in the danger colour instead (a box-shadow, so the focus outline
-   still draws over it). (0,4,1): over the hover and focus border rules, under
-   the (0,5,0) ceiling. Written as a state, :is([aria-invalid]), because it
-   is one: the field's resting box is declared on its base rule. */
+   colour, 6.5:1 on white, and a line twice as heavy, even on all four
+   sides, so it reads as marked without relying on colour. The second pixel
+   is an inset shadow, not a wider border, so the text does not move when
+   the mark comes or goes. A wider start edge only (4px, until 2026-11-21)
+   tapered into the rounded corners, the same unevenness the owner flagged
+   on the resting fields. A checkbox keeps its platform box and gets a ring
+   in the danger colour instead (a box-shadow, so the focus outline still
+   draws over it). (0,4,1): over the hover and focus border rules (focus
+   clears the shadow at (0,3,1)), under the (0,5,0) ceiling. Written as a
+   state, :is([aria-invalid]), because it is one: the field's resting box is
+   declared on its base rule. */
 .vakanssi-apply-form .vakanssi-field input[type="text"]:is([aria-invalid="true"]),
 .vakanssi-apply-form .vakanssi-field input[type="email"]:is([aria-invalid="true"]),
 .vakanssi-apply-form .vakanssi-field input[type="tel"]:is([aria-invalid="true"]),
@@ -2601,8 +2596,8 @@ html:has(.vakanssi-single-job) {
 .vakanssi-apply-form .vakanssi-field textarea:is([aria-invalid="true"]) {
 	border-color: #9f3a38;
 	border-color: var(--vakanssi-danger-text, #9f3a38);
-	border-inline-start-width: 4px;
-	border-inline-start-width: var(--vakanssi-invalid-edge, 4px);
+	box-shadow: inset 0 0 0 1px #9f3a38;
+	box-shadow: inset 0 0 0 1px var(--vakanssi-danger-text, #9f3a38);
 }
 
 /* A group of checkboxes the server named (aria-invalid="true" on its
@@ -2683,6 +2678,14 @@ html:has(.vakanssi-single-job) {
    colours here instead: an outlined track with a thumb in the text colour,
    and the highlight colour when on. */
 @media (forced-colors: active) {
+	/* Forced colours drop box-shadows, which took the invalid mark's second
+	   pixel with it: draw it as a border here instead. */
+	.vakanssi-apply-form .vakanssi-field input:is([aria-invalid="true"]),
+	.vakanssi-apply-form .vakanssi-field select:is([aria-invalid="true"]),
+	.vakanssi-apply-form .vakanssi-field textarea:is([aria-invalid="true"]) {
+		border-width: 2px;
+	}
+
 	.vakanssi-jobs-remote .vakanssi-jobs-switch,
 	.vakanssi-jobs-remote:hover .vakanssi-jobs-switch {
 		forced-color-adjust: none;
@@ -2876,8 +2879,10 @@ html:has(.vakanssi-single-job) {
 	min-block-size: 44px;
 	margin: 0;
 	padding: 0 0.85em;
-	border: 1px solid #8c95a3;
-	border: 1px solid var(--vakanssi-control-border, #8c95a3);
+	/* The field's line, so it does not outweigh the CV field beside it; its
+	   label identifies it as a button. */
+	border: 1px solid #a3aab5;
+	border: 1px solid var(--vakanssi-control-border-soft, #a3aab5);
 	border-radius: 6px;
 	border-radius: var(--vakanssi-radius, 6px);
 	background: #ffffff;
