@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.21
+Stable tag: 1.3.22
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,10 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.22 =
+* New: job links you share on LinkedIn and other sites now show a proper preview: the job title, a short description and your company logo. If an SEO plugin already sets these tags, Vakanssi leaves them alone and only adds the logo when that plugin has no image.
+* New: see which applicants came from LinkedIn. Use "Copy LinkedIn link" on the Jobs list or in a job's Job details box and paste it into your LinkedIn post; applications that arrive through it show LinkedIn as their source.
+
 = 1.3.21 =
 * Improved: form fields on the careers page and the application form now have one even outline on all four sides. The heavier bottom edge from 1.3.20 is gone.
 * Improved: a field that needs fixing after a failed application, and a field marked invalid in the admin, are now outlined evenly in red, and error and success messages on the careers page have an even border.

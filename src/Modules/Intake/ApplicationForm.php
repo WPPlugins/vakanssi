@@ -252,6 +252,12 @@ class ApplicationForm {
 				<input type="hidden" name="action" value="vakanssi_apply" />
 				<input type="hidden" name="job_id" value="<?php echo esc_attr( (string) $post_id ); ?>" />
 				<?php wp_nonce_field( 'vakanssi_apply_' . $post_id, 'vakanssi_apply_nonce' ); ?>
+				<?php
+				// careers.js fills this with the browser's address (LandingSource):
+				// a page cache can serve this markup to a visitor who arrived
+				// through another link.
+				?>
+				<input type="hidden" name="<?php echo esc_attr( LandingSource::FIELD ); ?>" value="" data-hp-landing />
 				<?php $this->spam->print_fields(); ?>
 
 				<?php

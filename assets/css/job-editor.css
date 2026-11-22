@@ -227,6 +227,25 @@ body.js .vakanssi-hidden {
 	margin-block-start: 12px;
 }
 
+/* "Copy LinkedIn link" under the tabs (published jobs only). */
+.vakanssi-jf__share {
+	padding-block-start: 12px;
+	border-block-start: 1px solid var(--vak-mist, #eaf4f1);
+}
+
+.vakanssi-jf__share p {
+	margin: 0;
+}
+
+.vakanssi-jf__share p + p {
+	margin-block-start: 6px;
+}
+
+.vakanssi-jf__share .vakanssi-linkedin-link__field {
+	display: block;
+	margin-block-start: 6px;
+}
+
 /* Sections sit flush inside a tab panel (the panel + tab label already frame
    them); the legend drops to a light sub-heading. */
 .vakanssi-jf--tabbed .vakanssi-jf__section {

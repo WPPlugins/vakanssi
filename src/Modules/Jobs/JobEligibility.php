@@ -252,6 +252,21 @@ class JobEligibility {
 	}
 
 	/**
+	 * Whether a closed job's description is hidden from visitors: the owner
+	 * chose "Hide the job description once the position has closed" and the
+	 * job is closed by its date. The job page then shows only the closed
+	 * notice ({@see JobDetails}), and the link preview prints no description
+	 * ({@see SocialPreview}); one check, so the two cannot drift.
+	 *
+	 * @param int    $job_id        Job post id.
+	 * @param string $valid_through Y-m-d closing date, or ''.
+	 * @return bool
+	 */
+	public static function hides_description( $job_id, $valid_through ) {
+		return self::closed_by_expiry( $job_id, $valid_through ) && ! empty( vakanssi_setting( 'expired_hide_description', false ) );
+	}
+
+	/**
 	 * The markup with tags, comments (block delimiters included) and
 	 * script/style bodies removed, then trimmed; entities are not decoded
 	 * here. The first step of {@see visible_text()}, which the rules count.

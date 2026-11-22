@@ -297,7 +297,7 @@ class JobDetails {
 			// `vakanssi/intake/block_expired_jobs` keeps open: that page still
 			// takes applications, so it keeps its description and form.
 			$f = $this->fields->get( $post_id );
-			if ( JobEligibility::closed_by_expiry( $post_id, $f['valid_through'] ) && $this->setting_on( 'expired_hide_description' ) ) {
+			if ( JobEligibility::hides_description( $post_id, $f['valid_through'] ) ) {
 				return $sample . wp_kses( Svg::strip_unsafe_elements( $this->closed_notice() ), Svg::apply_form() );
 			}
 

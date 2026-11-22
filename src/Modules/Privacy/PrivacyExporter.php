@@ -463,6 +463,22 @@ class PrivacyExporter {
 						'value' => (string) $payload['referrer'],
 					);
 				}
+				// The utm_* tags of the link the applicant arrived through.
+				$utm = isset( $payload['utm'] ) && is_array( $payload['utm'] ) ? $payload['utm'] : array();
+				foreach (
+					array(
+						'source'   => __( 'Campaign source', 'vakanssi' ),
+						'medium'   => __( 'Campaign medium', 'vakanssi' ),
+						'campaign' => __( 'Campaign name', 'vakanssi' ),
+					) as $key => $name
+				) {
+					if ( isset( $utm[ $key ] ) && is_scalar( $utm[ $key ] ) && '' !== (string) $utm[ $key ] ) {
+						$items[] = array(
+							'name'  => $name,
+							'value' => (string) $utm[ $key ],
+						);
+					}
+				}
 				if ( ! empty( $payload['ip_country'] ) ) {
 					$items[] = array(
 						'name'  => __( 'Country (from IP)', 'vakanssi' ),

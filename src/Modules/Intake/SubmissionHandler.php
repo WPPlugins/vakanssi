@@ -145,6 +145,18 @@ class SubmissionHandler {
 	private $retained = array();
 
 	/**
+	 * Source slug and campaign tags of this submission
+	 * ({@see LandingSource::resolve()}), read once in handle(); fail() puts
+	 * the tags back on the form's URL.
+	 *
+	 * @var array{source: string, utm: array<string, string>}
+	 */
+	private $landing = array(
+		'source' => 'native',
+		'utm'    => array(),
+	);
+
+	/**
 	 * Constructor.
 	 *
 	 * @param SpamGuard                 $spam      Spam guard.
@@ -254,6 +266,10 @@ class SubmissionHandler {
 	 */
 	public function handle() {
 		$this->retained = array();
+		$this->landing  = array(
+			'source' => 'native',
+			'utm'    => array(),
+		);
 		$job_id         = isset( $_POST['job_id'] ) ? absint( wp_unslash( $_POST['job_id'] ) ) : 0;
 
 		// Self-diagnostic probe (Settings → Status): a verified single-use marker
@@ -321,6 +337,13 @@ class SubmissionHandler {
 				$this->retained[ $key ] = map_deep( wp_unslash( $_POST[ $key ] ), 'sanitize_textarea_field' );
 			}
 		}
+
+		// The page the form was on, for the source and campaign tags. Read as
+		// a URL: sanitize_text_field() would strip its %XX escapes before the
+		// query is decoded. Only the parsed tags are kept, each sanitised
+		// again by LandingSource.
+		$posted_landing = isset( $_POST[ LandingSource::FIELD ] ) && is_string( $_POST[ LandingSource::FIELD ] ) ? esc_url_raw( wp_unslash( $_POST[ LandingSource::FIELD ] ) ) : '';
+		$this->landing  = LandingSource::resolve( $posted_landing, (string) wp_get_referer(), (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
 
 		// The nonce is advisory for a logged-out applicant. Their nonce is
 		// minted for user 0, so it is not tied to a session and adds no real
@@ -390,7 +413,8 @@ class SubmissionHandler {
 		// before the spam counters increment further down. Building this has
 		// no side effects (pure sanitization), so doing it before we know the
 		// submission is valid is free; it is also what capture() stores.
-		$data = array(
+		$landing = $this->landing;
+		$data    = array(
 			'job_id'               => $job_id,
 			'first_name'           => isset( $_POST['first_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( wp_unslash( $_POST['first_name'] ) ) ) : '',
 			'last_name'            => isset( $_POST['last_name'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( wp_unslash( $_POST['last_name'] ) ) ) : '',
@@ -401,7 +425,9 @@ class SubmissionHandler {
 			'applicant_country'    => isset( $_POST['applicant_country'] ) ? Sanitizer::without_null_bytes( sanitize_text_field( wp_unslash( $_POST['applicant_country'] ) ) ) : '',
 			'consent'              => ! empty( $_POST['consent'] ),
 			'consent_basis'        => 'consent',
-			'source'               => 'native',
+			// Mapped from utm_source through a fixed list (LandingSource), so
+			// a crafted link can pick `linkedin`/`indeed` but never invent a value.
+			'source'               => $landing['source'],
 			'referrer'             => wp_get_referer() ? wp_get_referer() : '',
 			// Public re-application: if this person already has a live
 			// application for this job, keep the CV they just attached instead
@@ -412,6 +438,9 @@ class SubmissionHandler {
 			// rather than being told "thank you" and left to assume.
 			'attach_cv_on_reapply' => true,
 		);
+		if ( array() !== $landing['utm'] ) {
+			$data['utm'] = $landing['utm'];
+		}
 
 		// Is this listing even open? Asked before any field, because there is
 		// no point asking someone to fix an answer on a job that closed while
@@ -896,6 +925,13 @@ class SubmissionHandler {
 			: '';
 		if ( '' !== $token ) {
 			$args['vakanssi_retry'] = $token;
+		}
+
+		// The form shown again is a new page, so the campaign tags travel
+		// with it: without them, a missed field cost a LinkedIn applicant
+		// their attribution on the corrected submission.
+		foreach ( $this->landing['utm'] as $key => $value ) {
+			$args[ 'utm_' . $key ] = rawurlencode( $value );
 		}
 
 		wp_safe_redirect( add_query_arg( $args, $this->return_url( $job_id ) ) . '#vakanssi-apply' );

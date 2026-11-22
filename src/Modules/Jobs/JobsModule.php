@@ -106,6 +106,8 @@ final class JobsModule extends AbstractModule {
 		// listing share one column; the wizard's careers page gets it.
 		( new CareersPageTemplate() )->register();
 		( new SeoCoexistence() )->register();
+		// Title, description and image when a job link is shared.
+		( new SocialPreview() )->register();
 		( new JobsAdminColumns() )->register();
 		( new JobDuplicator() )->register();
 		( new JobDataReaper() )->register();

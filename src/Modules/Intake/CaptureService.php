@@ -1227,10 +1227,28 @@ class CaptureService {
 	 * @return array<string, mixed>
 	 */
 	private function payload( array $data ) {
-		return array(
+		$payload = array(
 			'ip_country' => isset( $data['ip_country'] ) ? sanitize_text_field( $data['ip_country'] ) : '',
 			'referrer'   => isset( $data['referrer'] ) ? esc_url_raw( $data['referrer'] ) : '',
 		);
+
+		// The utm_* tags the applicant arrived with (LandingSource), only the
+		// three known keys, as plain text. A `vakanssi/intake/data` filter
+		// may have changed them, so they are sanitised again here.
+		$utm = array();
+		if ( isset( $data['utm'] ) && is_array( $data['utm'] ) ) {
+			foreach ( array( 'source', 'medium', 'campaign' ) as $key ) {
+				$value = isset( $data['utm'][ $key ] ) && is_scalar( $data['utm'][ $key ] ) ? Sanitizer::without_null_bytes( sanitize_text_field( (string) $data['utm'][ $key ] ) ) : '';
+				if ( '' !== $value ) {
+					$utm[ $key ] = $value;
+				}
+			}
+		}
+		if ( array() !== $utm ) {
+			$payload['utm'] = $utm;
+		}
+
+		return $payload;
 	}
 
 	/**

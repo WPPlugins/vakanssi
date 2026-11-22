@@ -517,7 +517,20 @@
 		}
 		form.setAttribute( 'data-hp-guarded', '1' );
 
+		// The address this page was opened at, so the server can read the
+		// utm_* tags of the link the applicant followed. The page's own
+		// markup cannot carry it: a page cache may have rendered that for
+		// someone who arrived through another link.
+		var landing = form.querySelector( '[data-hp-landing]' );
+		function setLanding() {
+			if ( landing ) {
+				landing.value = String( window.location.href );
+			}
+		}
+		setLanding();
+
 		form.addEventListener( 'submit', function () {
+			setLanding();
 			var btn = form.querySelector( '.vakanssi-apply-button' );
 			if ( ! btn || btn.disabled ) {
 				return;

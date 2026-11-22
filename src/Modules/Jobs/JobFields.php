@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Jobs;
 
 use Vakanssi\Core\DesignTokens;
+use Vakanssi\Modules\Intake\LinkedInLink;
 use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\Iso;
@@ -896,6 +897,16 @@ class JobFields {
 				do_action( 'vakanssi/jobs/app_tab', $post );
 				?>
 			</div>
+			<?php
+			// Intake owns the tracked link (its form reads the tags), so the
+			// control is there only while that module is on.
+			if ( vakanssi_module_active( 'intake' ) && LinkedInLink::available( $post ) ) :
+				?>
+				<div class="vakanssi-jf__share">
+					<p><?php echo wp_kses_post( LinkedInLink::control( $post, 'button' ) ); ?></p>
+					<p class="description"><?php esc_html_e( 'Paste this link into your LinkedIn post. Applicants who arrive through it are marked as coming from LinkedIn.', 'vakanssi' ); ?></p>
+				</div>
+			<?php endif; ?>
 		</div>
 		<?php
 	}

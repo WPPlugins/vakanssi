@@ -66,6 +66,7 @@ final class IntakeModule extends AbstractModule {
 		( new SubmissionHandler( $spam, $capture, $form, $challenge ) )->register();
 		$challenge->register();
 		( new AntispamSettingsPage() )->register();
+		( new LinkedInLink() )->register();
 
 		// DownloadEndpoint is deliberately NOT registered here. It streams CVs
 		// this module captured, but reading a stored file is not intake: the
