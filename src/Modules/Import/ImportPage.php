@@ -370,7 +370,7 @@ final class ImportPage {
 		<?php if ( array() === $sources && array() === $review ) : ?>
 			<div class="notice notice-info inline">
 				<p><strong><?php esc_html_e( 'Nothing to import right now.', 'vakanssi' ); ?></strong></p>
-				<p><?php esc_html_e( 'Vakanssi imports jobs from WP Job Openings, Simple Job Board, and WP Job Manager, and candidate applications from WP Job Openings and Simple Job Board. When it finds data from one of them, a prompt appears on your Hiring screens with a link here; otherwise there is nothing to do here.', 'vakanssi' ); ?></p>
+				<p><?php esc_html_e( 'Vakanssi imports jobs from HireZoot (formerly WP Job Openings), Simple Job Board, and WP Job Manager, and candidate applications from HireZoot and Simple Job Board. When it finds data from one of them, a prompt appears on your Hiring screens with a link here; otherwise there is nothing to do here.', 'vakanssi' ); ?></p>
 				<p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . Admin::MENU_SLUG ) ); ?>"><?php esc_html_e( 'Back to Hiring', 'vakanssi' ); ?></a></p>
 			</div>
 		<?php elseif ( array() !== $sources ) : ?>

@@ -1066,7 +1066,41 @@
 
 	// Try now (Elementor's frontend script usually loads before this dependency);
 	// otherwise wait for its init event. jQuery is always present under Elementor.
-	if ( ! registerElementorHooks() && window.jQuery ) {
-		window.jQuery( window ).on( 'elementor/frontend/init', registerElementorHooks );
+	function waitForElementor() {
+		if ( registerElementorHooks() ) {
+			return true;
+		}
+		if ( window.jQuery ) {
+			window.jQuery( window ).on( 'elementor/frontend/init', registerElementorHooks );
+			return true;
+		}
+		return false;
+	}
+
+	// This script opts out of page optimizers' deferred and delayed JS
+	// (LiteSpeed Cache: data-no-defer; WP Rocket: rocket_delay_js_exclusions),
+	// so it can run before jQuery and Elementor, which may still be deferred or
+	// delayed. Try again on every signal that scripts have since run: the
+	// browser's own DOMContentLoaded and load (after deferred scripts), and
+	// the events LiteSpeed and WP Rocket fire once their delayed scripts have
+	// run. Keep listening until the hooks are in place, so an early, failed
+	// try does not drop the later signal. A flag, not removeEventListener
+	// alone, stops the retries: WP Rocket's patched removeEventListener
+	// renames DOMContentLoaded and load, so removing those can silently fail.
+	if ( ! waitForElementor() ) {
+		var scriptsRanEvents = [ 'DOMContentLoaded', 'load', 'DOMContentLiteSpeedLoaded', 'rocket-allScriptsLoaded' ];
+		var elementorWaitDone = false;
+		var retry = function () {
+			if ( elementorWaitDone || ! waitForElementor() ) {
+				return;
+			}
+			elementorWaitDone = true;
+			scriptsRanEvents.forEach( function ( name ) {
+				window.removeEventListener( name, retry );
+			} );
+		};
+		scriptsRanEvents.forEach( function ( name ) {
+			window.addEventListener( name, retry );
+		} );
 	}
 }() );

@@ -202,7 +202,7 @@ final class ApplicationShape {
 			'sourced'      => __( 'Sourced', 'vakanssi' ),
 			'import'       => __( 'Imported', 'vakanssi' ),
 			'wpjm'         => __( 'Imported from WP Job Manager', 'vakanssi' ),
-			'wpjo'         => __( 'Imported from WP Job Openings', 'vakanssi' ),
+			'wpjo'         => __( 'Imported from HireZoot', 'vakanssi' ),
 			'sjb'          => __( 'Imported from Simple Job Board', 'vakanssi' ),
 		);
 	}
@@ -262,7 +262,7 @@ final class ApplicationShape {
 			'sourced'      => 'Sourced',
 			'import'       => 'Imported',
 			'wpjm'         => 'Imported from WP Job Manager',
-			'wpjo'         => 'Imported from WP Job Openings',
+			'wpjo'         => 'Imported from HireZoot',
 			'sjb'          => 'Imported from Simple Job Board',
 		);
 	}

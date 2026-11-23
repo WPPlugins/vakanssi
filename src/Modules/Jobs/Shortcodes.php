@@ -81,6 +81,8 @@ class Shortcodes {
 	 */
 	public function register() {
 		add_action( 'init', array( $this, 'register_assets' ) );
+		add_filter( 'wp_script_attributes', array( $this, 'keep_careers_script_undelayed' ) );
+		add_filter( 'rocket_delay_js_exclusions', array( $this, 'exclude_careers_script_from_rocket_delay' ) );
 		add_shortcode( 'vakanssi_jobs', array( $this, 'render_jobs' ) );
 		add_shortcode( 'vakanssi_job_apply', array( $this, 'render_apply' ) );
 	}
@@ -120,6 +122,49 @@ class Shortcodes {
 		// listing is fully server-rendered; with this script off the whole list
 		// shows and the filter controls render but do nothing (see render_jobs()).
 		wp_register_script( 'vakanssi-careers', VAKANSSI_PLUGIN_URL . 'assets/js/careers.js', array(), $this->asset_version( 'assets/js/careers.js' ), true );
+	}
+
+	/**
+	 * Ask page optimizers not to hold the careers script back until the
+	 * visitor first interacts with the page.
+	 *
+	 * The script moves keyboard and screen-reader focus to the notice an
+	 * application form comes back with (sent, or what to fix). LiteSpeed
+	 * Cache's "Load JS Deferred: Delayed" setting rewrites every script so it
+	 * runs only on the first scroll, click or key press, and then that focus
+	 * move never happens on load (QA 2026-11-23). `data-no-defer` is
+	 * LiteSpeed's own opt-out for one tag; the script is small and already
+	 * printed in the footer, so leaving it undelayed costs little. The
+	 * attribute goes into the list core builds the tag from, so core escapes
+	 * it with the rest.
+	 *
+	 * @param mixed $attributes The script tag's attributes.
+	 * @return mixed
+	 */
+	public function keep_careers_script_undelayed( $attributes ) {
+		if ( is_array( $attributes ) && isset( $attributes['id'] ) && 'vakanssi-careers-js' === $attributes['id'] && isset( $attributes['src'] ) ) {
+			$attributes['data-no-defer'] = '1';
+		}
+
+		return $attributes;
+	}
+
+	/**
+	 * The same opt-out for WP Rocket's "Delay JavaScript execution", which
+	 * ignores data-no-defer and matches each exclusion as a pattern against
+	 * the whole script tag (WP Rocket 3.15.6, DelayJS/HTML.php): the tag's id
+	 * names this one script.
+	 *
+	 * @param mixed $exclusions WP Rocket's exclusion patterns.
+	 * @return mixed
+	 */
+	public function exclude_careers_script_from_rocket_delay( $exclusions ) {
+		if ( ! is_array( $exclusions ) ) {
+			return $exclusions;
+		}
+		$exclusions[] = 'vakanssi-careers-js';
+
+		return $exclusions;
 	}
 
 	/**

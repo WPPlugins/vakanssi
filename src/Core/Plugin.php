@@ -103,6 +103,10 @@ final class Plugin {
 		}
 		$this->booted = true;
 
+		// Before any string of ours is translated: a community translation
+		// whose placeholders do not fit must not crash a screen.
+		\Vakanssi\Support\TranslationGuard::register();
+
 		$this->register_services();
 
 		// Keep schema/roles in sync after a plugin file update (no reactivation

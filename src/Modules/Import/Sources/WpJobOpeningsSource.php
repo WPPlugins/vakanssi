@@ -162,9 +162,13 @@ class WpJobOpeningsSource implements SourceInterface {
 
 	/**
 	 * {@inheritDoc}
+	 *
+	 * The plugin was renamed HireZoot in 2026 (its wp.org slug is still
+	 * `wp-job-openings`), so the old name stays alongside the new one for
+	 * owners who still know it by that name.
 	 */
 	public function label() {
-		return __( 'WP Job Openings', 'vakanssi' );
+		return __( 'HireZoot (formerly WP Job Openings)', 'vakanssi' );
 	}
 
 	/**

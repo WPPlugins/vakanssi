@@ -11,6 +11,7 @@ use Vakanssi\Database\Repositories\EmailRepository;
 use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Modules\Intake\SpamGuard;
 use Vakanssi\Modules\Privacy\PrivacyModule;
+use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\ClientIp;
 use Vakanssi\Support\RateCounter;
 
@@ -245,9 +246,10 @@ final class SiteHealth {
 	 *                            its own <p>s or with a link. Run through
 	 *                            wp_kses_post() here, because Site Health prints
 	 *                            it as given.
+	 * @param string $actions     Extra action links (HTML) shown before the guide link.
 	 * @return array
 	 */
-	private function result( $test, $label, $status, $description ) {
+	private function result( $test, $label, $status, $description, $actions = '' ) {
 		return array(
 			'label'       => $label,
 			'status'      => $status,
@@ -256,7 +258,7 @@ final class SiteHealth {
 				'color' => 'blue',
 			),
 			'description' => '<p>' . wp_kses_post( $description ) . '</p>',
-			'actions'     => '<p><a href="' . esc_url( vakanssi_docs_url( 'security/server-compatibility' ) ) . '" target="_blank" rel="noopener">' . esc_html__( 'Server compatibility guide', 'vakanssi' ) . '</a></p>',
+			'actions'     => $actions . '<p><a href="' . esc_url( vakanssi_docs_url( 'security/server-compatibility' ) ) . '" target="_blank" rel="noopener">' . esc_html__( 'Server compatibility guide', 'vakanssi' ) . '</a></p>',
 			'test'        => $test,
 		);
 	}
@@ -433,6 +435,22 @@ final class SiteHealth {
 	}
 
 	/**
+	 * A link to the Tools list of the emails behind a failure count, for a
+	 * user who can open Tools, while that list has something in it.
+	 *
+	 * @return string HTML, or '' for a user Tools would turn away.
+	 */
+	private function failed_emails_link() {
+		// The card renders only while it has rows: no link to a card that is
+		// not there. It lists the same set this test counts.
+		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) || 0 === ( new EmailRepository() )->count_recent_failures( gmdate( 'Y-m-d H:i:s', time() - WEEK_IN_SECONDS ) ) ) {
+			return '';
+		}
+		$url = admin_url( 'admin.php?page=vakanssi-tools&tab=status' ) . '#card-failed-emails';
+		return '<p><a href="' . esc_url( $url ) . '">' . esc_html__( 'See which emails failed', 'vakanssi' ) . '</a></p>';
+	}
+
+	/**
 	 * Recent email failures.
 	 *
 	 * Two different problems wear the same `failed` status, and they need
@@ -470,7 +488,8 @@ final class SiteHealth {
 				'vakanssi_email',
 				__( 'Some Vakanssi emails failed to send', 'vakanssi' ),
 				'recommended',
-				esc_html( $message )
+				esc_html( $message ),
+				$this->failed_emails_link()
 			);
 		}
 
@@ -485,7 +504,8 @@ final class SiteHealth {
 						_n( '%d email was cut short in the last 7 days: the request ended before the send finished, so it may or may not have arrived. This usually means a PHP timeout or memory limit rather than a mail problem.', '%d emails were cut short in the last 7 days: the request ended before the send finished, so they may or may not have arrived. This usually means a PHP timeout or memory limit rather than a mail problem.', $abandoned, 'vakanssi' ),
 						$abandoned
 					)
-				)
+				),
+				$this->failed_emails_link()
 			);
 		}
 
@@ -1003,7 +1023,7 @@ final class SiteHealth {
 			'critical',
 			'<p>' . sprintf(
 				/* translators: %d: number of rejected applications. */
-				esc_html( _n( '%d application was refused in the past week because the page it was sent from had been open, or cached, for longer than two days. The candidate was asked to reload, and lost anything they had typed or attached.', '%d applications were refused in the past week because the page they were sent from had been open, or cached, for longer than two days. Those candidates were asked to reload, and lost anything they had typed or attached.', $stale, 'vakanssi' ) ),
+				esc_html( _n( '%d application was refused in the past week because the page it was sent from had been open, or cached, for longer than two days. The candidate was asked to send it again: their answers were usually kept, but they had to attach their CV again.', '%d applications were refused in the past week because the page they were sent from had been open, or cached, for longer than two days. Those candidates were asked to send them again: their answers were usually kept, but they had to attach their CV again.', $stale, 'vakanssi' ) ),
 				(int) $stale
 			) . '</p><p>' . esc_html__( 'This almost always means a page cache is holding your job pages longer than that. Set your caching plugin or CDN to expire pages within two days, rather than never.', 'vakanssi' ) . '</p>'
 		);

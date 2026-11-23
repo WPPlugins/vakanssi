@@ -106,6 +106,15 @@
    the same grid row). Both columns start at the top. Used to pack short cards
    beside a tall one — e.g. the Status tab, and the Jobs & Careers tab's top
    section (Job page beside Expired jobs + Job search & SEO). */
+/* Tools → Status: the Failed emails card sits full width above the two
+   column stacks, only while something failed, and keeps their gap. Its table
+   scrolls sideways rather than overflow a phone-width screen. */
+.vakanssi-settings-screen #card-failed-emails {
+	margin-bottom: var(--hp-set-space, 20px);
+}
+.vakanssi-failed-emails-wrap {
+	overflow-x: auto;
+}
 .vakanssi-card-cols {
 	display: grid;
 	grid-template-columns: 1fr 1fr;

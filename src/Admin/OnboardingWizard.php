@@ -2756,13 +2756,17 @@ final class OnboardingWizard {
 	}
 
 	/**
-	 * Two-letter mark for an import source box ("WP Job Openings" → "WJ").
+	 * Two-letter mark for an import source box ("Simple Job Board" → "SJ").
+	 *
+	 * A bracketed aside is not part of the name, so "HireZoot (formerly WP Job
+	 * Openings)" reads "HI", never "H(".
 	 *
 	 * @param string $label Source label.
 	 * @return string
 	 */
 	private static function source_initials( $label ) {
-		$words = preg_split( '/\s+/', trim( (string) $label ) );
+		$bare  = preg_replace( '/\s*\([^)]*\)/u', '', (string) $label );
+		$words = preg_split( '/\s+/', trim( null === $bare ? (string) $label : $bare ) );
 		$words = array_values(
 			array_filter(
 				(array) $words,
@@ -3455,7 +3459,7 @@ final class OnboardingWizard {
 					);
 				}
 				printf(
-					/* translators: 1: what was skipped, e.g. "2 jobs from WP Job Openings", 2: opening link to Tools › Import, 3: closing link. */
+					/* translators: 1: what was skipped, e.g. "2 jobs from Simple Job Board", 2: opening link to Tools › Import, 3: closing link. */
 					esc_html__( 'You skipped importing %1$s; find them under %2$sTools → Import%3$s any time.', 'vakanssi' ),
 					esc_html( implode( ', ', $skipped ) ),
 					'<a href="' . esc_url( admin_url( 'admin.php?page=' . Admin::MENU_SLUG . '-tools&tab=import' ) ) . '">',

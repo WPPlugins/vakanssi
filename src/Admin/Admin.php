@@ -134,6 +134,20 @@ class Admin {
 	const MENU_COUNT_TRANSIENT = 'vakanssi_menu_count';
 
 	/**
+	 * Transient holding the current generation of the per-user menu counts.
+	 *
+	 * A new value is written on every event that clears the shared count, so
+	 * every per-user count cached under an older generation stops matching.
+	 */
+	const MENU_COUNT_GENERATION_TRANSIENT = 'vakanssi_menu_count_gen';
+
+	/**
+	 * Prefix of the per-user transient caching a scoped reader's menu count;
+	 * the user id follows it.
+	 */
+	const MENU_COUNT_USER_TRANSIENT_PREFIX = 'vakanssi_menu_count_u';
+
+	/**
 	 * Service container.
 	 *
 	 * @var Container
@@ -313,12 +327,37 @@ class Admin {
 		add_action( 'vakanssi/application/stage_changed', array( $this, 'invalidate_menu_count' ), 10, 4 );
 		add_action( 'vakanssi/application/deleted', array( $this, 'invalidate_menu_count' ) );
 		add_action( 'vakanssi/application/viewed', array( $this, 'invalidate_menu_count' ) );
+		add_action( 'vakanssi/application/updated', array( $this, 'invalidate_menu_count_on_status' ), 10, 2 );
+		add_action( 'vakanssi/application/assigned', array( $this, 'invalidate_menu_count' ) );
+		add_action( 'vakanssi/import/completed', array( $this, 'invalidate_menu_count' ) );
+	}
+
+	/**
+	 * Invalidate the menu count when an application's status changed in place.
+	 *
+	 * Withdrawing or reopening an application sets its status without a stage
+	 * move, so only `vakanssi/application/updated` reports it, with `status` in
+	 * the changed-field list. The other field edits that action reports cannot
+	 * change the count.
+	 *
+	 * @param int   $application_id Application id.
+	 * @param mixed $changed        Changed field names.
+	 * @return void
+	 */
+	public function invalidate_menu_count_on_status( $application_id, $changed = array() ) {
+		unset( $application_id );
+		if ( is_array( $changed ) && in_array( 'status', $changed, true ) ) {
+			$this->invalidate_menu_count();
+		}
 	}
 
 	/**
 	 * Invalidate the cached Hiring menu pending-count so it recomputes on next
 	 * render. Hooked on every domain event that can change unviewed(): a new
-	 * application, a stage move, a deletion, or a first view.
+	 * application, a stage move, a deletion, a first view, a status change in
+	 * place, a finished import, or (for scoped readers) an assignment. Writes
+	 * that fire none of these (sample content, a stage changing type) wait
+	 * for the 5-minute expiry.
 	 *
 	 * @return void
 	 */
@@ -3159,6 +3198,11 @@ class Admin {
 		<?php endif; ?>
 		<p class="hp-set-intro"><?php esc_html_e( 'Your setup progress and install health, at a glance.', 'vakanssi' ); ?></p>
 		<?php
+		// Full width and first, but only while something failed: a candidate
+		// who never got their email is the one problem on this tab that needs
+		// action today. Site Health links here ({@see SiteHealth::email_test()}).
+		$this->render_failed_emails_card();
+
 		// Two column stacks (not a row-flowed grid): the right column packs its
 		// short cards together — System status, Email test, then the conditional
 		// Sample-content cleanup — beside the tall Support report on the left, so
@@ -3517,6 +3561,113 @@ class Admin {
 			array( 'a' => array( 'href' => array() ) )
 		);
 		echo '</p>';
+	}
+
+	/**
+	 * The emails that failed in the last 7 days, newest first.
+	 *
+	 * Site Health counts failures over the same window; this says which ones,
+	 * so an owner can fix delivery and resend each from its application. A
+	 * row where a later email with the same subject reached the same address
+	 * says so ({@see EmailRepository::recent_failures()}), so nobody resends
+	 * blind. Rendered only when something failed.
+	 *
+	 * @return void
+	 */
+	private function render_failed_emails_card() {
+		if ( ! current_user_can( Capabilities::MANAGE_SETTINGS ) ) {
+			return;
+		}
+
+		$limit  = 20;
+		$since  = gmdate( 'Y-m-d H:i:s', time() - WEEK_IN_SECONDS );
+		$emails = new \Vakanssi\Database\Repositories\EmailRepository();
+		$rows   = $emails->recent_failures( $since, $limit );
+		if ( array() === $rows ) {
+			return;
+		}
+
+		$total    = count( $rows ) < $limit ? count( $rows ) : $emails->count_recent_failures( $since );
+		$modules  = $this->container->has( 'modules' ) ? $this->container->get( 'modules' ) : null;
+		$can_open = $modules && $modules->is_active( 'pipeline' );
+
+		SettingsUi::card_open(
+			'mail',
+			__( 'Failed emails', 'vakanssi' ),
+			__( 'Emails from the last 7 days that did not go out. Fix delivery first, then open each application and send what is missing again: templated emails have Resend in the Activity tab, interview invites in the Interviews tab, and anything else you send again yourself.', 'vakanssi' ),
+			'is-danger',
+			'',
+			'failed-emails',
+			'help/troubleshooting#candidate-or-notification-emails-are-not-arriving'
+		);
+
+		if ( $total > count( $rows ) ) {
+			echo '<p>' . esc_html(
+				sprintf(
+					/* translators: 1: number of emails listed, 2: number from the last 7 days that did not go out. */
+					__( 'Showing the %1$d most recent of %2$d.', 'vakanssi' ),
+					count( $rows ),
+					$total
+				)
+			) . '</p>';
+		}
+
+		echo '<div class="vakanssi-failed-emails-wrap"><table class="widefat striped vakanssi-failed-emails"><thead><tr>';
+		echo '<th scope="col">' . esc_html__( 'When', 'vakanssi' ) . '</th>';
+		echo '<th scope="col">' . esc_html_x( 'To', 'failed emails table: recipient column', 'vakanssi' ) . '</th>';
+		echo '<th scope="col">' . esc_html__( 'Subject', 'vakanssi' ) . '</th>';
+		echo '<th scope="col">' . esc_html__( 'What happened', 'vakanssi' ) . '</th>';
+		echo '<th scope="col">' . esc_html__( 'Application', 'vakanssi' ) . '</th>';
+		echo '</tr></thead><tbody>';
+
+		foreach ( $rows as $row ) {
+			$error  = (string) $row['error'];
+			$cut    = 'sending' === (string) $row['status'] || \Vakanssi\Database\Repositories\EmailRepository::ERROR_ABANDONED === $error;
+			$reason = $cut
+				? __( 'Cut short: the request ended before the send finished, so it may have arrived.', 'vakanssi' )
+				: __( 'Refused by the mail transport.', 'vakanssi' );
+			$name   = trim( (string) $row['first_name'] . ' ' . (string) $row['last_name'] );
+
+			echo '<tr>';
+			echo '<td>' . esc_html( vakanssi_site_date( (string) $row['created_at'], vakanssi_datetime_format() ) ) . '</td>';
+			echo '<td>' . esc_html( (string) $row['recipient'] ) . '</td>';
+			echo '<td>' . esc_html( (string) $row['subject'] ) . '</td>';
+			echo '<td>' . esc_html( $reason );
+			if ( ! empty( $row['sent_later'] ) ) {
+				// A fact, not a verdict: the log keeps no body, so it cannot say
+				// whether the later email was this one again.
+				echo '<br /><span class="description">' . esc_html__( 'A later email with the same subject went out to this address. Check before resending.', 'vakanssi' ) . '</span>';
+			}
+			if ( '' !== $error && ! $cut ) {
+				// Cut as plain text, not with wp_html_excerpt(): that strips
+				// tags, and a transport error names addresses in angle brackets
+				// ("<jane@example.com>: Recipient address rejected").
+				$shown = mb_strlen( $error ) > 160 ? mb_substr( $error, 0, 159 ) . '…' : $error;
+				echo '<br /><span class="description">' . esc_html( $shown ) . '</span>';
+			}
+			echo '</td><td>';
+			if ( (int) $row['application_exists'] && $can_open ) {
+				$url = add_query_arg(
+					array(
+						'page' => InboxPage::SLUG,
+						'view' => 'board',
+						'open' => (int) $row['application_id'],
+					),
+					admin_url( 'admin.php' )
+				);
+				echo '<a href="' . esc_url( $url ) . '">' . esc_html( '' !== $name ? $name : __( 'Open application', 'vakanssi' ) ) . '</a>';
+			} elseif ( (int) $row['application_exists'] ) {
+				echo esc_html( '' !== $name ? $name : __( 'A candidate', 'vakanssi' ) );
+			} elseif ( (int) $row['application_id'] > 0 ) {
+				echo esc_html_x( 'Deleted', 'failed emails table: the application no longer exists', 'vakanssi' );
+			} else {
+				echo esc_html_x( 'None', 'failed emails table: the email belongs to no application', 'vakanssi' );
+			}
+			echo '</td></tr>';
+		}
+
+		echo '</tbody></table></div>';
+		SettingsUi::card_close();
 	}
 
 	/**

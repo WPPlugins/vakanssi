@@ -61,10 +61,12 @@ class SpamGuard {
 	 * One of these is ordinary: somebody left a tab open over a long weekend.
 	 * A steady stream of them is a symptom, and always the same one -- a page
 	 * cache with a lifespan longer than the token window, serving every visitor
-	 * a form that is already expired. Then EVERY anonymous application fails,
-	 * the candidate is told to reload and loses their typing and their attached
-	 * CV, and the site owner sees nothing at all because a rejected application
-	 * is not an application. Counting them is what makes that visible.
+	 * a form that is already expired. Then EVERY anonymous application's first
+	 * submit fails: the candidate is asked to send it again, keeps their typing
+	 * ({@see SubmissionHandler::is_time_trap_by_a_person()}, within the retry
+	 * storage cap) but must attach their CV again, and the site owner sees
+	 * nothing at all because a rejected application is not an application.
+	 * Counting them is what makes that visible.
 	 *
 	 * WP Rocket's default lifespan is 10 hours, so a default install has about
 	 * five times the headroom it needs. "Cache Lifespan = 0" (never expire) is

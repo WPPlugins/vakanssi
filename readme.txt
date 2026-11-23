@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.22
+Stable tag: 1.3.23
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -86,7 +86,7 @@ Yes. Nginx ignores `.htaccess`, so add the generated `location` block to your se
 
 Yes, and you do not have to fall back to a shortcode. The block editor gets a **Job Listings** block. **Elementor** gets three native widgets (the listing, the application form, and the job details) grouped under a Vakanssi section in the panel, and they work with the free Elementor; if you run Elementor Pro, your Theme Builder archive and single templates for jobs are used instead of ours. **Divi** gets a Jobs module. Shortcodes (`[vakanssi_jobs]`, `[vakanssi_job_apply]`, `[vakanssi_job_details]`) still work anywhere else, including builders with no dedicated integration.
 
-Themes need nothing special. Block themes on WordPress 6.7 and later get editable "Jobs archive" (while the archive page is on) and "Single job" templates in the Site Editor, built from your own header and footer; classic themes get the built-in archive. The candidate-facing pages are styled so they survive a theme's own CSS reset, so the listing and the apply button look the same whichever theme you run.
+Themes need nothing special. Block themes on WordPress 6.7 and later get three editable templates in the Site Editor, built from your own header and footer: "Jobs archive" (while the archive page is on), "Single job" (while Page layout is set to Vakanssi layout, the default), and "Careers", which your careers page uses in place of the theme's generic page template unless you or your theme give it another one. Classic themes get the built-in archive. The candidate-facing pages are styled so they survive a theme's own CSS reset, so the listing and the apply button look the same whichever theme you run.
 
 = Can I restyle the careers/job pages, and will custom CSS slow my site down? =
 
@@ -108,7 +108,7 @@ Every save carries the state the screen was showing when you started editing. If
 
 = Can I switch from another job or recruitment plugin? =
 
-Yes. The free Import tool copies jobs and applications from WP Job Openings and Simple Job Board, and jobs from WP Job Manager (its core plugin has no applications). It never changes or deletes the originals, so you can keep the old plugin running until you are happy with the result. You can also import jobs from a CSV file.
+Yes. The free Import tool copies jobs and applications from HireZoot (formerly WP Job Openings) and Simple Job Board, and jobs from WP Job Manager (its core plugin has no applications). It never changes or deletes the originals, so you can keep the old plugin running until you are happy with the result. You can also import jobs from a CSV file.
 
 = Is Vakanssi a job board plugin? =
 
@@ -159,6 +159,14 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.23 =
+* New: Tools > Status lists every email to a candidate that failed or got stuck in the last 7 days, with a link to each application so you can resend it. The Site Health email warning links straight to the list.
+* Improved: the importer now calls WP Job Openings by its new name, HireZoot.
+* Fixed: with LiteSpeed Cache's delayed JavaScript or WP Rocket's "Delay JavaScript execution" on, the careers page held its script back until the visitor first scrolled or clicked, so keyboard and screen reader focus did not move to the "Application received" or "please fix" message. The script now runs as the page loads.
+* Fixed: a translation with a broken placeholder can no longer stop a Vakanssi screen from loading. That one text shows in English instead.
+* Fixed: Site Health no longer says candidates lost what they typed when their application form expired. Their answers were kept; only the CV had to be attached again.
+* Fixed: withdrawing or reopening an application now updates the new applications count in the Hiring menu right away.
+
 = 1.3.22 =
 * New: job links you share on LinkedIn and other sites now show a proper preview: the job title, a short description and your company logo. If an SEO plugin already sets these tags, Vakanssi leaves them alone and only adds the logo when that plugin has no image.
 * New: see which applicants came from LinkedIn. Use "Copy LinkedIn link" on the Jobs list or in a job's Job details box and paste it into your LinkedIn post; applications that arrive through it show LinkedIn as their source.
@@ -178,13 +186,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: on dark themes the careers list, job page and their links were nearly invisible (job titles at 1.17:1). Text on the page now follows the theme's own text colour, keyboard focus rings included, and on light themes nothing changes.
 * Fixed: on light themes with a tinted background, grey and brand-colour text on the careers page now reads at 4.5:1 or better, whatever brand colour is set.
 * Fixed: moving an application into a stage from another job's pipeline is now refused.
-
-= 1.3.18 =
-* Fixed: when someone applied again at the same moment their application, person or data was deleted, erased or purged, the new details or the whole application could be left behind or attached to nobody. Every write onto an existing application or person now waits for, or is refused by, a delete in progress.
-* Fixed: deleting or erasing a person while they applied again no longer leaves their new application and CV attached to no one, and a returning applicant can no longer be told their application arrived when it was not saved.
-* Fixed: a LinkedIn URL typed on a new application that differs from the one on file is shown in the "Submitted with different details" note and included in the personal data export.
-* Fixed: the personal data export now includes the star rating staff gave each application.
-* Fixed: importing from Simple Job Board copies only the applicant's own CV, never another applicant's file named in a form field.
-* Fixed: "Remove all applicant data" no longer says "0 stored file(s) could not be removed" when the storage folder was already gone.
-* Developers: Transaction::after_commit() runs a callback after the outermost commit; vakanssi/application/deleted and its audit row now fire only once a delete has committed.
 

@@ -366,6 +366,10 @@ class EmailRepository extends Repository {
 	 * Count claims abandoned by a request that died mid-send, on/after a GMT
 	 * datetime. The other half of {@see count_failed_since()}.
 	 *
+	 * Both shapes: a claim {@see release_stale_sending()} already stamped, and
+	 * one still `sending` after five minutes because the same message was
+	 * never tried again, which is the only thing that releases it.
+	 *
 	 * @param string $since MySQL datetime (GMT).
 	 * @return int
 	 */
@@ -376,11 +380,96 @@ class EmailRepository extends Repository {
 
 		$count = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_emails; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM %i WHERE status = 'failed' AND created_at >= %s AND error = %s",
-				array( $table, $since, self::ERROR_ABANDONED )
+				"SELECT COUNT(*) FROM %i WHERE created_at >= %s AND ( ( status = 'failed' AND error = %s ) OR ( status = 'sending' AND created_at < %s ) )",
+				array( $table, $since, self::ERROR_ABANDONED, self::stuck_cutoff() )
 			)
 		);
 
 		return $count;
+	}
+
+	/**
+	 * The newest sends on/after a GMT datetime that did not go out, each with
+	 * the candidate's name when the row belongs to an application that still
+	 * exists.
+	 *
+	 * "Did not go out" is a `failed` row (refused by the transport, or stamped
+	 * {@see ERROR_ABANDONED}), or a `sending` claim older than five minutes:
+	 * the request died mid-send and nothing came back to release it, which
+	 * {@see release_stale_sending()} only does when the same message is tried
+	 * again.
+	 *
+	 * Nothing is left out for having "gone out later". The log keeps no body,
+	 * so no later row can prove it was the same message (two interviews for
+	 * one job share a subject; `custom` and `automation` are one label for
+	 * many messages). `sent_later` reports the one fact the log can prove: a
+	 * later email with the same subject reached the same address for the same
+	 * application. The owner decides what that means.
+	 *
+	 * One query, so listing them costs the same at 20 rows as at 1. The name
+	 * columns come back empty for a send with no application (the scoping
+	 * lapse alert) or whose application was deleted; `application_exists`
+	 * tells those apart from a nameless candidate.
+	 *
+	 * @param string $since MySQL datetime (GMT).
+	 * @param int    $limit Most rows to return.
+	 * @return array<int, array<string, string>>
+	 */
+	public function recent_failures( $since, $limit = 20 ) {
+		global $wpdb;
+
+		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_emails, vakanssi_applications, vakanssi_candidates; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+			$wpdb->prepare(
+				"SELECT e.id, e.application_id, e.template, e.recipient, e.subject, e.status, e.error, e.created_at,
+					IF( a.id IS NULL, 0, 1 ) AS application_exists, c.first_name, c.last_name,
+					EXISTS (
+						SELECT 1 FROM %i s
+						WHERE s.recipient = e.recipient AND s.subject <=> e.subject
+							AND s.application_id = e.application_id AND s.status = 'sent' AND s.id > e.id
+					) AS sent_later
+				FROM %i e
+				LEFT JOIN %i a ON a.id = e.application_id AND e.application_id > 0
+				LEFT JOIN %i c ON c.id = a.candidate_id
+				WHERE e.created_at >= %s
+					AND ( e.status = 'failed' OR ( e.status = 'sending' AND e.created_at < %s ) )
+				ORDER BY e.created_at DESC, e.id DESC
+				LIMIT %d",
+				array( $this->full_table(), $this->full_table(), vakanssi_table( 'applications' ), vakanssi_table( 'candidates' ), $since, self::stuck_cutoff(), max( 1, (int) $limit ) )
+			),
+			ARRAY_A
+		);
+
+		return is_array( $rows ) ? $rows : array();
+	}
+
+	/**
+	 * How many rows {@see recent_failures()} would return with no limit: the
+	 * same set Site Health counts, {@see count_failed_since()} plus
+	 * {@see count_abandoned_since()}.
+	 *
+	 * @param string $since MySQL datetime (GMT).
+	 * @return int
+	 */
+	public function count_recent_failures( $since ) {
+		global $wpdb;
+
+		return (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_emails; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+			$wpdb->prepare(
+				"SELECT COUNT(*) FROM %i e
+				WHERE e.created_at >= %s
+					AND ( e.status = 'failed' OR ( e.status = 'sending' AND e.created_at < %s ) )",
+				array( $this->full_table(), $since, self::stuck_cutoff() )
+			)
+		);
+	}
+
+	/**
+	 * A `sending` claim older than this (GMT) belongs to a request that died:
+	 * the same five minutes {@see release_stale_sending()} waits.
+	 *
+	 * @return string
+	 */
+	private static function stuck_cutoff() {
+		return gmdate( 'Y-m-d H:i:s', time() - 300 );
 	}
 }
