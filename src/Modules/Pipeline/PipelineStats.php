@@ -173,7 +173,7 @@ class PipelineStats {
 
 		return (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_application_meta; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT COUNT(*) FROM %i a LEFT JOIN %i m ON m.application_id = a.id AND m.meta_key = %s WHERE a.status = 'active' AND m.application_id IS NULL",
+				"SELECT COUNT(*) FROM %i a LEFT JOIN %i m ON m.application_id = a.id AND m.meta_key = %s WHERE a.status = 'active' AND a.anonymized_at IS NULL AND m.application_id IS NULL",
 				$apps,
 				$meta,
 				ViewTracker::META_KEY
@@ -304,7 +304,7 @@ class PipelineStats {
 
 		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_application_meta; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.job_id, a.job_title, COUNT(*) AS count, MIN(a.created_at) AS oldest, SUM( CASE WHEN NOT EXISTS( SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s ) THEN 1 ELSE 0 END ) AS unviewed FROM %i a WHERE a.status = 'active' GROUP BY a.job_id, a.job_title ORDER BY count DESC, a.job_title ASC",
+				"SELECT a.job_id, a.job_title, COUNT(*) AS count, MIN(a.created_at) AS oldest, SUM( CASE WHEN a.anonymized_at IS NULL AND NOT EXISTS( SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s ) THEN 1 ELSE 0 END ) AS unviewed FROM %i a WHERE a.status = 'active' GROUP BY a.job_id, a.job_title ORDER BY count DESC, a.job_title ASC",
 				$meta,
 				ViewTracker::META_KEY,
 				$apps
@@ -370,7 +370,7 @@ class PipelineStats {
 				if ( $unviewed_only ) {
 					$oldest = $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_application_meta; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 						$wpdb->prepare(
-							"SELECT MIN(a.created_at) FROM %i a LEFT JOIN %i m ON m.application_id = a.id AND m.meta_key = %s WHERE a.status = 'active' AND m.application_id IS NULL",
+							"SELECT MIN(a.created_at) FROM %i a LEFT JOIN %i m ON m.application_id = a.id AND m.meta_key = %s WHERE a.status = 'active' AND a.anonymized_at IS NULL AND m.application_id IS NULL",
 							$apps,
 							$meta,
 							ViewTracker::META_KEY

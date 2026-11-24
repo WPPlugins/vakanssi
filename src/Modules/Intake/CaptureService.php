@@ -886,13 +886,16 @@ class CaptureService {
 	 * an empty one) is taken out of the note; a field left blank keeps what
 	 * the note had. The row is removed when nothing is left.
 	 *
+	 * Public so the ATS candidate import keeps a later row's differing name
+	 * or phone the same way (AtsImporter::import_row()).
+	 *
 	 * @param int                   $application_id Application id.
 	 * @param array<string, string> $differing      Field => submitted value that differs.
 	 * @param string[]              $resubmitted    Fields this submission gave a value for.
 	 * @param bool                  $merge          Merge into a note the application may already have.
 	 * @return bool Whether the note was kept (true when there was none to keep).
 	 */
-	private function keep_submitted_details( $application_id, array $differing, array $resubmitted, $merge = false ) {
+	public function keep_submitted_details( $application_id, array $differing, array $resubmitted, $merge = false ) {
 		if ( ! $merge && array() === $differing ) {
 			return true;
 		}

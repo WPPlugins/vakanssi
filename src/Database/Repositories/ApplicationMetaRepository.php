@@ -59,6 +59,34 @@ class ApplicationMetaRepository extends Repository {
 	}
 
 	/**
+	 * Give several applications the same meta value in one INSERT. An
+	 * application that already has the key keeps its value.
+	 *
+	 * @param int[]  $application_ids Application ids.
+	 * @param string $key             Meta key.
+	 * @param string $value           Value.
+	 * @return bool False when the statement failed; true otherwise (also for no ids).
+	 */
+	public function add_many( array $application_ids, $key, $value ) {
+		global $wpdb;
+
+		$ids = array_values( array_unique( array_filter( array_map( 'intval', $application_ids ) ) ) );
+		if ( array() === $ids ) {
+			return true;
+		}
+
+		// One statement for all: each existing application gets the row.
+		$result = $wpdb->query( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_application_meta and vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it is a write.
+			$wpdb->prepare(
+				'INSERT INTO %i (application_id, meta_key, meta_value) SELECT id, %s, %s FROM %i WHERE id IN (' . implode( ',', array_fill( 0, count( $ids ), '%d' ) ) . ') ON DUPLICATE KEY UPDATE meta_value = meta_value',
+				array_merge( array( $this->full_table(), (string) $key, (string) $value, vakanssi_table( 'applications' ) ), $ids )
+			)
+		);
+
+		return false !== $result;
+	}
+
+	/**
 	 * A single (application_id, meta_key) row, or null. Used by {@see set()}
 	 * as an index-independent existence check.
 	 *

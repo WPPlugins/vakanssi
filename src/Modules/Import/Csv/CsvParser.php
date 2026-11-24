@@ -156,10 +156,13 @@ final class CsvParser {
 	 * field (e.g. a comma inside "Remote, negotiable") cannot out-score the
 	 * real delimiter.
 	 *
+	 * Public so the ATS candidate import, which converts and stores the
+	 * file itself rather than parsing it whole, sniffs with the same rule.
+	 *
 	 * @param string $content Normalized (\n) content.
 	 * @return string
 	 */
-	private static function detect_delimiter( $content ) {
+	public static function detect_delimiter( $content ) {
 		$candidates = array( ',', ';', "\t" );
 
 		$best       = ',';

@@ -81,6 +81,21 @@ function vakanssi_uninstall_clean_site() {
 		wp_unschedule_hook( $vakanssi_cron_hook );
 	}
 
+	// An unfinished or finished ATS candidate import keeps the uploaded CSV
+	// and its report in protected storage, named only by a per-user state
+	// option. Both are candidate data with no use after the plugin is gone,
+	// so they go whether or not the purge opt-in is set, and BEFORE the
+	// option sweep below deletes the states that name them. Without the
+	// opt-in nothing else ever deletes files from storage, so these would
+	// outlive the plugin untracked. A storage failure must not stop the rest.
+	try {
+		if ( class_exists( 'Vakanssi\\Modules\\Import\\Ats\\AtsStore' ) ) {
+			\Vakanssi\Modules\Import\Ats\AtsStore::purge_all();
+		}
+	} catch ( \Throwable $vakanssi_ats_error ) {
+		unset( $vakanssi_ats_error );
+	}
+
 	// Determine whether THIS site's owner opted into a full data purge. Each site
 	// on a network decides for itself; one site's opt-in must never destroy
 	// another site's candidate records or CVs.

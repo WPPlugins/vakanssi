@@ -100,6 +100,9 @@ final class ApplicationShape {
 			$shaped['details_key'] = array( (int) $row['details_version'], (int) $row['candidate_details_version'] );
 		}
 
+		if ( array_key_exists( 'anonymized', $row ) ) {
+			$shaped['anonymized'] = (bool) $row['anonymized'];
+		}
 		if ( array_key_exists( 'is_new', $row ) ) {
 			$shaped['is_new'] = (bool) $row['is_new'];
 		}
@@ -204,6 +207,8 @@ final class ApplicationShape {
 			'wpjm'         => __( 'Imported from WP Job Manager', 'vakanssi' ),
 			'wpjo'         => __( 'Imported from HireZoot', 'vakanssi' ),
 			'sjb'          => __( 'Imported from Simple Job Board', 'vakanssi' ),
+			'workable'     => __( 'Imported from Workable', 'vakanssi' ),
+			'csv'          => __( 'Imported from a CSV file', 'vakanssi' ),
 		);
 	}
 
@@ -264,6 +269,8 @@ final class ApplicationShape {
 			'wpjm'         => 'Imported from WP Job Manager',
 			'wpjo'         => 'Imported from HireZoot',
 			'sjb'          => 'Imported from Simple Job Board',
+			'workable'     => 'Imported from Workable',
+			'csv'          => 'Imported from a CSV file',
 		);
 	}
 

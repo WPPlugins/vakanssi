@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.23
+Stable tag: 1.3.24
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -108,7 +108,7 @@ Every save carries the state the screen was showing when you started editing. If
 
 = Can I switch from another job or recruitment plugin? =
 
-Yes. The free Import tool copies jobs and applications from HireZoot (formerly WP Job Openings) and Simple Job Board, and jobs from WP Job Manager (its core plugin has no applications). It never changes or deletes the originals, so you can keep the old plugin running until you are happy with the result. You can also import jobs from a CSV file.
+Yes. The free Import tool copies jobs and applications from HireZoot (formerly WP Job Openings) and Simple Job Board, and jobs from WP Job Manager (its core plugin has no applications). It never changes or deletes the originals, so you can keep the old plugin running until you are happy with the result. You can also import jobs from a CSV file, and, from an applicant tracking system such as Workable, candidates and their applications from its CSV export (CV files are not included yet).
 
 = Is Vakanssi a job board plugin? =
 
@@ -159,6 +159,10 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.24 =
+* New: bring your candidates over from another applicant tracking system. Under Tools > Import > From another ATS (CSV), upload the candidates file from Workable's data export, or any CSV with a name or email column. A full check shows what will happen before anything is saved: new and matched candidates, draft jobs (closed to applications) for job titles your site does not have, the stage each application lands in, and how your retention period applies. One email is one candidate, and running the same file again adds nothing twice. CV files are not included yet.
+* Fixed: applications anonymised by the retention clean-up no longer count as new in the Hiring menu, in Hiring HQ or on the board.
+
 = 1.3.23 =
 * New: Tools > Status lists every email to a candidate that failed or got stuck in the last 7 days, with a link to each application so you can resend it. The Site Health email warning links straight to the list.
 * Improved: the importer now calls WP Job Openings by its new name, HireZoot.
@@ -179,11 +183,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 = 1.3.20 =
 * Improved: form fields on the careers page and the application form now have a light outline with a clear bottom edge, so the form looks calmer while every field stays easy to see.
 * Changed: the "Apply for this position" button under a job's title is now off by default. If you never changed this setting, the button no longer shows after this update; turn it back on under Hiring → Settings → Jobs & Careers, "Apply button at the top". The application form further down the page is unchanged.
-
-= 1.3.19 =
-* New: AI assistants connected through the WordPress Abilities API (WordPress 6.9+, with the MCP Adapter plugin) can list jobs, read a job and create a job draft. Drafts are never published, and scripts are stripped from the text.
-* Improved: sample data now includes CVs, ratings, notes, an interview, email history and activity, so the board looks lived in.
-* Fixed: on dark themes the careers list, job page and their links were nearly invisible (job titles at 1.17:1). Text on the page now follows the theme's own text colour, keyboard focus rings included, and on light themes nothing changes.
-* Fixed: on light themes with a tinted background, grey and brand-colour text on the careers page now reads at 4.5:1 or better, whatever brand colour is set.
-* Fixed: moving an application into a stage from another job's pipeline is now refused.
 

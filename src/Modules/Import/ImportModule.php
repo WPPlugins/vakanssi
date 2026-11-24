@@ -60,5 +60,10 @@ final class ImportModule extends AbstractModule {
 	 */
 	public function boot( Container $container ) {
 		( new ImportPage() )->register();
+
+		// Candidates and applications from another applicant tracking system.
+		// Its clean-up and eraser are wired by the core
+		// (Ats\AtsStore::register_upkeep()), so they outlive this module.
+		( new Ats\AtsImportPage() )->register();
 	}
 }

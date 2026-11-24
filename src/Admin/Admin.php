@@ -330,6 +330,7 @@ class Admin {
 		add_action( 'vakanssi/application/updated', array( $this, 'invalidate_menu_count_on_status' ), 10, 2 );
 		add_action( 'vakanssi/application/assigned', array( $this, 'invalidate_menu_count' ) );
 		add_action( 'vakanssi/import/completed', array( $this, 'invalidate_menu_count' ) );
+		add_action( 'vakanssi/retention/purged', array( $this, 'invalidate_menu_count' ) );
 	}
 
 	/**
@@ -355,7 +356,8 @@ class Admin {
 	 * Invalidate the cached Hiring menu pending-count so it recomputes on next
 	 * render. Hooked on every domain event that can change unviewed(): a new
 	 * application, a stage move, a deletion, a first view, a status change in
-	 * place, a finished import, or (for scoped readers) an assignment. Writes
+	 * place, a finished import, a retention purge, or (for scoped readers) an
+	 * assignment. Writes
 	 * that fire none of these (sample content, a stage changing type) wait
 	 * for the 5-minute expiry.
 	 *
@@ -4543,6 +4545,22 @@ class Admin {
 			);
 		}
 
+		// Candidates from another applicant tracking system's CSV export. Its
+		// handlers are registered by the Import module's boot(), so the card
+		// exists exactly when that module runs.
+		if ( $modules && $modules->is_active( 'import' ) ) {
+			$cards['ats'] = array(
+				'icon'   => 'inbox',
+				'title'  => __( 'From another ATS (CSV)', 'vakanssi' ),
+				'lede'   => __( 'Bring candidates and their applications over from Workable or another applicant tracking system.', 'vakanssi' ),
+				'anchor' => 'import-ats',
+				'doc'    => '',
+				'render' => static function () {
+					( new \Vakanssi\Modules\Import\Ats\AtsImportPage() )->render_body();
+				},
+			);
+		}
+
 		// The migration card additionally depends on there being something to
 		// migrate, or a finished import whose old plugin's uploads folder still
 		// needs its cleanup. That stays a data check, not a module check.
@@ -4593,15 +4611,9 @@ class Admin {
 			<?php settings_errors(); ?>
 			<?php
 			// Import is the only Tools tab a module owns. import_cards() shows
-			// the CSV card while CSV Import runs, and the migration card only
-			// while Import runs AND a rival plugin's data is on the site, so
-			// Import can bring the tab back only when there is such data.
-			// Counted only when Import is the missing tab: detect_all() runs a
-			// COUNT query per source, and no other load reads the answer.
-			$import_owners = array( 'csv_import' );
-			if ( 'import' === $missing && array() !== \Vakanssi\Modules\Import\SourceRegistry::detect_all() ) {
-				$import_owners[] = 'import';
-			}
+			// the CSV card while CSV Import runs, and the ATS import card
+			// whenever Import runs, so either module brings the tab back.
+			$import_owners = array( 'csv_import', 'import' );
 			$this->render_missing_tab_notice( $missing, array( 'import' => $import_owners ), (string) $tabs['status']['label'] );
 			?>
 			<?php
@@ -4999,11 +5011,14 @@ class Admin {
 	 * Over post_max_size PHP drops the whole body: $_POST and $_FILES arrive
 	 * empty, so admin-post.php sees no `action` and fires only `admin_post`,
 	 * no handler runs, and the user was left on a blank admin-post.php. The
-	 * two admin upload forms are the CSV job importer (Tools, Import) and Add
-	 * application; each gets its own "too large" message. Nothing is read
-	 * from the lost request and nothing is written: this only redirects, to
-	 * a URL built here rather than the referer itself. A post from any other
-	 * screen is left alone, as before.
+	 * admin upload forms are the CSV job importer and the candidate import
+	 * from another ATS (both on Tools, Import) and Add application; each gets
+	 * its own "too large" message. The two on Tools are told apart by the
+	 * `vakanssi_form` argument the candidate import puts in its action URL,
+	 * which survives because it is in the query string, not the lost body.
+	 * Nothing else is read from the lost request and nothing is written: this
+	 * only redirects, to a URL built here rather than the referer itself. A
+	 * post from any other screen is left alone, as before.
 	 *
 	 * @return void
 	 */
@@ -5015,7 +5030,10 @@ class Admin {
 			return;
 		}
 
-		$target = self::oversized_upload_target( wp_get_referer() );
+		// Which form posted, from the action URL's query string (read only to
+		// pick a fixed redirect below; never echoed or stored).
+		$form   = isset( $_GET['vakanssi_form'] ) ? sanitize_key( wp_unslash( $_GET['vakanssi_form'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- the body with the form's nonce is gone; this only chooses which fixed error URL to redirect to.
+		$target = self::oversized_upload_target( wp_get_referer(), $form );
 		if ( '' === $target ) {
 			return;
 		}
@@ -5034,17 +5052,27 @@ class Admin {
 	 * forms for a large file.
 	 *
 	 * @param string|false $referer Referer, as wp_get_referer() returns it.
+	 * @param string       $form    `ats` when the candidate import's form posted.
 	 * @return string Redirect URL, or '' to leave the request alone.
 	 */
-	public static function oversized_upload_target( $referer ) {
-		$tools = add_query_arg(
-			array(
-				'page'      => self::MENU_SLUG . '-tools',
-				'tab'       => 'import',
-				'csv_error' => 'too_big',
-			),
-			admin_url( 'admin.php' )
-		);
+	public static function oversized_upload_target( $referer, $form = '' ) {
+		$tools = 'ats' === $form
+			? add_query_arg(
+				array(
+					'page'      => self::MENU_SLUG . '-tools',
+					'tab'       => 'import',
+					'ats_error' => 'too_big',
+				),
+				admin_url( 'admin.php' )
+			) . '#card-import-ats'
+			: add_query_arg(
+				array(
+					'page'      => self::MENU_SLUG . '-tools',
+					'tab'       => 'import',
+					'csv_error' => 'too_big',
+				),
+				admin_url( 'admin.php' )
+			);
 
 		if ( ! is_string( $referer ) || '' === $referer ) {
 			return current_user_can( Capabilities::MANAGE_SETTINGS ) ? $tools : '';

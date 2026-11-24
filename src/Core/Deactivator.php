@@ -30,6 +30,8 @@ final class Deactivator {
 		'vakanssi/cron/webhook_cleanup',
 		'vakanssi/cron/webhook_retry',
 		'vakanssi/cron/expiry_purge',
+		// Deletes ATS-import uploads untouched for 7 days (AtsStore::CRON_HOOK).
+		'vakanssi/cron/ats_import_cleanup',
 	);
 
 	/**
@@ -43,6 +45,7 @@ final class Deactivator {
 	 */
 	public function deactivate( $network_wide = false ) {
 		$this->clear_cron();
+		self::purge_pending_imports();
 
 		// Deactivation fires ONCE, in the network-admin context, so clearing cron
 		// there leaves every other site of the network still scheduling
@@ -66,6 +69,7 @@ final class Deactivator {
 				}
 				switch_to_blog( (int) $site_id );
 				$this->clear_cron();
+				self::purge_pending_imports();
 				restore_current_blog();
 			}
 		}
@@ -79,6 +83,22 @@ final class Deactivator {
 		 * Fires at the end of deactivation.
 		 */
 		do_action( 'vakanssi/deactivated' );
+	}
+
+	/**
+	 * Delete this site's pending ATS-import uploads and reports. They are
+	 * candidate data kept only while an import is under way; with the
+	 * plugin off nothing would ever finish or clean them up. A storage
+	 * failure must not stop the deactivation.
+	 *
+	 * @return void
+	 */
+	private static function purge_pending_imports() {
+		try {
+			\Vakanssi\Modules\Import\Ats\AtsStore::purge_all();
+		} catch ( \Throwable $error ) {
+			unset( $error );
+		}
 	}
 
 	/**

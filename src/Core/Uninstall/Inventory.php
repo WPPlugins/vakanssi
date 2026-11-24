@@ -155,7 +155,9 @@ final class Inventory {
 	 * - `vakanssi_import_`: per-source import bookkeeping
 	 *   (`_state_{source}`, `_log_{source}`, `_map_{source}`, `_lock_{source}`,
 	 *   `_cleanup_{source}` while old CV files are being deleted, and
-	 *   `_check_{source}[_user_{id}]` holding a check of those files).
+	 *   `_check_{source}[_user_{id}]` holding a check of those files), and the
+	 *   ATS candidate import's per-user state and lock (`_ats_state_{id}`,
+	 *   `_lock_ats_user_{id}`).
 	 * - `vakanssi_csv_import_lock_`: held only while a CSV import runs; survives
 	 *   an uninstall if the run was interrupted.
 	 * - `vakanssi_stage_events_backfill_`: cursor/ceiling from an interrupted

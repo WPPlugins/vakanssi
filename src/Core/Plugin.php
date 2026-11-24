@@ -145,6 +145,12 @@ final class Plugin {
 		// API (board drag), where is_admin() is false. See Admin::register_cache_invalidation().
 		$this->get( 'admin' )->register_cache_invalidation();
 
+		// The ATS candidate import keeps uploads in protected storage: their
+		// daily clean-up and the personal-data eraser that finds them run on
+		// every request, whether or not the Import module that wrote them
+		// still runs.
+		\Vakanssi\Modules\Import\Ats\AtsStore::register_upkeep();
+
 		// Stage-event log maintenance runs on every request type.
 		( new \Vakanssi\Modules\Pipeline\StageEventLogger() )->register();
 
