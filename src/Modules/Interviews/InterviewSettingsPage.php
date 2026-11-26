@@ -59,6 +59,7 @@ final class InterviewSettingsPage {
 	 * @return void
 	 */
 	public function settings() {
+		\Vakanssi\Admin\SettingsRegistry::let_settings_managers_save( self::GROUP );
 		register_setting(
 			self::GROUP,
 			InterviewSettings::OPTION,

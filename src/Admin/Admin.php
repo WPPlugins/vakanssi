@@ -1173,6 +1173,7 @@ class Admin {
 	 * @return void
 	 */
 	public function register_settings() {
+		SettingsRegistry::let_settings_managers_save( self::SETTINGS_GROUP );
 		register_setting(
 			self::SETTINGS_GROUP,
 			self::SETTINGS_OPTION,
@@ -3337,7 +3338,7 @@ class Admin {
 			'',
 			'',
 			'email-test',
-			'help/troubleshooting#candidate-or-notification-emails-are-not-arriving'
+			'help/emails-not-arriving'
 		);
 		?>
 		<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="vakanssi-email-test">
@@ -3600,7 +3601,7 @@ class Admin {
 			'is-danger',
 			'',
 			'failed-emails',
-			'help/troubleshooting#candidate-or-notification-emails-are-not-arriving'
+			'help/emails-not-arriving'
 		);
 
 		if ( $total > count( $rows ) ) {
@@ -3780,7 +3781,7 @@ class Admin {
 		if ( ! $links_ok ) {
 			$links_desc = sprintf(
 				/* translators: 1: what uses the base, e.g. the page “Jobs”, 2: URL base. */
-				__( 'The /%2$s/ URL base is already used by %1$s, so job links 404. Fix it under Settings → Job URLs.', 'vakanssi' ),
+				__( 'The /%2$s/ URL base is already used by %1$s, so job links 404. Fix it under Settings → Jobs & Careers → Job URLs.', 'vakanssi' ),
 				\Vakanssi\Modules\Jobs\PermalinkConflicts::describe( $conflicts ),
 				PermalinkBase::base()
 			);
@@ -4261,12 +4262,12 @@ class Admin {
 		echo '<div class="vakanssi-card-cols__col">';
 		SettingsUi::card_open( 'doc', __( 'Job page', 'vakanssi' ), __( 'What shows on a single job’s page.', 'vakanssi' ), '', '', 'job-page', 'guide/page-builders' );
 		SettingsUi::row( __( 'Page layout', 'vakanssi' ), array( $this, 'render_single_template_field' ), 'is-stack', 'vakanssi-single-template' );
-		SettingsUi::row( __( 'Published date', 'vakanssi' ), array( $this, 'render_single_hide_date_field' ), 'is-toggle' );
-		SettingsUi::row( __( 'Author', 'vakanssi' ), array( $this, 'render_single_hide_author_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Hide published date', 'vakanssi' ), array( $this, 'render_single_hide_date_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Hide author', 'vakanssi' ), array( $this, 'render_single_hide_author_field' ), 'is-toggle' );
 		SettingsUi::row( __( 'Job details', 'vakanssi' ), array( $this, 'render_detail_fields_field' ), 'is-stack' );
-		SettingsUi::row( __( 'Details block', 'vakanssi' ), array( $this, 'render_hide_job_details_field' ), 'is-toggle' );
-		SettingsUi::row( __( 'Other open roles', 'vakanssi' ), array( $this, 'render_hide_related_field' ), 'is-toggle' );
-		SettingsUi::row( __( 'Apply button at the top', 'vakanssi' ), array( $this, 'render_hide_apply_jump_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Hide details block', 'vakanssi' ), array( $this, 'render_hide_job_details_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Hide other open roles', 'vakanssi' ), array( $this, 'render_hide_related_field' ), 'is-toggle' );
+		SettingsUi::row( __( 'Hide apply button at the top', 'vakanssi' ), array( $this, 'render_hide_apply_jump_field' ), 'is-toggle' );
 		SettingsUi::card_close();
 		echo '</div>';
 
@@ -4554,7 +4555,7 @@ class Admin {
 				'title'  => __( 'From another ATS (CSV)', 'vakanssi' ),
 				'lede'   => __( 'Bring candidates and their applications over from Workable or another applicant tracking system.', 'vakanssi' ),
 				'anchor' => 'import-ats',
-				'doc'    => '',
+				'doc'    => 'admin/import-ats',
 				'render' => static function () {
 					( new \Vakanssi\Modules\Import\Ats\AtsImportPage() )->render_body();
 				},
@@ -4774,6 +4775,8 @@ class Admin {
 			) . '</p></div>';
 		} elseif ( 'confirm' === $flag ) {
 			echo '<div class="notice notice-error"><p>' . esc_html__( 'Data was not deleted. You must type DELETE exactly to confirm.', 'vakanssi' ) . '</p></div>';
+		} elseif ( 'storage' === $flag ) {
+			echo '<div class="notice notice-error"><p>' . esc_html__( 'Data was not deleted because the storage location for candidate files is not valid, so the CV files could not be removed. Fix it (see Tools, Site Health), then try again.', 'vakanssi' ) . '</p></div>';
 		} elseif ( 'failed' === $flag ) {
 			echo '<div class="notice notice-error"><p>' . esc_html__( 'The data reset failed and was rolled back; no data was deleted. Please try again; if this keeps happening, contact support.', 'vakanssi' ) . '</p></div>';
 		} elseif ( 'failed-partial' === $flag ) {
@@ -4816,6 +4819,11 @@ class Admin {
 		}
 
 		$removed = ( new DataReset() )->reset();
+
+		if ( ! empty( $removed['storage_invalid'] ) ) {
+			wp_safe_redirect( add_query_arg( 'vakanssi-reset', 'storage', $target ) );
+			exit;
+		}
 
 		if ( empty( $removed['success'] ) ) {
 			// A missing 'atomic' key (e.g. the DELETE_ORDER/schema mismatch

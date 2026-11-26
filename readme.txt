@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.24
+Stable tag: 1.3.25
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -52,7 +52,7 @@ It brings branded job listings with Google-for-Jobs structured data, a native ap
 
 = Does removing the plugin delete my candidate data? =
 
-No. Uninstalling removes roles, capabilities, and plugin settings, but your hiring data is kept unless you explicitly enable **Hiring → Settings → General → Delete all data on uninstall**. While another copy of Vakanssi is still installed (for example in a second plugin folder), deleting a copy removes nothing, so the copy you keep runs with its settings and data.
+No. Uninstalling removes roles, capabilities, and plugin settings, but your hiring data is kept unless you explicitly enable **Hiring → Settings → General → Delete all data on uninstall**. If the CV storage location is not valid when you uninstall with that option on, Vakanssi keeps everything, so no CV file is left behind; fix the location and uninstall again. While another copy of Vakanssi is still installed (for example in a second plugin folder), deleting a copy removes nothing, so the copy you keep runs with its settings and data.
 
 = Are uploaded CVs protected from direct download? =
 
@@ -159,6 +159,20 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.25 =
+* Fixed: HR / Compliance can now save every Vakanssi settings tab. Before, saving most tabs needed an Administrator.
+* Fixed: when a candidate applies again to a job they already applied to, their new cover letter and changed answers are kept in the "Submitted with different details" note for your team. Nothing they sent before is changed.
+* Fixed: Tools > Data > Reset now refuses to run while the CV storage location is not valid, instead of deleting the records and leaving the CV files behind. Bulk delete names the same cause.
+* Fixed: with "Delete all data on uninstall" on, an uninstall while the CV storage location is not valid now keeps everything (records, CV files, settings and roles), so nothing is left orphaned. Fix the location, then uninstall again to delete it all.
+* Fixed: candidate emails no longer show an empty "Phone:" line with a dash when no phone number was given.
+* Fixed: every entry in an application's timeline is translated.
+* Fixed: "Most waiting" in Hiring HQ counts active candidates only.
+* Fixed: the setup wizard points to Settings → Jobs & Careers → Job URLs.
+* Fixed: on a careers page with more than 200 open roles, a search that finds nothing on the current page now says so and suggests another page, instead of saying no roles match.
+* Improved: the Job page settings switches are named for what turning them on does, for example "Hide apply button at the top".
+* Improved: Site Health and the setup check no longer suggest changing the job page layout when the theme cannot use it.
+* Improved: the CSV job importer says exactly when it treats a row as an existing job.
+
 = 1.3.24 =
 * New: bring your candidates over from another applicant tracking system. Under Tools > Import > From another ATS (CSV), upload the candidates file from Workable's data export, or any CSV with a name or email column. A full check shows what will happen before anything is saved: new and matched candidates, draft jobs (closed to applications) for job titles your site does not have, the stage each application lands in, and how your retention period applies. One email is one candidate, and running the same file again adds nothing twice. CV files are not included yet.
 * Fixed: applications anonymised by the retention clean-up no longer count as new in the Hiring menu, in Hiring HQ or on the board.
@@ -170,17 +184,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 * Fixed: a translation with a broken placeholder can no longer stop a Vakanssi screen from loading. That one text shows in English instead.
 * Fixed: Site Health no longer says candidates lost what they typed when their application form expired. Their answers were kept; only the CV had to be attached again.
 * Fixed: withdrawing or reopening an application now updates the new applications count in the Hiring menu right away.
-
-= 1.3.22 =
-* New: job links you share on LinkedIn and other sites now show a proper preview: the job title, a short description and your company logo. If an SEO plugin already sets these tags, Vakanssi leaves them alone and only adds the logo when that plugin has no image.
-* New: see which applicants came from LinkedIn. Use "Copy LinkedIn link" on the Jobs list or in a job's Job details box and paste it into your LinkedIn post; applications that arrive through it show LinkedIn as their source.
-
-= 1.3.21 =
-* Improved: form fields on the careers page and the application form now have one even outline on all four sides. The heavier bottom edge from 1.3.20 is gone.
-* Improved: a field that needs fixing after a failed application, and a field marked invalid in the admin, are now outlined evenly in red, and error and success messages on the careers page have an even border.
-* Fixed: after a failed application, "Please attach your CV again." no longer stays under the field once a new CV is chosen. It comes back if the file is removed.
-
-= 1.3.20 =
-* Improved: form fields on the careers page and the application form now have a light outline with a clear bottom edge, so the form looks calmer while every field stays easy to see.
-* Changed: the "Apply for this position" button under a job's title is now off by default. If you never changed this setting, the button no longer shows after this update; turn it back on under Hiring → Settings → Jobs & Careers, "Apply button at the top". The application form further down the page is unchanged.
 

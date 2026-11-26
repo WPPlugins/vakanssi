@@ -353,6 +353,11 @@
 				// Not while other pages are still arriving: a match on page 2
 				// would flash "no roles" first.
 				noResults.hidden = 0 !== shown || 'loading' === extraState;
+				// A board whose filters cover this page only (past the fetch
+				// cap) must not claim no role matches anywhere.
+				if ( ! noResults.hidden && board.hasAttribute( 'data-hp-page-only' ) && noResults.getAttribute( 'data-hp-noresults-page' ) ) {
+					noResults.textContent = noResults.getAttribute( 'data-hp-noresults-page' );
+				}
 			}
 			if ( countEl ) {
 				// While other pages are still arriving neither the partial tally

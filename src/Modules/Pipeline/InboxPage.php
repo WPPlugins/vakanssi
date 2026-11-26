@@ -642,19 +642,27 @@ class InboxPage {
 			// instead of silently reporting a lower success count.
 			$count    = 0;
 			$retained = 0;
+			$storage  = 0;
 			foreach ( $this->authz->filter_allowed( $user, 'delete_application', $ids ) as $id ) {
 				if ( $this->applications->delete( $id ) ) {
 					++$count;
 				} elseif ( ( new \Vakanssi\Database\Repositories\ApplicationRepository() )->find( $id ) ) {
 					// Only an application still there was kept; one already
 					// gone (a teammate deleted it first, a stale tab) is not.
-					++$retained;
+					// An invalid storage location is counted apart: file
+					// permissions are not its cause, so the notice says so.
+					if ( $this->applications->storage_location_blocked() ) {
+						++$storage;
+					} else {
+						++$retained;
+					}
 				}
 			}
 			$this->redirect(
 				array(
 					'deleted'         => $count,
 					'delete_retained' => $retained,
+					'delete_storage'  => $storage,
 				)
 			);
 		}
@@ -712,6 +720,7 @@ class InboxPage {
 		$moved           = isset( $_GET['moved'] ) ? absint( $_GET['moved'] ) : 0;
 		$deleted         = isset( $_GET['deleted'] ) ? absint( $_GET['deleted'] ) : 0;
 		$delete_retained = isset( $_GET['delete_retained'] ) ? absint( $_GET['delete_retained'] ) : 0;
+		$delete_storage  = isset( $_GET['delete_storage'] ) ? absint( $_GET['delete_storage'] ) : 0;
 		// phpcs:enable WordPress.Security.NonceVerification.Recommended
 
 		if ( $moved > 0 ) {
@@ -744,6 +753,26 @@ class InboxPage {
 							'vakanssi'
 						),
 						$delete_retained
+					)
+				)
+			);
+		}
+
+		// Kept because the storage location is not valid: the same cause and
+		// fix as the single delete (ApplicationsController::destroy()).
+		if ( $delete_storage > 0 ) {
+			printf(
+				'<div class="notice notice-error is-dismissible"><p>%s</p></div>',
+				esc_html(
+					sprintf(
+						/* translators: %d: count of applications kept because the storage location is not valid. */
+						_n(
+							'%d application was kept because the storage location for candidate files is not valid, so its CV could not be deleted. Fix it (see Tools, Site Health), then try again.',
+							'%d applications were kept because the storage location for candidate files is not valid, so their CVs could not be deleted. Fix it (see Tools, Site Health), then try again.',
+							$delete_storage,
+							'vakanssi'
+						),
+						$delete_storage
 					)
 				)
 			);

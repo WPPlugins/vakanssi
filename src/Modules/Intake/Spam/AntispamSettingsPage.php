@@ -70,6 +70,7 @@ final class AntispamSettingsPage {
 		// tab's single form saves this option and the `vakanssi_settings`
 		// fields in one submit. options.php then also passes null for this
 		// option on every OTHER tab's save in the group — sanitize() guards.
+		\Vakanssi\Admin\SettingsRegistry::let_settings_managers_save( \Vakanssi\Admin\Admin::SETTINGS_GROUP );
 		register_setting(
 			\Vakanssi\Admin\Admin::SETTINGS_GROUP,
 			AntispamSettings::OPTION,

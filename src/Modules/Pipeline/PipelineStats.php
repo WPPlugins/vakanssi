@@ -222,12 +222,18 @@ class PipelineStats {
 	 * template stages (name/type/colour) in pipeline order. Terminal stages
 	 * (Hired/Rejected) therefore show their totals; open stages show live load.
 	 *
-	 * @return array<int, array{stage_id:int, name:string, type:string, color:string, count:int}>
+	 * `active` is the part of `count` whose status is active: the bottleneck
+	 * flag ("Most waiting") is chosen from it, so withdrawn or closed
+	 * applications left in an open stage cannot make it the bottleneck.
+	 *
+	 * @return array<int, array{stage_id:int, name:string, type:string, color:string, count:int, active:int}>
 	 */
 	public function stage_distribution() {
 		$counts = array();
+		$active = array();
 		foreach ( $this->stage_count_rows() as $row ) {
 			$counts[ (int) $row['stage_id'] ] = (int) $row['c'];
+			$active[ (int) $row['stage_id'] ] = isset( $row['active'] ) ? (int) $row['active'] : 0;
 		}
 
 		$out = array();
@@ -239,6 +245,7 @@ class PipelineStats {
 				'type'     => (string) $stage['type'],
 				'color'    => (string) $stage['color'],
 				'count'    => isset( $counts[ $sid ] ) ? $counts[ $sid ] : 0,
+				'active'   => isset( $active[ $sid ] ) ? $active[ $sid ] : 0,
 			);
 		}
 
@@ -247,7 +254,7 @@ class PipelineStats {
 
 	/**
 	 * The rows behind {@see stage_distribution()}: every application counted
-	 * by its current stage.
+	 * by its current stage (`c`), and the active ones among them (`active`).
 	 *
 	 * @return array<int, array<string, mixed>>
 	 */
@@ -256,7 +263,7 @@ class PipelineStats {
 
 		$table = vakanssi_table( 'applications' );
 
-		return (array) $wpdb->get_results( $wpdb->prepare( 'SELECT a.stage_id, COUNT(*) AS c FROM %i a GROUP BY a.stage_id', $table ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+		return (array) $wpdb->get_results( $wpdb->prepare( "SELECT a.stage_id, COUNT(*) AS c, SUM( CASE WHEN a.status = 'active' THEN 1 ELSE 0 END ) AS active FROM %i a GROUP BY a.stage_id", $table ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 	}
 
 	/**

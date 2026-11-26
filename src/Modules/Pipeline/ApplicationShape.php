@@ -221,9 +221,12 @@ final class ApplicationShape {
 	 * all-lowercase word (`facebook`), reads "Job fair 2026", "Job fair",
 	 * "Facebook"; it is still the customer's data. Case is ignored because
 	 * Hiring HQ groups sources by a case-insensitive column, so `JOB_FAIR` and
-	 * `job_fair` are one row there and must be one name everywhere. Anything
-	 * else ("LinkedIn Ads", "SEO") was typed by a person into the free-text
-	 * source field, so it is shown exactly as stored.
+	 * `job_fair` are one row there and must be one name everywhere. Typed text
+	 * that reads as a known source's name in any language it goes by
+	 * ({@see source_names()}), ignoring case and surrounding spaces, gets that
+	 * source's name: "careers page" reads "Careers page", one name everywhere.
+	 * Anything else ("LinkedIn Ads", "SEO") was typed by a person into the
+	 * free-text source field, so it is shown exactly as stored.
 	 *
 	 * @param string $source Stored `source` value.
 	 * @return string
@@ -235,6 +238,15 @@ final class ApplicationShape {
 
 		if ( isset( $labels[ $key ] ) ) {
 			return $labels[ $key ];
+		}
+
+		// Typed text that reads as a known source's name ("careers page") is
+		// that source, as the drawer's Edit details would store it
+		// ({@see source_from_input()}): one name, so one row wherever sources are counted.
+		foreach ( self::source_names() as $known => $names ) {
+			if ( in_array( $key, array_map( 'strtolower', $names ), true ) ) {
+				return $labels[ $known ];
+			}
 		}
 
 		$trimmed = trim( $source );

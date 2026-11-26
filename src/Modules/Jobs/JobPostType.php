@@ -252,7 +252,7 @@ class JobPostType {
 
 		$cap = Capabilities::MANAGE_JOBS;
 
-		// The URL base is configurable (Settings → Job URLs) because two plugins
+		// The URL base is configurable (Settings → Jobs & Careers → Job URLs) because two plugins
 		// cannot share one rewrite base — see PermalinkBase for collision handling.
 		$base = PermalinkBase::base();
 

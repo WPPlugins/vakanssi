@@ -128,7 +128,7 @@ class Notifications {
 		$this->defer_send(
 			'recruiter_notification',
 			$this->notify_address( isset( $data['job_id'] ) ? (int) $data['job_id'] : 0 ),
-			$context,
+			self::staff_context( 'recruiter_notification', $context ),
 			(int) $application_id
 		);
 	}
@@ -221,9 +221,38 @@ class Notifications {
 			$source = (string) ( $application['source'] ?? '' );
 		}
 
-		$context['candidate_email'] = '' !== $email ? $email : '—';
-		$context['candidate_phone'] = '' !== $phone ? $phone : '—';
-		$context['source']          = '' !== $source ? self::source_name( $source ) : '—';
+		// Empty stays empty: this context is shared with the candidate's own
+		// confirmation (and every resend), where a "Phone:" line with no phone
+		// is dropped. The team's dash is added by staff_context() only.
+		$context['candidate_email'] = $email;
+		$context['candidate_phone'] = $phone;
+		$context['source']          = '' !== $source ? self::source_name( $source ) : '';
+
+		return $context;
+	}
+
+	/**
+	 * The context for a staff template: an empty contact detail or source
+	 * reads "—", so the team sees the field is empty rather than missing.
+	 *
+	 * An allowlist ({@see EmailTemplates::is_staff_template()}): any other
+	 * template is treated as candidate-facing and keeps the empty value, so
+	 * its "Phone: {candidate_phone}" line is dropped instead of reading
+	 * "Phone: —".
+	 *
+	 * @param string                $template Template id or logged label.
+	 * @param array<string, string> $context  Merge context.
+	 * @return array<string, string>
+	 */
+	private static function staff_context( $template, array $context ) {
+		if ( ! EmailTemplates::is_staff_template( $template ) ) {
+			return $context;
+		}
+		foreach ( array( 'candidate_email', 'candidate_phone', 'source' ) as $tag ) {
+			if ( '' === (string) ( $context[ $tag ] ?? '' ) ) {
+				$context[ $tag ] = '—';
+			}
+		}
 
 		return $context;
 	}
@@ -720,7 +749,7 @@ class Notifications {
 			// every template that is not in STAFF_TEMPLATES. This used to rely
 			// instead on candidate templates never referencing them, which held
 			// only until someone edited one under Settings → Emails.
-			$context = $this->recruiter_context( $context, (int) $application_id );
+			$context = self::staff_context( $template, $this->recruiter_context( $context, (int) $application_id ) );
 
 			/**
 			 * Filters a rebuilt subject/body for resending a logged email.

@@ -115,6 +115,7 @@ final class StorageNotice {
 		'moved',
 		'deleted',
 		'delete_retained',
+		'delete_storage',
 		'tagged',
 		'attached',
 		'stages',

@@ -410,6 +410,12 @@ class CaptureService {
 	const SUBMITTED_DETAILS_KEY = 'submitted_details';
 
 	/**
+	 * Prefix of a details-note field holding a re-apply's answer to one of the
+	 * job's own questions (`answer:<question id>` => {label, answer}).
+	 */
+	const ANSWER_FIELD_PREFIX = 'answer:';
+
+	/**
 	 * The first field that is longer than we are willing to store.
 	 *
 	 * For most fields "willing" means the column width. The cover letter has no
@@ -633,7 +639,9 @@ class CaptureService {
 
 				// Merged into the note an earlier resend may have left, through
 				// the live-row lock: a delete, erasure or purge may have
-				// landed since the application was found.
+				// landed since the application was found. The resend's own
+				// letter and answers join it rather than being dropped.
+				$this->keep_resubmitted_content( (int) $existing_application_id, $data, $differing, $resubmitted );
 				$this->keep_submitted_details( (int) $existing_application_id, $differing, $resubmitted, true );
 
 				// The CV is the one thing a re-applying candidate is usually
@@ -931,6 +939,30 @@ class CaptureService {
 	}
 
 	/**
+	 * Add a re-apply's cover letter and answers to the details note's fields
+	 * when they differ from what the live application holds. The stored
+	 * letter and answers stay as they are; a blank one says nothing, as for
+	 * the other details (owner decision 1.3.18: differing values are kept
+	 * for staff, never discarded).
+	 *
+	 * @param int                  $application_id The live application.
+	 * @param array<string, mixed> $data           Submission data.
+	 * @param array<string, mixed> $differing      Note values, by field; extended.
+	 * @param string[]             $resubmitted    Fields this submission gave; extended.
+	 * @return void
+	 */
+	private function keep_resubmitted_content( $application_id, array $data, array &$differing, array &$resubmitted ) {
+		$letter = isset( $data['cover_letter'] ) && is_scalar( $data['cover_letter'] ) ? Sanitizer::without_null_bytes( sanitize_textarea_field( (string) $data['cover_letter'] ) ) : '';
+		if ( '' !== trim( $letter ) ) {
+			$resubmitted[] = 'cover_letter';
+			$row           = $this->meta->find_for( $application_id, 'cover_letter' );
+			if ( ! $row || (string) $row['meta_value'] !== $letter ) {
+				$differing['cover_letter'] = $letter;
+			}
+		}
+	}
+
+	/**
 	 * A LinkedIn URL reduced to the profile it names: host without `www.`,
 	 * `m.` or linkedin.com's country prefix (`il.`), and path, lower case, with no
 	 * trailing slash; scheme, query and fragment ignored.
@@ -1001,6 +1033,14 @@ class CaptureService {
 		}
 		$parts = array();
 		foreach ( is_array( $values ) ? $values : array() as $field => $value ) {
+			if ( 0 === strpos( (string) $field, self::ANSWER_FIELD_PREFIX ) ) {
+				// An answer to one of the job's own questions on a re-apply.
+				if ( is_array( $value ) && isset( $value['label'], $value['answer'] ) && is_scalar( $value['label'] ) && is_scalar( $value['answer'] ) ) {
+					/* translators: 1: a question on the application form, 2: the answer typed in. */
+					$parts[] = sprintf( __( 'answer to “%1$s”: %2$s', 'vakanssi' ), (string) $value['label'], (string) $value['answer'] );
+				}
+				continue;
+			}
 			if ( isset( $labels[ $field ] ) && is_scalar( $value ) && '' !== (string) $value ) {
 				$parts[] = $labels[ $field ] . ' ' . (string) $value;
 			}

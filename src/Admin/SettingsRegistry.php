@@ -55,6 +55,32 @@ final class SettingsRegistry {
 	}
 
 	/**
+	 * Let users who hold MANAGE_SETTINGS save a settings group through
+	 * options.php. Call it next to every register_setting().
+	 *
+	 * Core's wp-admin/options.php requires `manage_options` for every group
+	 * unless `option_page_capability_{$group}` lowers it, so without this a
+	 * role with MANAGE_SETTINGS but not `manage_options` (HR / Compliance)
+	 * could open a Settings tab but never save it. HrSettingsSaveTest scans
+	 * src/ for register_setting() calls and fails for a group missing this.
+	 *
+	 * @param string $group Settings group passed to register_setting().
+	 * @return void
+	 */
+	public static function let_settings_managers_save( $group ) {
+		add_filter( 'option_page_capability_' . $group, array( __CLASS__, 'settings_capability' ) );
+	}
+
+	/**
+	 * Filter callback for {@see let_settings_managers_save()}.
+	 *
+	 * @return string
+	 */
+	public static function settings_capability() {
+		return Capabilities::MANAGE_SETTINGS;
+	}
+
+	/**
 	 * Register a settings tab (first registration for an id wins).
 	 *
 	 * @param array<string, mixed> $tab Descriptor.

@@ -32,7 +32,7 @@ final class DashboardFunnel {
 	/**
 	 * Annotate stage rows with `width` (int 0-100) and `pileup` (bool).
 	 *
-	 * @param array<int, array<string, mixed>> $stages Rows with at least `count` and `type`.
+	 * @param array<int, array<string, mixed>> $stages Rows with at least `count` and `type`; `active` (optional) picks the pile-up.
 	 * @return array<int, array<string, mixed>>
 	 */
 	public static function bars( array $stages ) {
@@ -54,7 +54,10 @@ final class DashboardFunnel {
 			if ( 0 === $index ) {
 				continue;
 			}
-			$count = isset( $stage['count'] ) ? (int) $stage['count'] : 0;
+			// Only active candidates are waiting: withdrawn or closed ones left
+			// in an open stage still fill its bar but cannot make it the
+			// bottleneck. `count` stands in when a caller supplies no `active`.
+			$count = isset( $stage['active'] ) ? (int) $stage['active'] : ( isset( $stage['count'] ) ? (int) $stage['count'] : 0 );
 			$type  = isset( $stage['type'] ) ? (string) $stage['type'] : '';
 			// A floor, so "the stage holding the most" only becomes a flag when
 			// there is a pile to speak of. Without it a board with four candidates

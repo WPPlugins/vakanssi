@@ -11,6 +11,7 @@ use Vakanssi\Modules\Intake\Spam\AntispamSettings;
 use Vakanssi\Modules\Intake\Spam\SpamProviderResolver;
 use Vakanssi\Modules\Intake\SpamGuard;
 use Vakanssi\Modules\Jobs\JobPostType;
+use Vakanssi\Support\ThemeShell;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -288,6 +289,28 @@ final class CompatibilityProbe {
 	}
 
 	/**
+	 * Whether the job page layout setting can change how a job page renders.
+	 *
+	 * Not read on a classic theme without header.php and footer.php (the plugin
+	 * declines to host), on one that ships its own job template, or on a block
+	 * theme before WordPress 6.7 (no block template is registered).
+	 *
+	 * @return bool
+	 */
+	public static function layout_setting_can_help() {
+		if ( wp_is_block_theme() ) {
+			// Read only where block templates can be registered (WordPress 6.7+).
+			return function_exists( 'register_block_template' );
+		}
+		// A theme that ships its own job template is looked up before the setting.
+		if ( locate_template( array( 'single-' . JobPostType::POST_TYPE . '.php', 'vakanssi/single-' . JobPostType::POST_TYPE . '.php' ) ) ) {
+			return false;
+		}
+
+		return ThemeShell::can_host_plugin_template();
+	}
+
+	/**
 	 * Faults visible in any rendered page, whatever the theme.
 	 *
 	 * Two document titles and the legacy theme-compat shell are the signature
@@ -311,11 +334,17 @@ final class CompatibilityProbe {
 		}
 
 		if ( false !== strpos( $body, 'id="headerimg"' ) ) {
-			$problems[] = sprintf(
-				/* translators: %s: name of the affected page. */
-				__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. Your theme may not be compatible; switching the job page layout to your theme\'s own template usually fixes it.', 'vakanssi' ),
-				$label
-			);
+			$problems[] = self::layout_setting_can_help()
+				? sprintf(
+					/* translators: %s: name of the affected page. */
+					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. Your theme may not be compatible; switching the job page layout to your theme\'s own template usually fixes it.', 'vakanssi' ),
+					$label
+				)
+				: sprintf(
+					/* translators: %s: name of the affected page. */
+					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. The job page layout setting does not control this page here. Check that your theme has both header.php and footer.php, or ask its developer.', 'vakanssi' ),
+					$label
+				);
 		}
 
 		return $problems;

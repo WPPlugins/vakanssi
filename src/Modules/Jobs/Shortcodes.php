@@ -460,10 +460,13 @@ class Shortcodes {
 		// The board keeps the box the theme or the block layout gives it; the
 		// inner wrapper is what careers.css narrows to a reading width.
 		printf(
-			'<div class="vakanssi-jobs-board%s" data-hp-jobs-board data-vakanssi-jobs="%d"%s><div class="vakanssi-jobs-board__inner">',
+			'<div class="vakanssi-jobs-board%s" data-hp-jobs-board data-vakanssi-jobs="%d"%s%s><div class="vakanssi-jobs-board__inner">',
 			'grid' === $atts['layout'] ? ' vakanssi-jobs-board--grid' : '',
 			(int) $count,
-			$page_urls ? ' data-hp-page-urls="' . esc_attr( (string) wp_json_encode( $page_urls, JSON_UNESCAPED_SLASHES ) ) . '"' : ''
+			$page_urls ? ' data-hp-page-urls="' . esc_attr( (string) wp_json_encode( $page_urls, JSON_UNESCAPED_SLASHES ) ) . '"' : '',
+			// Filters that cover this page only (the listing is past the fetch
+			// cap): careers.js words an empty result as "on this page".
+			( $paginated && $total_pages > 1 && ! $reach_all && $show_filters ) ? ' data-hp-page-only' : ''
 		);
 
 		// Only staff are ever shown a sample job (SampleJobs::listing_statuses()),
@@ -626,7 +629,8 @@ class Shortcodes {
 		ob_start();
 		echo '</ul>';
 		printf(
-			'<p class="vakanssi-jobs-noresults" data-hp-noresults hidden>%s</p>',
+			'<p class="vakanssi-jobs-noresults" data-hp-noresults-page="%s" data-hp-noresults hidden>%s</p>',
+			esc_attr__( 'No roles on this page match your filters. Try another page, or clear the filters.', 'vakanssi' ),
 			esc_html__( 'No roles match your filters.', 'vakanssi' )
 		);
 

@@ -1084,6 +1084,22 @@ final class ApplicationsController extends AbstractController {
 				// row (nothing was composed), so without this it would be invisible.
 				return __( 'An email was not sent: the site ran out of time delivering a batch', 'vakanssi' );
 
+			// Worded as the admin scripts word these actions, so one translation serves both.
+			case 'rating_set':
+				return __( 'Rating changed', 'vakanssi' );
+
+			case 'status_set':
+				return __( 'Status changed', 'vakanssi' );
+
+			case 'application_deleted':
+				return __( 'Application deleted', 'vakanssi' );
+
+			case 'application_anonymized':
+				return __( 'Application anonymized', 'vakanssi' );
+
+			case 'cv_reattached':
+				return __( 'New CV added when they applied again', 'vakanssi' );
+
 			default:
 				return ucfirst( str_replace( '_', ' ', $action ) );
 		}

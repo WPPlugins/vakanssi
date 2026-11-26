@@ -2028,7 +2028,7 @@ final class OnboardingWizard {
 					<?php
 					printf(
 						/* translators: %s: what uses the base, e.g. the page “Jobs”. */
-						esc_html__( 'This URL base is already used by %s, so job links currently 404. Pick a different base under Settings → Job URLs.', 'vakanssi' ),
+						esc_html__( 'This URL base is already used by %s, so job links currently 404. Pick a different base under Settings → Jobs & Careers → Job URLs.', 'vakanssi' ),
 						esc_html( PermalinkConflicts::describe( $conflicts ) )
 					);
 					?>
@@ -2045,7 +2045,7 @@ final class OnboardingWizard {
 						<?php
 						printf(
 							/* translators: 1: URL base the wizard will switch to, 2: current URL base, 3: what uses it, e.g. the page “Jobs”. */
-							esc_html__( 'Job links will use /%1$s/ instead of /%2$s/, which is already used by %3$s. Change it any time under Settings → Job URLs.', 'vakanssi' ),
+							esc_html__( 'Job links will use /%1$s/ instead of /%2$s/, which is already used by %3$s. Change it any time under Settings → Jobs & Careers → Job URLs.', 'vakanssi' ),
 							esc_html( $free ),
 							esc_html( $base ),
 							esc_html( PermalinkConflicts::describe( $conflicts ) )
@@ -2419,7 +2419,7 @@ final class OnboardingWizard {
 			} else {
 				printf(
 					/* translators: %s: current job URL base, e.g. jobs. */
-					esc_html__( 'The built-in listing at /%s/ turns off; your page takes its place. Change addresses later under Settings → Job URLs.', 'vakanssi' ),
+					esc_html__( 'The built-in listing at /%s/ turns off; your page takes its place. Change addresses later under Settings → Jobs & Careers → Job URLs.', 'vakanssi' ),
 					esc_html( PermalinkBase::base() )
 				);
 			}
@@ -2543,10 +2543,10 @@ final class OnboardingWizard {
 				// Name the base that clashed: activation records /jobs/, a
 				// wizard move records the base the site was on.
 				'text'  => '' === PermalinkConflicts::autoselected_from()
-					? __( 'The address job pages used before is taken on this site. Change it anytime under Settings → Job URLs.', 'vakanssi' )
+					? __( 'The address job pages used before is taken on this site. Change it anytime under Settings → Jobs & Careers → Job URLs.', 'vakanssi' )
 					: sprintf(
 						/* translators: %s: the URL base that was taken, e.g. jobs. */
-						__( 'The /%s/ address is taken on this site. Change it anytime under Settings → Job URLs.', 'vakanssi' ),
+						__( 'The /%s/ address is taken on this site. Change it anytime under Settings → Jobs & Careers → Job URLs.', 'vakanssi' ),
 						PermalinkConflicts::autoselected_from()
 					),
 				'tag'   => __( 'Heads-up', 'vakanssi' ),

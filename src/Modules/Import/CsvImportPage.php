@@ -551,7 +551,7 @@ class CsvImportPage {
 			</tbody></table>
 
 			<p><label><input type="checkbox" name="publish" value="1" /> <?php esc_html_e( 'Publish jobs immediately (otherwise import as drafts)', 'vakanssi' ); ?></label></p>
-			<p><label><input type="checkbox" name="skip_existing" value="1" checked="checked" /> <?php esc_html_e( 'Skip rows that match a job you already have (same title and location)', 'vakanssi' ); ?></label></p>
+			<p><label><input type="checkbox" name="skip_existing" value="1" checked="checked" /> <?php esc_html_e( 'Skip rows that match a job you already have (same title and location, or the same title when the row\'s location is missing or cannot be used)', 'vakanssi' ); ?></label></p>
 			<?php
 			$duplicates = $this->count_existing_matches( $rows, $auto );
 			$sampled    = count( $rows ) > self::DUPLICATE_SAMPLE;

@@ -4522,6 +4522,11 @@
 		var row = findListRow( appId );
 		if ( row ) {
 			row.classList.remove( 'vakanssi-row--new' );
+			// The spoken twin of the tint (CandidatesListTable::column_candidate()):
+			// without this a screen reader keeps hearing "New, not yet viewed".
+			row.querySelectorAll( '.vakanssi-row-new-label' ).forEach( function ( label ) {
+				label.remove();
+			} );
 		}
 	}
 

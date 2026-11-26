@@ -394,7 +394,7 @@ class CandidatesListTable extends \WP_List_Table {
 		$name_html = sprintf( '<a href="%s"><strong>%s</strong></a>', esc_url( $url ), esc_html( $name ) );
 
 		if ( ! empty( $item['is_new'] ) ) {
-			$name_html .= '<span class="screen-reader-text">' . esc_html__( 'New, not yet viewed', 'vakanssi' ) . '</span>';
+			$name_html .= '<span class="screen-reader-text vakanssi-row-new-label">' . esc_html__( 'New, not yet viewed', 'vakanssi' ) . '</span>';
 		}
 
 		if ( 'withdrawn' === ( isset( $item['status'] ) ? (string) $item['status'] : '' ) ) {

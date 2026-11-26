@@ -217,6 +217,16 @@ final class AtsImporter {
 	}
 
 	/**
+	 * Why a row with no job is skipped, as a clause for a sentence.
+	 *
+	 * @return string
+	 */
+	public static function jobless_skip_reason() {
+		$reason = __( 'the free plan lists candidates by application', 'vakanssi' );
+		return $reason;
+	}
+
+	/**
 	 * Whether a row's tags go into the candidate tag store.
 	 *
 	 * @return bool
@@ -1424,7 +1434,9 @@ final class AtsImporter {
 		$messages = array(
 			'already_imported' => __( 'Already imported from this file or an earlier one.', 'vakanssi' ),
 			'duplicate'        => __( 'This person already has an application to this job.', 'vakanssi' ),
-			'no_job'           => __( 'No job: kept out, the free plan lists candidates by application.', 'vakanssi' ),
+			// The reason is not stored: the check screen words it live, because
+			// the module can be switched on between the check and the import.
+			'no_job'           => __( 'No job: kept out.', 'vakanssi' ),
 			'candidate_only'   => __( 'No job: added as a candidate without an application.', 'vakanssi' ),
 		);
 

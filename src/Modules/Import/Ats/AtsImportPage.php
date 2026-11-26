@@ -814,16 +814,20 @@ class AtsImportPage {
 			'already_imported' => _n( '%s row already imported, skipped.', '%s rows already imported, skipped.', (int) $check['already_imported'], 'vakanssi' ),
 			/* translators: %s: number of rows. */
 			'duplicates'       => _n( '%s row for a job the person already applied to, skipped.', '%s rows for a job the person already applied to, skipped.', (int) $check['duplicates'], 'vakanssi' ),
-			/* translators: %s: number of rows. */
-			'no_job'           => _n( '%s row with no job, skipped: the free plan lists candidates by application.', '%s rows with no job, skipped: the free plan lists candidates by application.', (int) $check['no_job'], 'vakanssi' ),
+			/* translators: 1: number of rows, 2: why a row with no job is skipped. */
+			'no_job'           => _n( '%1$s row with no job, skipped: %2$s.', '%1$s rows with no job, skipped: %2$s.', (int) $check['no_job'], 'vakanssi' ),
 			/* translators: %s: number of rows. */
 			'invalid'          => _n( '%s row with no name and no email, skipped.', '%s rows with no name and no email, skipped.', (int) $check['invalid'], 'vakanssi' ),
 			/* translators: %s: number of rows. */
 			'not_saved'        => _n( '%s row will not be saved: a value is too long for the database.', '%s rows will not be saved: a value is too long for the database.', (int) $check['not_saved'], 'vakanssi' ),
 		);
 		foreach ( $skips as $key => $format ) {
-			if ( (int) $check[ $key ] > 0 ) {
-				$lines[] = sprintf( $format, number_format_i18n( (int) $check[ $key ] ) );
+			// Whether jobless rows are kept is live, the check is a snapshot: a
+			// row counted as skipped may be kept by now, so say nothing.
+			if ( (int) $check[ $key ] > 0 && ! ( 'no_job' === $key && AtsImporter::keeps_jobless_rows() ) ) {
+				$lines[] = 'no_job' === $key
+					? sprintf( $format, number_format_i18n( (int) $check[ $key ] ), AtsImporter::jobless_skip_reason() )
+					: sprintf( $format, number_format_i18n( (int) $check[ $key ] ) );
 			}
 			if ( 'no_job' === $key && (int) $check['candidate_only'] > 0 ) {
 				// Kept rows with no job add their details to the person;

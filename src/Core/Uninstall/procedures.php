@@ -52,17 +52,28 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * Plugin bookkeeping with no user value at all — options, transients, user
  * interface preferences, scheduled events, roles and capabilities — is removed
- * unconditionally, whether or not the purge opt-in is set.
+ * unconditionally, whether or not the purge opt-in is set. The one exception:
+ * an opted-in purge skipped for an invalid storage location keeps the options
+ * and the roles and capabilities with the data ({@see vakanssi_uninstall_purges_data()}).
  *
  * @return void
  */
 function vakanssi_uninstall_clean_site() {
 	global $wpdb;
 
+	// An opted-in purge skipped for an invalid storage location keeps
+	// everything a reinstall needs: the data, the options and the roles
+	// ({@see vakanssi_uninstall_purges_data()}). The roles go with the
+	// options: a reinstalled subsite that never runs activation re-adds them
+	// only when vakanssi_roles_version changed, and that option is kept.
+	$vakanssi_keep = vakanssi_uninstall_purge_skipped();
+
 	// Remove custom roles and strip the plugin's capabilities from administrators.
 	// Under switch_to_blog() this operates on the switched site's role option,
 	// because WP_Roles re-reads its option for the current site after a switch.
-	( new \Vakanssi\Security\Roles( new \Vakanssi\Security\Capabilities() ) )->uninstall();
+	if ( ! $vakanssi_keep ) {
+		( new \Vakanssi\Security\Roles( new \Vakanssi\Security\Capabilities() ) )->uninstall();
+	}
 
 	// Unschedule this site's recurring events. Deactivation normally clears
 	// these and WordPress deactivates before it deletes, but uninstall must not
@@ -99,9 +110,9 @@ function vakanssi_uninstall_clean_site() {
 	// Determine whether THIS site's owner opted into a full data purge. Each site
 	// on a network decides for itself; one site's opt-in must never destroy
 	// another site's candidate records or CVs.
-	$settings = (array) get_option( 'vakanssi_settings', array() );
+	$vakanssi_purge = vakanssi_uninstall_purges_data();
 
-	if ( ! empty( $settings['purge_on_uninstall'] ) ) {
+	if ( $vakanssi_purge ) {
 		// Recursively delete the protected storage directory. The deletion is hardened
 		// inside ProtectedStorage (ownership sentinel + realpath/root containment +
 		// symlink rejection) so a hostile base_dir filter can't target an arbitrary
@@ -184,14 +195,18 @@ function vakanssi_uninstall_clean_site() {
 		delete_metadata( 'user', 0, $vakanssi_meta_key, '', true );
 	}
 
-	// Always remove the plugin's own options. The list (and the dynamic-name
+	// Remove the plugin's own options. The list (and the dynamic-name
 	// prefixes below) live in Inventory so this file and the test that polices
 	// it read from one place; see that class for why they are literals.
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::options() as $option ) {
+	// Kept only when the purge was opted into but skipped for an invalid
+	// storage location (vakanssi_uninstall_purges_data()), so a reinstall
+	// finds the settings, including the opt-in, with the records and files.
+	$vakanssi_options = $vakanssi_keep ? array() : \Vakanssi\Core\Uninstall\Inventory::options();
+	foreach ( $vakanssi_options as $option ) {
 		delete_option( $option );
 	}
 
-	foreach ( \Vakanssi\Core\Uninstall\Inventory::option_prefixes() as $prefix ) {
+	foreach ( $vakanssi_options ? \Vakanssi\Core\Uninstall\Inventory::option_prefixes() : array() as $prefix ) {
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery -- uninstall-time cleanup of dynamically named options.
 		$prefixed = $wpdb->get_col(
 			$wpdb->prepare(
@@ -280,6 +295,47 @@ function vakanssi_uninstall_clean_site() {
 			delete_option( $row );
 		}
 	}
+}
+
+/**
+ * Whether THIS site's uninstall deletes its data: the owner opted into the
+ * purge and the storage location is valid.
+ *
+ * With an invalid location ({@see \Vakanssi\Security\ProtectedStorage::has_valid_location()},
+ * e.g. a relative VAKANSSI_STORAGE_DIR) no folder is searched, so the purge
+ * would delete no CV while dropping the tables, the only record of where the
+ * CVs are. The data reset refuses in the same state. Uninstall cannot show a
+ * notice, so it keeps the tables, options and files instead.
+ *
+ * @return bool
+ */
+function vakanssi_uninstall_purges_data() {
+	$settings = (array) get_option( 'vakanssi_settings', array() );
+	if ( empty( $settings['purge_on_uninstall'] ) ) {
+		return false;
+	}
+
+	// A storage error never stops the purge (as around delete_storage() in
+	// vakanssi_uninstall_clean_site()): only a location known to be invalid
+	// skips it.
+	try {
+		return ( new \Vakanssi\Security\ProtectedStorage() )->has_valid_location();
+	} catch ( \Throwable $vakanssi_location_error ) {
+		unset( $vakanssi_location_error );
+		return true;
+	}
+}
+
+/**
+ * Whether THIS site's owner opted into the purge but it is skipped for an
+ * invalid storage location ({@see vakanssi_uninstall_purges_data()}).
+ *
+ * @return bool
+ */
+function vakanssi_uninstall_purge_skipped() {
+	$settings = (array) get_option( 'vakanssi_settings', array() );
+
+	return ! empty( $settings['purge_on_uninstall'] ) && ! vakanssi_uninstall_purges_data();
 }
 
 /**

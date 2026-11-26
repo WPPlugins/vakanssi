@@ -1102,7 +1102,11 @@ final class SiteHealth {
 			'vakanssi_careers',
 			__( 'Your job pages are not rendering the way they should', 'vakanssi' ),
 			'recommended',
-			'<p>' . esc_html( $detail ) . '</p><p>' . esc_html__( 'This is usually a theme or page-builder conflict. Try switching the job page layout to your theme\'s own template under Hiring, then Settings, then Jobs & Careers.', 'vakanssi' ) . '</p>'
+			'<p>' . esc_html( $detail ) . '</p><p>' . (
+				CompatibilityProbe::layout_setting_can_help()
+					? esc_html__( 'This is usually a theme or page-builder conflict. Try switching the job page layout to your theme\'s own template under Hiring, then Settings, then Jobs & Careers.', 'vakanssi' )
+					: esc_html__( 'This is usually a theme or page-builder conflict. The job page layout setting does not apply to your site, so changing it will not help. Check the theme or page builder.', 'vakanssi' )
+			) . '</p>'
 		);
 	}
 }

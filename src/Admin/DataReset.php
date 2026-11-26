@@ -120,6 +120,11 @@ final class DataReset {
 	 *                                        {@see Transaction::supported()})
 	 *                                        — nothing else (storage wipe,
 	 *                                        stage reseed) ran either way.
+	 *                                        `storage_invalid` (true) is added
+	 *                                        when the reset was refused because
+	 *                                        the storage location is not valid
+	 *                                        ({@see ProtectedStorage::has_valid_location()}):
+	 *                                        nothing was deleted.
 	 */
 	public function reset() {
 		global $wpdb;
@@ -145,6 +150,21 @@ final class DataReset {
 			return array(
 				'success' => false,
 				'error'   => 'DataReset::DELETE_ORDER is out of sync with Schema::known_table_names().',
+			);
+		}
+
+		// Refuse while the storage location is not valid (a relative
+		// VAKANSSI_STORAGE_DIR, or a base_dir filter returning one): no folder
+		// is searched then, so delete_storage() removes nothing and the rows
+		// would go while every CV stays on disk. Application delete, the
+		// privacy eraser and retention refuse in the same state.
+		if ( ! ( new ProtectedStorage() )->has_valid_location() ) {
+			$this->log_outcome( false, 'the storage location for candidate files is not valid.' );
+			return array(
+				'success'         => false,
+				'error'           => 'the storage location for candidate files is not valid.',
+				'atomic'          => true,
+				'storage_invalid' => true,
 			);
 		}
 
