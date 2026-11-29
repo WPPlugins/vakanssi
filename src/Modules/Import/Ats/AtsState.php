@@ -30,6 +30,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * (import | original), `cursor` (`offset`, `line`, `rows`), `totals`,
  * `report_fresh` (whether the import's report replaced the check's).
  *
+ * The CV zip ({@see AtsZip}): `zip_part` (`file`, `total`, `client`,
+ * `started`) while its chunks arrive, `zip` (`file`, `bytes`, `entries`,
+ * `client`) once it is whole and checked. A zip is uploaded before the CSV,
+ * so a state may hold only these two keys, with no `phase`; the CSV upload
+ * keeps the finished zip its form names and deletes any other.
+ *
  * One lock per user, `ImportLock( ats_user_<id> )` (option
  * `vakanssi_import_lock_ats_user_<id>`, inside the same uninstall prefix),
  * serialises everything that reads and then writes one user's state or its
@@ -189,6 +195,24 @@ final class AtsState {
 		}
 
 		return (int) substr( $option, strlen( $prefix ) );
+	}
+
+	/**
+	 * The stored file names a state holds: the CSV, its report, the CV zip
+	 * and an unfinished zip upload. Only names this import writes count.
+	 *
+	 * @param array<string, mixed> $state State.
+	 * @return string[]
+	 */
+	public static function named_files( array $state ) {
+		$names = array(
+			isset( $state['file'] ) ? $state['file'] : '',
+			isset( $state['report'] ) ? $state['report'] : '',
+			isset( $state['zip']['file'] ) ? $state['zip']['file'] : '',
+			isset( $state['zip_part']['file'] ) ? $state['zip_part']['file'] : '',
+		);
+
+		return array_values( array_map( 'strval', array_filter( $names, array( AtsStore::class, 'is_ours' ) ) ) );
 	}
 
 	/**

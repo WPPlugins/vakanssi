@@ -114,7 +114,11 @@ class PipelineStats {
 	}
 
 	/**
-	 * Active applications currently sitting in one stage.
+	 * Active, not anonymised, applications currently sitting in one stage.
+	 *
+	 * Anonymised rows are left out so the count covers the same set as
+	 * {@see self::oldest_in_stage()} and {@see self::unviewed()}: a queue figure
+	 * that is not a plain total.
 	 *
 	 * @param int $stage_id Stage id.
 	 * @return int
@@ -125,7 +129,34 @@ class PipelineStats {
 		$table = vakanssi_table( 'applications' );
 
 		return (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
-			$wpdb->prepare( "SELECT COUNT(*) FROM %i a WHERE a.status = 'active' AND a.stage_id = %d", $table, (int) $stage_id )
+			$wpdb->prepare( "SELECT COUNT(*) FROM %i a WHERE a.status = 'active' AND a.anonymized_at IS NULL AND a.stage_id = %d", $table, (int) $stage_id )
+		);
+	}
+
+	/**
+	 * What one stage holds, split into what a queue counts and what it leaves out.
+	 *
+	 * "Counted" is {@see self::active_in_stage()}. "Left out" is the anonymised
+	 * and no longer active applications: the inbox list a queue tile links to
+	 * shows every application in the stage, so a tile says how many more that
+	 * list holds. One statement, so the tile costs no extra query.
+	 *
+	 * @param int $stage_id Stage id.
+	 * @return array{counted:int, left_out:int}
+	 */
+	public function stage_split( $stage_id ) {
+		global $wpdb;
+
+		$table = vakanssi_table( 'applications' );
+
+		$row = $wpdb->get_row( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+			$wpdb->prepare( "SELECT COALESCE( SUM( a.status = 'active' AND a.anonymized_at IS NULL ), 0 ) AS counted, COALESCE( SUM( NOT ( a.status = 'active' AND a.anonymized_at IS NULL ) ), 0 ) AS left_out FROM %i a WHERE a.stage_id = %d", $table, (int) $stage_id ),
+			ARRAY_A
+		);
+
+		return array(
+			'counted'  => (int) ( $row['counted'] ?? 0 ),
+			'left_out' => (int) ( $row['left_out'] ?? 0 ),
 		);
 	}
 
@@ -148,7 +179,7 @@ class PipelineStats {
 
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.job_id, a.stage_id, COUNT(*) AS n FROM %i a WHERE a.status = 'active' AND a.stage_id IN (" . implode( ', ', array_fill( 0, count( $stage_ids ), '%d' ) ) . ') GROUP BY a.job_id, a.stage_id',
+				"SELECT a.job_id, a.stage_id, COUNT(*) AS n FROM %i a WHERE a.status = 'active' AND a.anonymized_at IS NULL AND a.stage_id IN (" . implode( ', ', array_fill( 0, count( $stage_ids ), '%d' ) ) . ') GROUP BY a.job_id, a.stage_id',
 				array_merge( array( $table ), $stage_ids )
 			),
 			ARRAY_A
@@ -311,7 +342,7 @@ class PipelineStats {
 
 		return (array) $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom tables vakanssi_applications and vakanssi_application_meta; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.job_id, a.job_title, COUNT(*) AS count, MIN(a.created_at) AS oldest, SUM( CASE WHEN a.anonymized_at IS NULL AND NOT EXISTS( SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s ) THEN 1 ELSE 0 END ) AS unviewed FROM %i a WHERE a.status = 'active' GROUP BY a.job_id, a.job_title ORDER BY count DESC, a.job_title ASC",
+				"SELECT a.job_id, a.job_title, COUNT(*) AS count, MIN( CASE WHEN a.anonymized_at IS NULL THEN a.created_at END ) AS oldest, SUM( CASE WHEN a.anonymized_at IS NULL AND NOT EXISTS( SELECT 1 FROM %i m WHERE m.application_id = a.id AND m.meta_key = %s ) THEN 1 ELSE 0 END ) AS unviewed FROM %i a WHERE a.status = 'active' GROUP BY a.job_id, a.job_title ORDER BY count DESC, a.job_title ASC",
 				$meta,
 				ViewTracker::META_KEY,
 				$apps
@@ -343,7 +374,7 @@ class PipelineStats {
 
 		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 			$wpdb->prepare(
-				"SELECT a.job_id, a.stage_id, COUNT(*) AS n FROM %i a WHERE a.status = 'active' AND a.stage_id IN (" . implode( ', ', array_fill( 0, count( $stage_ids ), '%d' ) ) . ') AND a.created_at <= %s GROUP BY a.job_id, a.stage_id',
+				"SELECT a.job_id, a.stage_id, COUNT(*) AS n FROM %i a WHERE a.status = 'active' AND a.anonymized_at IS NULL AND a.stage_id IN (" . implode( ', ', array_fill( 0, count( $stage_ids ), '%d' ) ) . ') AND a.created_at <= %s GROUP BY a.job_id, a.stage_id',
 				array_merge( array( $table ), $stage_ids, array( $cutoff ) )
 			),
 			ARRAY_A
@@ -384,7 +415,7 @@ class PipelineStats {
 						)
 					);
 				} else {
-					$oldest = $wpdb->get_var( $wpdb->prepare( "SELECT MIN(a.created_at) FROM %i a WHERE a.status = 'active'", $apps ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+					$oldest = $wpdb->get_var( $wpdb->prepare( "SELECT MIN(a.created_at) FROM %i a WHERE a.status = 'active' AND a.anonymized_at IS NULL", $apps ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 				}
 
 				return $this->days_since( $oldest );
@@ -408,7 +439,7 @@ class PipelineStats {
 
 		$apps = vakanssi_table( 'applications' );
 
-		$oldest = $wpdb->get_var( $wpdb->prepare( "SELECT MIN(a.created_at) FROM %i a WHERE a.status = 'active' AND a.stage_id = %d", $apps, $stage_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
+		$oldest = $wpdb->get_var( $wpdb->prepare( "SELECT MIN(a.created_at) FROM %i a WHERE a.status = 'active' AND a.anonymized_at IS NULL AND a.stage_id = %d", $apps, $stage_id ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery -- custom table vakanssi_applications; no WordPress API reads or writes plugin tables, and this result is not cached because it must be fresh for this request.
 
 		return $this->days_since( $oldest );
 	}

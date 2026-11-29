@@ -377,6 +377,10 @@ final class AtsColumnMap {
 				'cover_letter'    => self::multiline( $get( 'cover_letter' ) ),
 				'answers'         => self::multiline( $get( 'answers' ) ),
 				'cv_file'         => self::short( self::text( $get( 'cv_file' ) ) ),
+				// The name as the cell holds it, for finding the file in a zip:
+				// the display value above collapses spaces, strips tags and is cut
+				// short, none of which a file name went through. Never printed.
+				'cv_file_raw'     => trim( (string) preg_replace( '/[\x00-\x1F\x7F]/', '', $get( 'cv_file' ) ) ),
 				'tags'            => $tags,
 			),
 			'problems' => array_values( array_unique( $problems ) ),

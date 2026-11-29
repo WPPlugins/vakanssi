@@ -10,6 +10,7 @@ namespace Vakanssi\Modules\Import\Ats;
 use Vakanssi\Database\Repositories\ApplicationMetaRepository;
 use Vakanssi\Database\Repositories\ApplicationRepository;
 use Vakanssi\Database\Repositories\CandidateRepository;
+use Vakanssi\Database\Repositories\FileRepository;
 use Vakanssi\Database\Repositories\NoteRepository;
 use Vakanssi\Modules\Import\ImportLock;
 use Vakanssi\Modules\Import\ImportLog;
@@ -17,6 +18,7 @@ use Vakanssi\Modules\Import\Sources\AbstractSource;
 use Vakanssi\Modules\Intake\CaptureService;
 use Vakanssi\Modules\Pipeline\StageService;
 use Vakanssi\Modules\Pipeline\ViewTracker;
+use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Support\EmailIdentity;
 use Vakanssi\Support\Transaction;
 
@@ -95,9 +97,15 @@ final class AtsImporter {
 	const MAX_JOB_TITLES = 2000;
 
 	/**
+	 * Most zip entries that several rows name, kept in the check for the import
+	 * step. More means the CV column is the wrong one.
+	 */
+	const MAX_SHARED_CVS = 2000;
+
+	/**
 	 * The import's running totals.
 	 */
-	const TOTALS = array( 'applications', 'candidates_created', 'candidate_only', 'already_imported', 'duplicates', 'invalid', 'no_job', 'vetoed', 'not_saved', 'problems', 'jobs_created' );
+	const TOTALS = array( 'applications', 'candidates_created', 'candidate_only', 'already_imported', 'duplicates', 'invalid', 'no_job', 'vetoed', 'not_saved', 'problems', 'jobs_created', 'cvs_attached', 'cvs_not_attached' );
 
 	/**
 	 * Candidates.
@@ -163,6 +171,38 @@ final class AtsImporter {
 	private $on_shutdown = false;
 
 	/**
+	 * The CV zip's index while {@see run()} imports with CVs, else null.
+	 *
+	 * @var AtsCvIndex|null
+	 */
+	private $cv_index = null;
+
+	/**
+	 * Stored names of the CV files copied by the batch being written. They
+	 * are deleted when the batch does not commit.
+	 *
+	 * @var string[]
+	 */
+	private $batch_copied = array();
+
+	/**
+	 * The short-lived file a CV is being streamed into, '' when none. A fatal
+	 * error or timeout skips copy_cv()'s `finally`, so release_held() deletes it.
+	 *
+	 * @var string
+	 */
+	private $cv_temp = '';
+
+	/**
+	 * Who the check found each zip entry for: entry index => cv_owner_key() of the
+	 * one row or person that claims it (none for a shared entry).
+	 * Null while no zip is open.
+	 *
+	 * @var array<int, int>|null
+	 */
+	private $cv_owner = null;
+
+	/**
 	 * Constructor.
 	 */
 	public function __construct() {
@@ -224,6 +264,43 @@ final class AtsImporter {
 	public static function jobless_skip_reason() {
 		$reason = __( 'the free plan lists candidates by application', 'vakanssi' );
 		return $reason;
+	}
+
+	/**
+	 * Every live setting a check's result depends on.
+	 *
+	 * The check counts, words and reports rows by these. They are stored in
+	 * the check ({@see check()}) and compared again on the screen and before
+	 * an import ({@see check_is_stale()}), so a result is never shown or run
+	 * after one of them changed. The data a check reads (jobs, people and
+	 * applications already here) is not a setting and is not in this list.
+	 *
+	 * The CV zip is one of them ({@see AtsZip::identity()}), with the CV size
+	 * limit its refusals are counted against.
+	 *
+	 * @param array<string, mixed> $state State naming the zip, if any.
+	 * @return array{jobless: bool, tags: bool, months: int, zip: string, cv_limit: int}
+	 */
+	public static function live_inputs( array $state = array() ) {
+		return array(
+			'jobless'  => self::keeps_jobless_rows(),
+			'tags'     => self::imports_tags(),
+			'months'   => AbstractSource::import_retention_months(),
+			'zip'      => AtsZip::identity( $state ),
+			'cv_limit' => AbstractSource::max_cv_bytes(),
+		);
+	}
+
+	/**
+	 * Whether a stored check no longer matches the live settings. A check
+	 * stored before its inputs were kept counts as stale.
+	 *
+	 * @param array<string, mixed> $check Check summary.
+	 * @param array<string, mixed> $state State the check belongs to (names the zip).
+	 * @return bool
+	 */
+	public static function check_is_stale( array $check, array $state = array() ) {
+		return ! isset( $check['inputs'] ) || ! is_array( $check['inputs'] ) || self::live_inputs( $state ) !== $check['inputs'];
 	}
 
 	/**
@@ -305,10 +382,29 @@ final class AtsImporter {
 		if ( false === $path ) {
 			return 'expired';
 		}
+		// The CV zip, if the user uploaded one: read its entry names once, for
+		// every row. It must still be there and open, or the check says so.
+		$index = null;
+		if ( AtsZip::erased( $state ) ) {
+			return 'zip_missing';
+		}
+		if ( ! empty( $state['zip']['file'] ) ) {
+			$zip_path = $this->store->path( (string) $state['zip']['file'] );
+			if ( false === $zip_path || ! is_file( $zip_path ) ) {
+				return 'zip_missing';
+			}
+			$index = AtsCvIndex::open( $zip_path, AtsColumnMap::PRESET_WORKABLE === (string) $state['preset'] ? AtsCvIndex::PRESET_WORKABLE : AtsCvIndex::PRESET_GENERIC );
+			if ( is_string( $index ) ) {
+				return 'zip_unreadable';
+			}
+		}
 		$report_name = '' !== (string) $report_name ? (string) $report_name : AtsStore::new_name( true );
 		$report_path = $this->store->new_path( $report_name );
-		if ( false === $report_path || ! AtsReport::start( $report_path ) ) {
+		if ( false === $report_path || ! AtsReport::start( $report_path, null !== $index ) ) {
 			$this->store->delete( $report_name );
+			if ( null !== $index ) {
+				$index->close();
+			}
 			return 'storage';
 		}
 
@@ -320,22 +416,34 @@ final class AtsImporter {
 		$date_at = array_search( 'applied_at', $map, true );
 		$months  = AbstractSource::import_retention_months();
 		$cutoff  = gmdate( 'Y-m-d H:i:s', (int) strtotime( "-{$months} months", time() ) );
-		$jobless = self::keeps_jobless_rows();
+		$inputs  = self::live_inputs( $state );
+		$jobless = $inputs['jobless'];
 
 		$ctx = array(
-			'counts'    => array_fill_keys( array( 'rows', 'applications', 'new_candidates', 'matched_candidates', 'already_imported', 'duplicates', 'invalid', 'no_job', 'candidate_only', 'candidate_only_new', 'not_saved', 'problems', 'disqualified', 'retention_utc', 'retention_site', 'tagged' ), 0 ),
-			'known'     => array(),
-			'has_app'   => array(),
-			'loaded'    => array(),
-			'shards'    => array(),
-			'seen_keys' => array(),
-			'seen_pair' => array(),
-			'persons'   => array(),
-			'jobless'   => array(),
-			'applies'   => array(),
-			'jobs'      => array(),
-			'stages'    => array(),
-			'error'     => '',
+			'counts'     => array_fill_keys( array( 'rows', 'applications', 'new_candidates', 'matched_candidates', 'already_imported', 'duplicates', 'invalid', 'no_job', 'candidate_only', 'candidate_only_new', 'not_saved', 'problems', 'disqualified', 'retention_utc', 'retention_site', 'tagged' ), 0 ),
+			'known'      => array(),
+			'has_app'    => array(),
+			'loaded'     => array(),
+			'shards'     => array(),
+			'seen_keys'  => array(),
+			'seen_pair'  => array(),
+			'persons'    => array(),
+			'jobless'    => array(),
+			'applies'    => array(),
+			'jobs'       => array(),
+			'stages'     => array(),
+			'error'      => '',
+			'index'      => $index,
+			// Per zip entry a row named: who first (the row's address), the first
+			// line, the other lines of the same person, and whether other
+			// people name it too. Flat lists of ints and strings: 100,000
+			// claims must stay cheap ({@see count_cv()}).
+			'claim_who'  => array(),
+			'claim_line' => array(),
+			'claim_more' => array(),
+			'claim_many' => array(),
+			'report'     => $report_path,
+			'cv'         => array_fill_keys( array( 'matched', 'missing', 'ambiguous', 'shared', 'refused' ), 0 ),
 		);
 
 		$reader = new AtsReader( $path, (string) $state['delimiter'], (int) $state['data_offset'], (int) $state['data_line'], count( $headers ) );
@@ -359,6 +467,41 @@ final class AtsImporter {
 		$reader->close();
 		if ( '' === $ctx['error'] && array() !== $chunk ) {
 			$this->check_chunk( $chunk, $ctx, $headers, $map, $preset, $utc, $site, $date_at, $cutoff, $jobless, $report_path );
+		}
+		$shared = array();
+		if ( null !== $index ) {
+			$ctx['cv']['ignored'] = $index->ignored();
+			$index->close();
+			// Entries two or more rows name: the import step marks them on its
+			// own copy of the index ({@see AtsCvIndex::contest()}), so a row
+			// never gets a file another row named.
+			$shared = array_keys( $ctx['claim_many'] );
+			// Rows that were found when they were read and lost the file to a
+			// later row: their report line (or the one they never had) now
+			// says so, so each CSV line ends with one line, in line order.
+			// Done also when there are too many of them, so the report a
+			// failed check leaves says which rows to look at.
+			$late = array();
+			if ( '' === $ctx['error'] ) {
+				foreach ( $shared as $entry ) {
+					$late[] = $ctx['claim_line'][ $entry ];
+					foreach ( isset( $ctx['claim_more'][ $entry ] ) ? $ctx['claim_more'][ $entry ] : array() as $line ) {
+						$late[] = $line;
+					}
+				}
+			}
+			if ( array() !== $late ) {
+				$copy      = AtsStore::new_name( true );
+				$copy_path = $this->store->new_path( $copy );
+				$settled   = false !== $copy_path && AtsReport::relabel( $report_path, $copy_path, $this->names_at( $path, $state, $late ), __( 'Two rows name this file', 'vakanssi' ), __( 'The CV will not be attached.', 'vakanssi' ) );
+				$this->store->delete( $copy );
+				if ( ! $settled ) {
+					return 'storage';
+				}
+			}
+			if ( count( $shared ) > self::MAX_SHARED_CVS && '' === $ctx['error'] ) {
+				$ctx['error'] = 'too_many_cv_conflicts';
+			}
 		}
 
 		$counts                       = $ctx['counts'];
@@ -388,9 +531,26 @@ final class AtsImporter {
 			'jobs'       => array_values( $ctx['jobs'] ),
 			'stages'     => $stages,
 			'error'      => $ctx['error'],
+			'inputs'     => $inputs,
 			'checked_at' => time(),
 		);
-		$state['phase']  = 'checked';
+		if ( null !== $index ) {
+			$state['check']['cv']        = $ctx['cv'];
+			$state['check']['cv_shared'] = array_slice( $shared, 0, self::MAX_SHARED_CVS );
+			// Who each entry is for. The import attaches an entry only to that
+			// person: a row the check skipped (a duplicate application then)
+			// can become an application by the time the import runs (the old
+			// application deleted, its job trashed), and must not take a file
+			// the check gave to someone else.
+			$owner = array();
+			foreach ( $ctx['claim_who'] as $entry => $who ) {
+				if ( ! isset( $ctx['claim_many'][ $entry ] ) ) {
+					$owner[ (int) $entry ] = self::cv_owner_key( (string) $who, (int) $ctx['claim_line'][ $entry ] );
+				}
+			}
+			$state['check']['cv_owner'] = $owner;
+		}
+		$state['phase'] = 'checked';
 		unset( $state['cursor'], $state['totals'], $state['stage_map'] );
 
 		return $state;
@@ -493,8 +653,11 @@ final class AtsImporter {
 				$ctx['applies'][ $identity ] = true;
 			}
 			$this->count_person( $identity, $ctx );
-			if ( array() !== $warnings ) {
-				$report[] = array( $row['line'], __( 'Will be imported', 'vakanssi' ), self::messages( $warnings ), $name );
+			$cv = $this->count_cv( $data, $row['line'], $identity, $ctx );
+			if ( array() !== $warnings || ( '' !== $cv['label'] && 'found' !== $cv['kind'] ) ) {
+				$reason   = array() !== $warnings ? self::messages( $warnings ) : '';
+				$reason   = '' !== $cv['reason'] ? trim( $reason . ' ' . $cv['reason'] ) : $reason;
+				$report[] = array( $row['line'], __( 'Will be imported', 'vakanssi' ), $reason, $name, $cv['label'] );
 			}
 
 			if ( ! isset( $ctx['jobs'][ $fold ] ) ) {
@@ -536,7 +699,126 @@ final class AtsImporter {
 			}
 		}
 
-		AtsReport::append( $report_path, $report );
+		AtsReport::append( $report_path, $report, $ctx['index'] instanceof AtsCvIndex );
+	}
+
+	/**
+	 * Match one row that will become an application to the zip, count the
+	 * outcome and say it in words for the report.
+	 *
+	 * A file goes to one person. Rows of the same person (the same address
+	 * as the duplicate check reads it) may name one file: each of her
+	 * applications keeps it. A row of another person, or a row with no
+	 * address (who cannot be told from anyone), naming a file that is
+	 * already named makes it shared: every row naming it, those before and
+	 * those after, is counted as shared and gets no CV. The rows counted
+	 * earlier have their report line settled when the check ends
+	 * ({@see check()}).
+	 *
+	 * @param array<string, mixed> $data     Normalised row.
+	 * @param int                  $line     Line of the row in the CSV.
+	 * @param string               $identity The row's normalised address, '' when it has none.
+	 * @param array<string, mixed> $ctx      Running context (by reference).
+	 * @return array{kind: string, label: string, reason: string} Kind is `found`, `missing`, `ambiguous`, `shared`, `refused` or '' (no zip, or the row names no CV).
+	 */
+	private function count_cv( array $data, $line, $identity, array &$ctx ) {
+		$none = array(
+			'kind'   => '',
+			'label'  => '',
+			'reason' => '',
+		);
+		if ( ! $ctx['index'] instanceof AtsCvIndex ) {
+			return $none;
+		}
+		$match = $ctx['index']->match( $data );
+		$kind  = (string) $match['status'];
+		if ( AtsCvIndex::MATCHED === $kind ) {
+			$entry = (int) $match['index'];
+			if ( ! isset( $ctx['claim_line'][ $entry ] ) ) {
+				$ctx['claim_who'][ $entry ]  = (string) $identity;
+				$ctx['claim_line'][ $entry ] = (int) $line;
+				++$ctx['cv']['matched'];
+				return array(
+					'kind'   => 'found',
+					'label'  => __( 'Found', 'vakanssi' ),
+					'reason' => '',
+				);
+			}
+			if ( ! isset( $ctx['claim_many'][ $entry ] ) && '' !== $identity && $identity === $ctx['claim_who'][ $entry ] ) {
+				// Another application of the same person.
+				$ctx['claim_more'][ $entry ][] = (int) $line;
+				++$ctx['cv']['matched'];
+				return array(
+					'kind'   => 'found',
+					'label'  => __( 'Found', 'vakanssi' ),
+					'reason' => '',
+				);
+			}
+			if ( ! isset( $ctx['claim_many'][ $entry ] ) ) {
+				// The entry has more than one claimant now: the rows that
+				// were counted as found lose it.
+				$ctx['claim_many'][ $entry ] = true;
+				$earlier                     = 1 + ( isset( $ctx['claim_more'][ $entry ] ) ? count( $ctx['claim_more'][ $entry ] ) : 0 );
+				$ctx['cv']['matched']       -= $earlier;
+				$ctx['cv']['shared']        += $earlier;
+			}
+			$ctx['claim_more'][ $entry ][] = (int) $line;
+			$kind                          = 'shared';
+			$word                          = __( 'Two rows name this file', 'vakanssi' );
+			++$ctx['cv']['shared'];
+		} else {
+			switch ( $kind ) {
+				case AtsCvIndex::MISSING:
+					++$ctx['cv']['missing'];
+					$word = __( 'Not in the zip', 'vakanssi' );
+					break;
+				case AtsCvIndex::AMBIGUOUS:
+					++$ctx['cv']['ambiguous'];
+					$word = __( 'Two files match', 'vakanssi' );
+					break;
+				case AtsCvIndex::REFUSED:
+					++$ctx['cv']['refused'];
+					$word = 'type' === $match['why'] ? __( 'Type not accepted', 'vakanssi' ) : __( 'Empty or too big', 'vakanssi' );
+					break;
+				default:
+					return $none;
+			}
+		}
+
+		return array(
+			'kind'   => $kind,
+			'label'  => $word,
+			'reason' => __( 'The CV will not be attached.', 'vakanssi' ),
+		);
+	}
+
+	/**
+	 * The candidate names of some CSV lines, read from the file again (the
+	 * check keeps only line numbers of rows that name a CV, so 100,000 of
+	 * them stay cheap).
+	 *
+	 * @param string               $path  The CSV.
+	 * @param array<string, mixed> $state State (its map and cursor start).
+	 * @param int[]                $lines Line numbers.
+	 * @return array<int, string> Line => display name.
+	 */
+	private function names_at( $path, array $state, array $lines ) {
+		$want   = array_fill_keys( array_map( 'intval', $lines ), true );
+		$names  = array();
+		$utc    = new \DateTimeZone( 'UTC' );
+		$header = (array) $state['headers'];
+		$reader = new AtsReader( $path, (string) $state['delimiter'], (int) $state['data_offset'], (int) $state['data_line'], count( $header ) );
+		// phpcs:ignore Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- streamed read.
+		while ( array() !== $want && null !== ( $row = $reader->next() ) ) {
+			if ( isset( $want[ $row['line'] ] ) ) {
+				$n                     = AtsColumnMap::normalise( $row['cells'], (array) $state['map'], $header, (string) $state['preset'], $utc );
+				$names[ $row['line'] ] = self::display_name( $n['data'] );
+				unset( $want[ $row['line'] ] );
+			}
+		}
+		$reader->close();
+
+		return $names;
 	}
 
 	/**
@@ -709,7 +991,15 @@ final class AtsImporter {
 	 * @return void
 	 */
 	public function release_held() {
+		if ( '' !== $this->cv_temp ) {
+			// A fatal error or timeout while a CV was being read from the zip.
+			$this->store->delete( $this->cv_temp );
+			$this->cv_temp = '';
+		}
 		if ( null !== $this->batch_tx && $this->batch_tx->is_active() ) {
+			// The server rolls the batch back; the CV files it copied are not
+			// in the database and would stay in storage with no application.
+			$this->discard_copied();
 			return;
 		}
 		remove_filter( 'wp_php_error_args', array( $this, 'release_on_fatal_error' ) );
@@ -757,6 +1047,23 @@ final class AtsImporter {
 				'error' => (string) $state['check']['error'],
 			);
 		}
+		// An import with CVs never runs without them: the zip must still be
+		// there, and be the one that was checked ({@see zip_problem()}).
+		$problem = self::zip_problem( $state );
+		if ( '' !== $problem ) {
+			return array(
+				'state' => $state,
+				'error' => $problem,
+			);
+		}
+		if ( 'checked' === $phase && self::check_is_stale( (array) $state['check'], $state ) ) {
+			// A setting the check read changed since: its counts and report
+			// no longer say what this import would do.
+			return array(
+				'state' => $state,
+				'error' => 'check_stale',
+			);
+		}
 		if ( 'checked' === $phase && null !== $prepare ) {
 			// The check screen's choices, applied to the fresh state. A
 			// request whose choices cannot apply (no retention choice
@@ -792,19 +1099,126 @@ final class AtsImporter {
 			$state['report_fresh'] = false;
 		}
 
-		$deadline = microtime( true ) + max( 1, (int) $budget );
-		do {
-			$result = $this->run_batch( $state, (int) $user_id );
-			if ( '' !== $result['error'] ) {
-				return $result;
-			}
-			$state = $result['state'];
-		} while ( 'done' !== $state['phase'] && microtime( true ) < $deadline );
+		$opened = $this->open_cvs( $state );
+		if ( '' !== $opened ) {
+			return array(
+				'state' => $state,
+				'error' => $opened,
+			);
+		}
+
+		try {
+			$deadline = microtime( true ) + max( 1, (int) $budget );
+			do {
+				// Before every batch: the zip can be deleted between two of them
+				// (the clean-up, a privacy erasure in an earlier request).
+				$problem = null === $this->cv_index ? '' : self::zip_problem( $state );
+				if ( '' !== $problem ) {
+					return array(
+						'state' => $state,
+						'error' => $problem,
+					);
+				}
+				$result = $this->run_batch( $state, (int) $user_id );
+				if ( '' !== $result['error'] ) {
+					return $result;
+				}
+				$state = $result['state'];
+			} while ( 'done' !== $state['phase'] && microtime( true ) < $deadline );
+		} finally {
+			$this->close_cvs();
+		}
 
 		return array(
 			'state' => $state,
 			'error' => '',
 		);
+	}
+
+	/**
+	 * What stops an import that takes CVs from running, as an error code, or
+	 * '' when nothing does: a privacy erasure deleted the zip, the file is
+	 * gone, or it is not the zip the check read. An import with CVs is never
+	 * run silently without them.
+	 *
+	 * @param array<string, mixed> $state State.
+	 * @return string
+	 */
+	public static function zip_problem( array $state ) {
+		if ( ! isset( $state['check']['cv'] ) ) {
+			return '';
+		}
+		if ( AtsZip::erased( $state ) ) {
+			return 'zip_erased';
+		}
+		$now = AtsZip::identity( $state );
+		if ( '' === $now || 'gone' === $now ) {
+			return 'zip_missing';
+		}
+		$was = isset( $state['check']['inputs']['zip'] ) ? (string) $state['check']['inputs']['zip'] : '';
+
+		// A zip replaced before the import started is the stale check's to
+		// say ({@see check_is_stale()}); one replaced during it is not.
+		return $now === $was || empty( $state['cursor'] ) ? '' : 'zip_different';
+	}
+
+	/**
+	 * Open the zip's index for an import with CVs, with the entries several
+	 * rows name marked. Refused while storage is measured exposed
+	 * (decision #17); a CSV-only import is never held back by it.
+	 *
+	 * @param array<string, mixed> $state State.
+	 * @return string An error code, '' when the import may go on (with or without an index).
+	 */
+	private function open_cvs( array $state ) {
+		$this->cv_index = null;
+		if ( ! isset( $state['check']['cv'] ) ) {
+			return '';
+		}
+		if ( ( new ProtectedStorage() )->is_http_exposed() ) {
+			return 'zip_storage_exposed';
+		}
+		$path = $this->store->path( (string) $state['zip']['file'] );
+		if ( false === $path ) {
+			return 'zip_missing';
+		}
+		$index = AtsCvIndex::open( $path, AtsColumnMap::PRESET_WORKABLE === (string) $state['preset'] ? AtsCvIndex::PRESET_WORKABLE : AtsCvIndex::PRESET_GENERIC );
+		if ( is_string( $index ) ) {
+			return 'zip_unreadable';
+		}
+		$index->contest( isset( $state['check']['cv_shared'] ) ? (array) $state['check']['cv_shared'] : array() );
+		$this->cv_index = $index;
+		$this->cv_owner = isset( $state['check']['cv_owner'] ) ? array_map( 'intval', (array) $state['check']['cv_owner'] ) : array();
+
+		return '';
+	}
+
+	/**
+	 * Close the zip's index.
+	 *
+	 * @return void
+	 */
+	private function close_cvs() {
+		if ( null !== $this->cv_index ) {
+			$this->cv_index->close();
+			$this->cv_index = null;
+		}
+	}
+
+	/**
+	 * Delete the CV files the batch being written copied into storage.
+	 *
+	 * @return void
+	 */
+	private function discard_copied() {
+		if ( array() === $this->batch_copied ) {
+			return;
+		}
+		$storage = new ProtectedStorage();
+		foreach ( $this->batch_copied as $stored ) {
+			$storage->delete_stored( $stored );
+		}
+		$this->batch_copied = array();
 	}
 
 	/**
@@ -898,12 +1312,13 @@ final class AtsImporter {
 	 * @throws \RuntimeException Internally only, to roll the transaction back; it is caught here.
 	 */
 	private function commit_rows( array $rows, array $state, $user_id, $not_saved = null ) {
-		$shards  = array();
-		$dirty   = array();
-		$report  = array();
-		$viewed  = array();
-		$failing = 'row';
-		$tx      = new Transaction( 'ats_import_batch' );
+		$shards             = array();
+		$dirty              = array();
+		$report             = array();
+		$viewed             = array();
+		$failing            = 'row';
+		$tx                 = new Transaction( 'ats_import_batch' );
+		$this->batch_copied = array();
 		// Read by release_held() after a fatal error.
 		$this->batch_tx = $tx;
 
@@ -947,6 +1362,8 @@ final class AtsImporter {
 		} catch ( \Throwable $e ) {
 			$reason = self::failure_reason( $e );
 			$tx->rollback();
+			// The rows are gone; so are the CV files they were given.
+			$this->discard_copied();
 			// The rollback reverts the rows; the option and post caches do
 			// not know, so the next read must go to the database.
 			foreach ( array_merge( array_keys( $dirty ), array( AtsState::OPTION_PREFIX . (int) $user_id ) ) as $option ) {
@@ -962,15 +1379,16 @@ final class AtsImporter {
 			);
 		}
 
-		$report_path = $this->store->path( isset( $state['report'] ) ? $state['report'] : '' );
+		$this->batch_copied = array();
+		$report_path        = $this->store->path( isset( $state['report'] ) ? $state['report'] : '' );
 		if ( false !== $report_path ) {
 			if ( $fresh ) {
 				// The first rows of this import committed: the check's report
 				// gives way to the import's, and an earlier import's log goes.
-				AtsReport::start( $report_path );
+				AtsReport::start( $report_path, isset( $state['check']['cv'] ) );
 				delete_option( 'vakanssi_import_log_' . self::KEY );
 			}
-			AtsReport::append( $report_path, $report );
+			AtsReport::append( $report_path, $report, isset( $state['check']['cv'] ) );
 		}
 
 		return array(
@@ -1203,14 +1621,182 @@ final class AtsImporter {
 			throw new \RuntimeException( 'details' );
 		}
 		$this->add_tags( $person['id'], $data['tags'] );
+		$cv = $this->attach_cv( $data, $application_id, (int) $application['candidate_id'], (int) $row['line'] );
 
 		$shards[ $shard ][ $key ] = $application_id;
 		$dirty[ $shard ]          = true;
 		++$totals['applications'];
 		$totals['candidates_created'] += $person['created'] ? 1 : 0;
-		if ( array() !== $warnings ) {
-			$report[] = array( $row['line'], $done, self::messages( $warnings ), $name );
+		if ( 'attached' === $cv['kind'] ) {
+			$totals['cvs_attached'] = ( isset( $totals['cvs_attached'] ) ? (int) $totals['cvs_attached'] : 0 ) + 1;
+		} elseif ( '' !== $cv['kind'] ) {
+			$totals['cvs_not_attached'] = ( isset( $totals['cvs_not_attached'] ) ? (int) $totals['cvs_not_attached'] : 0 ) + 1;
 		}
+		if ( array() !== $warnings || ( '' !== $cv['kind'] && 'attached' !== $cv['kind'] ) ) {
+			$reason   = array() !== $warnings ? self::messages( $warnings ) : '';
+			$reason   = '' !== $cv['reason'] ? trim( $reason . ' ' . $cv['reason'] ) : $reason;
+			$report[] = array( $row['line'], $done, $reason, $name, $cv['label'] );
+		}
+	}
+
+	/**
+	 * Who a zip entry is for, as {@see check()} stores it and {@see attach_cv()}
+	 * compares it: the person's normalised address, or for a row with no
+	 * usable address (imported all the same, who cannot be told from anyone)
+	 * its line in the CSV. A crc32, so 100,000 claims stay small in the state.
+	 *
+	 * @param string $identity Normalised address, '' for none.
+	 * @param int    $line     Line of the row in the CSV.
+	 * @return int
+	 */
+	private static function cv_owner_key( $identity, $line ) {
+		return crc32( '' !== $identity ? $identity : 'line:' . (int) $line );
+	}
+
+	/**
+	 * Give the application just inserted its CV from the zip, when the row
+	 * names one that the check found. Each application gets its own copy of
+	 * the file, so one person's two applications that name the same file both
+	 * keep it. A CV that cannot be attached leaves the application as it is
+	 * and is said in the report.
+	 *
+	 * @param array<string, mixed> $data           Normalised row.
+	 * @param int                  $application_id Application just inserted.
+	 * @param int                  $candidate_id   Its candidate.
+	 * @param int                  $line           Line of the row in the CSV.
+	 * @return array{kind: string, label: string, reason: string} Kind is '' (no CV involved), `attached`, or why not.
+	 */
+	private function attach_cv( array $data, $application_id, $candidate_id, $line ) {
+		$none = array(
+			'kind'   => '',
+			'label'  => '',
+			'reason' => '',
+		);
+		if ( null === $this->cv_index ) {
+			return $none;
+		}
+		$match = $this->cv_index->match( $data );
+		$kind  = (string) $match['status'];
+		$not   = __( 'The CV will not be attached.', 'vakanssi' );
+		switch ( $kind ) {
+			case AtsCvIndex::NONE:
+				return $none;
+			case AtsCvIndex::MISSING:
+				return array(
+					'kind'   => $kind,
+					'label'  => __( 'Not in the zip', 'vakanssi' ),
+					'reason' => $not,
+				);
+			case AtsCvIndex::AMBIGUOUS:
+				return array(
+					'kind'   => $kind,
+					'label'  => 'rows' === $match['why'] ? __( 'Two rows name this file', 'vakanssi' ) : __( 'Two files match', 'vakanssi' ),
+					'reason' => $not,
+				);
+			case AtsCvIndex::REFUSED:
+				return array(
+					'kind'   => $kind,
+					'label'  => 'type' === $match['why'] ? __( 'Type not accepted', 'vakanssi' ) : __( 'Empty or too big', 'vakanssi' ),
+					'reason' => $not,
+				);
+		}
+
+		// Only the person the check found the file for gets it.
+		$who = self::cv_owner_key( EmailIdentity::normalize( isset( $data['email'] ) ? (string) $data['email'] : '' ), $line );
+		if ( ! isset( $this->cv_owner[ (int) $match['index'] ] ) || $who !== $this->cv_owner[ (int) $match['index'] ] ) {
+			return array(
+				'kind'   => AtsCvIndex::AMBIGUOUS,
+				'label'  => __( 'Two rows name this file', 'vakanssi' ),
+				'reason' => $not,
+			);
+		}
+
+		$failed = $this->copy_cv( (int) $match['index'], (int) $application_id, (int) $candidate_id );
+		if ( '' === $failed ) {
+			return array(
+				'kind'   => 'attached',
+				'label'  => __( 'Attached', 'vakanssi' ),
+				'reason' => '',
+			);
+		}
+		$reasons = array(
+			'size'    => __( 'The file is over the size limit.', 'vakanssi' ),
+			'ratio'   => __( 'The file is compressed more than 100 to 1, so it was not read.', 'vakanssi' ),
+			'content' => __( 'The file is not a PDF or Word document, whatever its name says.', 'vakanssi' ),
+			'read'    => __( 'The file could not be read from the zip.', 'vakanssi' ),
+			'storage' => __( 'The file could not be saved in the private storage folder.', 'vakanssi' ),
+		);
+
+		return array(
+			'kind'   => 'failed',
+			'label'  => __( 'Could not attach', 'vakanssi' ),
+			'reason' => ( isset( $reasons[ $failed ] ) ? $reasons[ $failed ] : $reasons['storage'] ) . ' ' . $not,
+		);
+	}
+
+	/**
+	 * Take one zip entry into protected storage and record it as the
+	 * application's CV. The entry is streamed into a short-lived file in
+	 * storage (counting its bytes, see {@see AtsCvIndex::extract()}), checked
+	 * and stored by {@see AbstractSource::copy_verified_into_storage()}, and
+	 * the short-lived file is always deleted. The stored copy is remembered
+	 * in {@see $batch_copied} so a batch that rolls back deletes it.
+	 *
+	 * @param int $entry          Entry index.
+	 * @param int $application_id Application.
+	 * @param int $candidate_id   Candidate.
+	 * @return string '' when attached, else `size`, `ratio`, `content`, `read` or `storage`.
+	 */
+	private function copy_cv( $entry, $application_id, $candidate_id ) {
+		$display = $this->cv_index->entry_basename( $entry );
+		$ext     = (string) preg_replace( '/[^a-z0-9]/', '', strtolower( pathinfo( $display, PATHINFO_EXTENSION ) ) );
+		$temp    = AtsStore::PREFIX . bin2hex( random_bytes( 16 ) ) . '-cv.' . substr( '' !== $ext ? $ext : 'bin', 0, 10 );
+		$path    = $this->store->new_path( $temp );
+		if ( false === $path ) {
+			return 'storage';
+		}
+		$storage       = new ProtectedStorage();
+		$this->cv_temp = $temp;
+		try {
+			$failed = $this->cv_index->extract( $entry, $path );
+			if ( '' !== $failed ) {
+				return $failed;
+			}
+			$reason = '';
+			$stored = AbstractSource::copy_verified_into_storage( $storage, $path, $reason );
+		} finally {
+			$this->store->delete( $temp );
+			$this->cv_temp = '';
+		}
+		if ( null === $stored ) {
+			return 'content' === $reason ? 'content' : 'storage';
+		}
+		$this->batch_copied[] = (string) $stored['path'];
+
+		// The name the CV had in the zip, with the extension its bytes proved.
+		$shown = ProtectedStorage::safe_filename( $display );
+		$real  = (string) pathinfo( (string) $stored['path'], PATHINFO_EXTENSION );
+		if ( '' !== $shown && '' !== $real ) {
+			$stored['filename'] = strtolower( (string) pathinfo( $shown, PATHINFO_EXTENSION ) ) === $real ? $shown : pathinfo( $shown, PATHINFO_FILENAME ) . '.' . $real;
+		}
+		$file_id = ( new FileRepository() )->insert(
+			array(
+				'application_id' => $application_id,
+				'candidate_id'   => $candidate_id,
+				'path'           => $stored['path'],
+				'filename'       => $stored['filename'],
+				'mime'           => $stored['mime'],
+				'size'           => $stored['size'],
+				'hash'           => $stored['hash'],
+			)
+		);
+		if ( ! $file_id ) {
+			$storage->delete_stored( $stored['path'] );
+			$this->batch_copied = array_values( array_diff( $this->batch_copied, array( (string) $stored['path'] ) ) );
+			return 'storage';
+		}
+
+		return '';
 	}
 
 	/**
@@ -1434,9 +2020,10 @@ final class AtsImporter {
 		$messages = array(
 			'already_imported' => __( 'Already imported from this file or an earlier one.', 'vakanssi' ),
 			'duplicate'        => __( 'This person already has an application to this job.', 'vakanssi' ),
-			// The reason is not stored: the check screen words it live, because
-			// the module can be switched on between the check and the import.
-			'no_job'           => __( 'No job: kept out.', 'vakanssi' ),
+			// Safe to store: a check made under other settings is refused
+			// ({@see check_is_stale()}), so the reason cannot go out of date.
+			/* translators: %s: why a row with no job is skipped. */
+			'no_job'           => sprintf( __( 'No job: kept out, %s.', 'vakanssi' ), self::jobless_skip_reason() ),
 			'candidate_only'   => __( 'No job: added as a candidate without an application.', 'vakanssi' ),
 		);
 

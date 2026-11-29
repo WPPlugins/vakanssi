@@ -250,6 +250,14 @@ final class SiteHealth {
 	 * @return array
 	 */
 	private function result( $test, $label, $status, $description, $actions = '' ) {
+		// A description that already carries its own paragraphs is not wrapped
+		// again: a <p> inside a <p> is invalid and the browser closes the outer
+		// one early, leaving an empty paragraph before the text.
+		$description = wp_kses_post( $description );
+		if ( 0 !== strpos( $description, '<p>' ) ) {
+			$description = '<p>' . $description . '</p>';
+		}
+
 		return array(
 			'label'       => $label,
 			'status'      => $status,
@@ -257,7 +265,7 @@ final class SiteHealth {
 				'label' => __( 'Vakanssi', 'vakanssi' ),
 				'color' => 'blue',
 			),
-			'description' => '<p>' . wp_kses_post( $description ) . '</p>',
+			'description' => $description,
 			'actions'     => $actions . '<p><a href="' . esc_url( vakanssi_docs_url( 'security/server-compatibility' ) ) . '" target="_blank" rel="noopener">' . esc_html__( 'Server compatibility guide', 'vakanssi' ) . '</a></p>',
 			'test'        => $test,
 		);
@@ -1102,11 +1110,86 @@ final class SiteHealth {
 			'vakanssi_careers',
 			__( 'Your job pages are not rendering the way they should', 'vakanssi' ),
 			'recommended',
-			'<p>' . esc_html( $detail ) . '</p><p>' . (
-				CompatibilityProbe::layout_setting_can_help()
-					? esc_html__( 'This is usually a theme or page-builder conflict. Try switching the job page layout to your theme\'s own template under Hiring, then Settings, then Jobs & Careers.', 'vakanssi' )
-					: esc_html__( 'This is usually a theme or page-builder conflict. The job page layout setting does not apply to your site, so changing it will not help. Check the theme or page builder.', 'vakanssi' )
-			) . '</p>'
+			'<p>' . esc_html( $detail ) . '</p><p>' . $this->layout_advice( $probe ) . '</p>'
 		);
+	}
+
+	/**
+	 * The closing sentence of the careers verdict, true for the page at fault.
+	 *
+	 * The job page layout setting changes the single job page only. A fault on
+	 * the open-positions page alone is the theme's or page builder's to fix, and
+	 * it must not be told the setting is irrelevant to the whole site when it is
+	 * only irrelevant to that page. A verdict stored before `job_page_hit`
+	 * existed is treated as a job page fault, as it was then.
+	 *
+	 * @param array<string, mixed> $probe Verdict from CompatibilityProbe::careers_probe().
+	 * @return string Escaped text.
+	 */
+	private function layout_advice( array $probe ) {
+		// A verdict stored before `job_page_hit` existed counts as a job page fault.
+		$archive_only = array_key_exists( 'job_page_hit', $probe ) && empty( $probe['job_page_hit'] );
+
+		if ( $archive_only ) {
+			// The probe detail has already named the fault, so this adds only what
+			// the setting does not do and who draws the page.
+			return $this->archive_advice( $probe );
+		}
+
+		$both = ! empty( $probe['archive_hit'] );
+
+		if ( ! CompatibilityProbe::layout_setting_can_help() ) {
+			$advice = esc_html__( 'This is usually a theme or page-builder conflict. The job page layout setting does not apply to your site, so changing it will not help. Check the theme or page builder.', 'vakanssi' );
+
+			// Both pages at fault: the setting is already ruled out for the
+			// whole site, so only who draws the open-positions page is left.
+			if ( $both ) {
+				$advice .= ' ' . ( $this->archive_by_plugin( $probe )
+					? esc_html__( 'Vakanssi\'s own template draws the open-positions page here, so for that page look for another plugin adding output to it.', 'vakanssi' )
+					: esc_html__( 'Your theme or page builder draws the open-positions page, so check its template for it.', 'vakanssi' ) );
+			}
+
+			return $advice;
+		}
+
+		$advice = esc_html__( 'This is usually a theme or page-builder conflict. Try switching the job page layout to your theme\'s own template under Hiring, then Settings, then Jobs & Careers.', 'vakanssi' );
+
+		// Both pages at fault: the advice above is for the job page, so the
+		// open-positions page still needs its own.
+		if ( $both ) {
+			$advice .= ' ' . $this->archive_advice( $probe );
+		}
+
+		return $advice;
+	}
+
+	/**
+	 * Whether the plugin's own template drew the open-positions page.
+	 *
+	 * Read from the verdict (`archive_by_plugin`, measured on the fetched
+	 * page); a verdict without that key asks the theme files instead.
+	 *
+	 * @param array<string, mixed> $probe Verdict from CompatibilityProbe::careers_probe().
+	 * @return bool
+	 */
+	private function archive_by_plugin( array $probe ) {
+		return array_key_exists( 'archive_by_plugin', $probe )
+			? ! empty( $probe['archive_by_plugin'] )
+			: CompatibilityProbe::archive_drawn_by_plugin();
+	}
+
+	/**
+	 * What the layout setting does not do for the open-positions page, and who draws it.
+	 *
+	 * Who draws it is read from the fetched page (`archive_by_plugin`); a
+	 * verdict stored before that key existed asks the theme files instead.
+	 *
+	 * @param array<string, mixed> $probe Verdict from CompatibilityProbe::careers_probe().
+	 * @return string Escaped text.
+	 */
+	private function archive_advice( array $probe ) {
+		return $this->archive_by_plugin( $probe )
+			? esc_html__( 'The job page layout setting does not control the open-positions page, so changing it will not help. Vakanssi\'s own template draws that page here, so look for another plugin adding output to it.', 'vakanssi' )
+			: esc_html__( 'The job page layout setting does not control the open-positions page, so changing it will not help. Your theme or page builder draws that page, so check its template for it.', 'vakanssi' );
 	}
 }

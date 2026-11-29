@@ -980,7 +980,7 @@ abstract class AbstractSource implements SourceInterface {
 		// wp_filesize() answers 0 for a file that is not there (it checks
 		// file_exists() first), which is rejected below.
 		$size = (int) wp_filesize( $file );
-		$max  = (int) apply_filters( 'vakanssi/storage/max_upload_size', wp_max_upload_size() );
+		$max  = self::max_cv_bytes();
 		if ( $size <= 0 || ( $max > 0 && $size > $max ) ) {
 			return null;
 		}
@@ -1047,6 +1047,15 @@ abstract class AbstractSource implements SourceInterface {
 			'ext'      => $ext,
 			'mime'     => '' !== $mime ? $mime : 'application/octet-stream',
 		);
+	}
+
+	/**
+	 * The largest CV file an import copies, in bytes (0 = no limit).
+	 *
+	 * @return int
+	 */
+	public static function max_cv_bytes() {
+		return (int) apply_filters( 'vakanssi/storage/max_upload_size', wp_max_upload_size() );
 	}
 
 	/**

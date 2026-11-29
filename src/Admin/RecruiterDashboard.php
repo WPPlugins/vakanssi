@@ -216,8 +216,16 @@ final class RecruiterDashboard {
 
 		// @todo Per-job pipelines: reads the global template pipeline (job_id = 0).
 		$offer_stage = $this->stages->offer_stage_id( 0 );
-		$offers      = $offer_stage > 0 ? $this->stats->active_in_stage( $offer_stage ) : 0;
+		$split       = $offer_stage > 0 ? $this->stats->stage_split( $offer_stage ) : array(
+			'counted'  => 0,
+			'left_out' => 0,
+		);
+		$offers      = $split['counted'];
 		$offer_age   = $offer_stage > 0 ? $this->stats->oldest_in_stage( $offer_stage ) : null;
+		// The list behind "Review offers" shows every application in the stage,
+		// anonymised and no-longer-active ones too (they must stay findable), so say how
+		// many of those the count leaves out.
+		$offer_extra = $split['left_out'];
 		$this->queue_tile(
 			array(
 				'label'  => __( 'Offers out', 'vakanssi' ),
@@ -226,6 +234,13 @@ final class RecruiterDashboard {
 				'action' => __( 'Review offers', 'vakanssi' ),
 				'href'   => $this->list_url( 0, $offer_stage ),
 				'tone'   => $this->age_tone( $offer_age, $offers ),
+				'note'   => $offer_extra > 0
+					? sprintf(
+						/* translators: %d: number of applications in the stage that the count leaves out. */
+						__( 'The list also shows %d more that are anonymised or no longer active', 'vakanssi' ),
+						$offer_extra
+					)
+					: '',
 			)
 		);
 
@@ -425,6 +440,9 @@ final class RecruiterDashboard {
 			esc_html( number_format_i18n( (int) $args['value'] ) ),
 			esc_html( (string) $args['sub'] )
 		);
+		if ( ! empty( $args['note'] ) ) {
+			$stats .= '<span class="vakanssi-queue__sub vakanssi-queue__note">' . esc_html( (string) $args['note'] ) . '</span>';
+		}
 
 		if ( '' === $href ) {
 			printf(

@@ -18,11 +18,14 @@ if ( ! defined( 'ABSPATH' ) ) {
  * The uploaded candidates CSV is personal data, so it is kept only in
  * protected storage (the folder CVs live in: deny rules, 0700, random names,
  * 0600 files), named `ats-import-<32 hex>.csv`, with its report beside it as
- * `ats-import-<32 hex>-report.csv`. The fixed prefix is what lets the daily
- * clean-up and uninstall find a file whose state option is already gone; CV
- * names are bare hex, so the two can never be confused.
+ * `ats-import-<32 hex>-report.csv` and the zip of CV files, whole or still
+ * arriving in chunks, as `ats-import-<32 hex>.zip` ({@see AtsZip}). The
+ * fixed prefix is what lets the daily clean-up and uninstall find a file
+ * whose state option is already gone; CV names are bare hex, so the two can
+ * never be confused.
  *
- * Files leave storage on "Delete the uploaded files" or "Cancel import", by
+ * Files (the CV zip and an unfinished zip upload too) leave storage on
+ * "Delete the uploaded files" or "Cancel import", by
  * the daily clean-up after 7 days untouched ({@see purge_stale()}), on
  * plugin deactivation and on uninstall ({@see purge_all()}, with or without
  * the data purge opt-in), and through the personal-data eraser when one
@@ -43,9 +46,16 @@ final class AtsStore {
 	const PREFIX = 'ats-import-';
 
 	/**
-	 * A stored name this import wrote.
+	 * A stored name this import wrote. `-cv.<ext>` is the short-lived copy
+	 * of one CV taken out of the zip ({@see AtsImporter}) before it is
+	 * checked and stored under its own random name.
 	 */
-	const NAME_PATTERN = '/^ats-import-[0-9a-f]{32}(?:-report)?\.csv$/';
+	const NAME_PATTERN = '/^ats-import-[0-9a-f]{32}(?:-report\.csv|\.csv|\.zip|-cv\.[a-z0-9]{1,10})$/';
+
+	/**
+	 * A stored zip name.
+	 */
+	const ZIP_PATTERN = '/^ats-import-[0-9a-f]{32}\.zip$/';
 
 	/**
 	 * Default largest upload, in bytes.
@@ -134,6 +144,25 @@ final class AtsStore {
 	 */
 	public static function new_name( $report = false ) {
 		return self::PREFIX . bin2hex( random_bytes( 16 ) ) . ( $report ? '-report' : '' ) . '.csv';
+	}
+
+	/**
+	 * A new random name for a CV zip upload.
+	 *
+	 * @return string
+	 */
+	public static function new_zip_name() {
+		return self::PREFIX . bin2hex( random_bytes( 16 ) ) . '.zip';
+	}
+
+	/**
+	 * Whether a name is one of this import's CV zips.
+	 *
+	 * @param mixed $name Name.
+	 * @return bool
+	 */
+	public static function is_zip( $name ) {
+		return is_string( $name ) && 1 === preg_match( self::ZIP_PATTERN, $name );
 	}
 
 	/**
@@ -502,10 +531,8 @@ final class AtsStore {
 					AtsState::unlock( $user_id );
 				}
 			}
-			foreach ( array( 'file', 'report' ) as $key ) {
-				if ( isset( $state[ $key ] ) && self::is_ours( $state[ $key ] ) ) {
-					$keep[ (string) $state[ $key ] ] = true;
-				}
+			foreach ( AtsState::named_files( $state ) as $name ) {
+				$keep[ $name ] = true;
 			}
 		}
 
@@ -549,6 +576,13 @@ final class AtsStore {
 	 * import state that names it, so the import cannot continue with it.
 	 * One pass; the files are read in 1 MB chunks.
 	 *
+	 * A CV zip cannot be searched for an address cheaply (its CVs are
+	 * compressed PDFs and Word files), so every pending zip, whole or still
+	 * uploading, is deleted on every erasure, whoever it is for: losing an
+	 * upload the admin can send again is the cost of never keeping a CV the
+	 * request asked to erase. The rest of that import (its CSV, whose rows
+	 * do not hold the address) stays; a state that held only the zip goes.
+	 *
 	 * Each user's files go under that user's lock ({@see AtsState::lock()}),
 	 * so no step of that import reads rows from them, or saves a state that
 	 * names them, after they are erased. While a step runs (a batch, a check,
@@ -565,6 +599,7 @@ final class AtsStore {
 		$needle   = strtolower( trim( (string) $email ) );
 		$removed  = false;
 		$retained = false;
+		$zips     = false;
 		$store    = new self();
 
 		if ( '' !== $needle ) {
@@ -573,6 +608,7 @@ final class AtsStore {
 				if ( ! AtsState::lock( $user_id ) ) {
 					// A step of this import is running; its files are only read here.
 					$retained = $store->state_holds( $state, $needle ) || $retained;
+					$retained = self::holds_zip( $state ) || $retained;
 					continue;
 				}
 				try {
@@ -581,6 +617,8 @@ final class AtsStore {
 						$store->delete_state_files( $state );
 						AtsState::delete( $user_id );
 						$removed = true;
+					} elseif ( $store->drop_zips( $user_id, $state ) ) {
+						$zips = true;
 					}
 				} finally {
 					AtsState::unlock( $user_id );
@@ -589,22 +627,72 @@ final class AtsStore {
 			$unnamed  = $store->erase_unnamed( $needle );
 			$removed  = $unnamed['removed'] || $removed;
 			$retained = $unnamed['retained'] || $retained;
+			$zips     = $unnamed['zips'] || $zips;
 		}
 
 		$messages = array();
 		if ( $removed ) {
 			$messages[] = esc_html__( 'A pending import file that held this address was removed, with the unfinished import that used it.', 'vakanssi' );
 		}
+		if ( $zips ) {
+			$messages[] = esc_html__( 'Pending zips of CV files from a candidate import were removed: their contents cannot be searched for an address.', 'vakanssi' );
+		}
 		if ( $retained ) {
 			$messages[] = esc_html__( 'A pending candidate import is running for an administrator; erase again after it finishes.', 'vakanssi' );
 		}
 
 		return array(
-			'items_removed'  => $removed,
+			'items_removed'  => $removed || $zips,
 			'items_retained' => $retained,
 			'messages'       => $messages,
 			'done'           => true,
 		);
+	}
+
+	/**
+	 * Delete a state's CV zip and unfinished zip upload, keeping the rest of
+	 * the state; a state that held nothing else goes. The caller holds the
+	 * user's lock.
+	 *
+	 * @param int                  $user_id User.
+	 * @param array<string, mixed> $state   State, read under the lock.
+	 * @return bool Whether there was a zip to delete.
+	 */
+	private function drop_zips( $user_id, array $state ) {
+		if ( ! self::holds_zip( $state ) ) {
+			return false;
+		}
+		foreach ( array( 'zip', 'zip_part' ) as $key ) {
+			if ( isset( $state[ $key ]['file'] ) ) {
+				$this->delete( $state[ $key ]['file'] );
+			}
+			unset( $state[ $key ] );
+		}
+		if ( ! isset( $state['phase'] ) ) {
+			AtsState::delete( $user_id );
+		} else {
+			// The CSV import goes on, and says so when it finds no CV files
+			// where it was told to expect them (never a silent import without
+			// them): {@see AtsZip::erased()}.
+			$state['zip'] = array(
+				'file' => '',
+				'gone' => AtsZip::GONE_ERASED,
+			);
+			AtsState::save( $user_id, $state );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Whether a state names a CV zip file (finished or still uploading), not
+	 * just the note that one was erased.
+	 *
+	 * @param array<string, mixed> $state State.
+	 * @return bool
+	 */
+	public static function holds_zip( array $state ) {
+		return ! empty( $state['zip']['file'] ) || ! empty( $state['zip_part']['file'] );
 	}
 
 	/**
@@ -636,27 +724,34 @@ final class AtsStore {
 	 * otherwise every step that wrote a listed file has ended, and the names
 	 * read after that are final for those files.
 	 *
+	 * An unnamed zip goes whatever the address, as every pending zip does
+	 * ({@see erase()}).
+	 *
 	 * @param string $needle Lower-case address.
-	 * @return array{removed: bool, retained: bool}
+	 * @return array{removed: bool, retained: bool, zips: bool}
 	 */
 	private function erase_unnamed( $needle ) {
 		$files = $this->own_files();
 		$busy  = array() !== $files && AtsState::any_locked();
 		$named = array();
 		foreach ( $busy ? array() : AtsState::all( true ) as $state ) {
-			foreach ( array( 'file', 'report' ) as $key ) {
-				if ( isset( $state[ $key ] ) && self::is_ours( $state[ $key ] ) ) {
-					$named[ (string) $state[ $key ] ] = true;
-				}
+			foreach ( AtsState::named_files( $state ) as $name ) {
+				$named[ $name ] = true;
 			}
 		}
 
 		$out = array(
 			'removed'  => false,
 			'retained' => false,
+			'zips'     => false,
 		);
 		foreach ( $files as $entry => $path ) {
-			if ( isset( $named[ $entry ] ) || ! self::file_contains( $path, $needle ) ) {
+			$zip = self::is_zip( $entry );
+			// A short-lived CV copy (`-cv.<ext>`) that a dying request left
+			// behind is a whole CV, and its text is usually compressed, so the
+			// address cannot be looked for in it: it goes like a zip does.
+			$cv = 1 === preg_match( '/-cv\.[a-z0-9]+$/', (string) $entry );
+			if ( isset( $named[ $entry ] ) || ( ! $zip && ! $cv && ! self::file_contains( $path, $needle ) ) ) {
 				continue;
 			}
 			if ( $busy ) {
@@ -664,7 +759,7 @@ final class AtsStore {
 				continue;
 			}
 			$this->delete( $entry );
-			$out['removed'] = true;
+			$out[ $zip ? 'zips' : 'removed' ] = true;
 		}
 
 		return $out;
@@ -745,10 +840,8 @@ final class AtsStore {
 	 * @return void
 	 */
 	public function delete_state_files( array $state ) {
-		foreach ( array( 'file', 'report' ) as $key ) {
-			if ( isset( $state[ $key ] ) ) {
-				$this->delete( $state[ $key ] );
-			}
+		foreach ( AtsState::named_files( $state ) as $name ) {
+			$this->delete( $name );
 		}
 	}
 

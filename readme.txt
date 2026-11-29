@@ -4,7 +4,7 @@ Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.25
+Stable tag: 1.3.26
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,12 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.26 =
+* New: the ATS import brings CV files too. Upload the zip from Workable's data export with the candidates file, or for another system a zip of the files your CSV's CV column names. The check says how many rows have their CV in the zip, and the import attaches each CV to its application. A file that two people's rows name goes to neither, a file of a type your site does not accept or over your CV size limit is refused, and the import report gives each row's CV result.
+* Improved: the ATS import notices when its check is out of date (a setting changed or the plugin was updated since it ran) and asks you to check the file again before importing.
+* Improved: Site Health's careers check gives the right advice on block themes whose job template comes from the theme or the Site Editor, says each piece of advice once, and names your theme or page builder only when it draws the page.
+* Fixed: Hiring HQ's waiting times and Offers count leave out anonymised applications, and the Offers tile says how many more applications its list shows.
+
 = 1.3.25 =
 * Fixed: HR / Compliance can now save every Vakanssi settings tab. Before, saving most tabs needed an Administrator.
 * Fixed: when a candidate applies again to a job they already applied to, their new cover letter and changed answers are kept in the "Submitted with different details" note for your team. Nothing they sent before is changed.
@@ -176,12 +182,4 @@ Privacy policy: https://www.cloudflare.com/privacypolicy/
 = 1.3.24 =
 * New: bring your candidates over from another applicant tracking system. Under Tools > Import > From another ATS (CSV), upload the candidates file from Workable's data export, or any CSV with a name or email column. A full check shows what will happen before anything is saved: new and matched candidates, draft jobs (closed to applications) for job titles your site does not have, the stage each application lands in, and how your retention period applies. One email is one candidate, and running the same file again adds nothing twice. CV files are not included yet.
 * Fixed: applications anonymised by the retention clean-up no longer count as new in the Hiring menu, in Hiring HQ or on the board.
-
-= 1.3.23 =
-* New: Tools > Status lists every email to a candidate that failed or got stuck in the last 7 days, with a link to each application so you can resend it. The Site Health email warning links straight to the list.
-* Improved: the importer now calls WP Job Openings by its new name, HireZoot.
-* Fixed: with LiteSpeed Cache's delayed JavaScript or WP Rocket's "Delay JavaScript execution" on, the careers page held its script back until the visitor first scrolled or clicked, so keyboard and screen reader focus did not move to the "Application received" or "please fix" message. The script now runs as the page loads.
-* Fixed: a translation with a broken placeholder can no longer stop a Vakanssi screen from loading. That one text shows in English instead.
-* Fixed: Site Health no longer says candidates lost what they typed when their application form expired. Their answers were kept; only the CV had to be attached again.
-* Fixed: withdrawing or reopening an application now updates the new applications count in the Hiring menu right away.
 

@@ -340,3 +340,18 @@ body.vakanssi-screen {
 		border-width: 2px;
 	}
 }
+
+/* Tools > Import, "From another ATS (CSV)": the CV zip upload's progress bar
+ * and its percentage line, under the zip picker. The bar spans the field's
+ * width up to a readable line, and the line keeps its height while empty so
+ * the form does not jump when the first percentage appears. */
+.vakanssi-ats-zip-progress progress {
+	width: 100%;
+	max-width: 28rem;
+	height: 0.75rem;
+	accent-color: var(--wp-admin-theme-color, #2271b1);
+}
+
+.vakanssi-ats-zip-status {
+	min-height: 1.5em;
+}

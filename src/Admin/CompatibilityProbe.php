@@ -202,16 +202,23 @@ final class CompatibilityProbe {
 			return $single;
 		}
 
-		$problems = $this->page_problems( $single['body'], __( 'job page', 'vakanssi' ) );
+		$problems = $this->page_problems( $single['body'], __( 'job page', 'vakanssi' ), true );
+
+		// Whether the job page itself is at fault: only then can the layout
+		// setting be the fix. Site Health reads it to word its advice.
+		$job_page_faulty = ! empty( $problems );
 
 		// The apply path is the whole point of the page, and a builder template
 		// with no post-content area silently drops it.
 		if ( false === strpos( $single['body'], 'vakanssi-apply' ) ) {
-			$problems[] = __( 'The job page rendered without the application form or Apply button.', 'vakanssi' );
+			$problems[]      = __( 'The job page rendered without the application form or Apply button.', 'vakanssi' );
+			$job_page_faulty = true;
 		}
 
 		// Only meaningful while the built-in archive is the jobs index; in page
 		// mode that URL is supposed to 404.
+		$archive_problems  = array();
+		$archive_by_plugin = false;
 		if ( empty( vakanssi_setting( 'disable_archive', false ) ) ) {
 			$archive_url = get_post_type_archive_link( JobPostType::POST_TYPE );
 			if ( $archive_url ) {
@@ -219,20 +226,31 @@ final class CompatibilityProbe {
 				if ( isset( $archive['status'] ) ) {
 					return $archive;
 				}
-				$problems = array_merge(
-					$problems,
-					$this->page_problems( $archive['body'], __( 'open-positions page', 'vakanssi' ) )
-				);
+				$archive_problems = $this->page_problems( $archive['body'], __( 'open-positions page', 'vakanssi' ), false );
 				if ( false === strpos( $archive['body'], 'data-vakanssi-jobs' ) ) {
-					$problems[] = __( 'The open-positions page rendered without the Vakanssi listing, so it has no search or filters and does not hide closed roles.', 'vakanssi' );
+					$archive_problems[] = __( 'The open-positions page rendered without the Vakanssi listing, so it has no search or filters and does not hide closed roles.', 'vakanssi' );
 				}
+				// Who drew the page takes both signals. The page itself: a theme
+				// builder hooked on template_include later than the plugin replaces
+				// it without leaving a theme file to find, and prints no plugin
+				// template class. The theme files: a theme or Site Editor copy of
+				// the plugin's template keeps that class (it is a documented
+				// styling hook) but is the theme's to fix. The class is matched in
+				// a class attribute, so a stylesheet inlined into the page does not
+				// count.
+				$archive_by_plugin = 1 === preg_match( '/\bclass\s*=\s*["\'][^"\']*\bvakanssi-careers-archive\b/', $archive['body'] )
+					&& self::archive_drawn_by_plugin();
 			}
 		}
+		$problems = array_merge( $problems, $archive_problems );
 
 		if ( $problems ) {
 			return array(
-				'status' => 'theme_conflict',
-				'detail' => implode( ' ', $problems ),
+				'status'            => 'theme_conflict',
+				'detail'            => implode( ' ', $problems ),
+				'job_page_hit'      => $job_page_faulty,
+				'archive_hit'       => ! empty( $archive_problems ),
+				'archive_by_plugin' => $archive_by_plugin,
 			);
 		}
 
@@ -292,15 +310,17 @@ final class CompatibilityProbe {
 	 * Whether the job page layout setting can change how a job page renders.
 	 *
 	 * Not read on a classic theme without header.php and footer.php (the plugin
-	 * declines to host), on one that ships its own job template, or on a block
-	 * theme before WordPress 6.7 (no block template is registered).
+	 * declines to host), on one that ships its own job template, on a block
+	 * theme before WordPress 6.7 (no block template is registered), or on a
+	 * block theme whose own or Site Editor job template wins.
 	 *
 	 * @return bool
 	 */
 	public static function layout_setting_can_help() {
 		if ( wp_is_block_theme() ) {
-			// Read only where block templates can be registered (WordPress 6.7+).
-			return function_exists( 'register_block_template' );
+			// Read only where block templates can be registered (WordPress 6.7+),
+			// and only while the plugin's template is the one core resolves.
+			return function_exists( 'register_block_template' ) && ! self::block_template_overridden( 'single-' . JobPostType::POST_TYPE );
 		}
 		// A theme that ships its own job template is looked up before the setting.
 		if ( locate_template( array( 'single-' . JobPostType::POST_TYPE . '.php', 'vakanssi/single-' . JobPostType::POST_TYPE . '.php' ) ) ) {
@@ -308,6 +328,55 @@ final class CompatibilityProbe {
 		}
 
 		return ThemeShell::can_host_plugin_template();
+	}
+
+	/**
+	 * Whether the plugin's own archive template is what draws the open-positions page.
+	 *
+	 * Asked the same way the job page is: from core, not guessed. On a classic
+	 * theme the plugin template draws the page unless the theme ships its own
+	 * archive-vakanssi_job.php or lacks header.php or footer.php (then the
+	 * plugin declines, see CareersArchive::archive_template()). On a block
+	 * theme it is the template core resolves, which needs WordPress 6.7+ and
+	 * no theme file or Site Editor edit in the way.
+	 *
+	 * @return bool
+	 */
+	public static function archive_drawn_by_plugin() {
+		if ( wp_is_block_theme() ) {
+			return function_exists( 'register_block_template' ) && ! self::block_template_overridden( 'archive-' . JobPostType::POST_TYPE );
+		}
+		if ( locate_template( array( 'archive-' . JobPostType::POST_TYPE . '.php', 'vakanssi/archive-' . JobPostType::POST_TYPE . '.php' ) ) ) {
+			return false;
+		}
+
+		return ThemeShell::can_host_plugin_template();
+	}
+
+	/**
+	 * Whether core resolves a block template of this slug to something other
+	 * than the one this plugin registers.
+	 *
+	 * A theme file (templates/single-vakanssi_job.html) and a template edited in
+	 * the Site Editor both win over a plugin-registered template, and core then
+	 * never reads the layout setting. Core is asked rather than guessed: it
+	 * returns one template per slug, already resolved, and `source` says which
+	 * layer won ('plugin', 'theme' or 'custom').
+	 *
+	 * @param string $slug Template slug.
+	 * @return bool
+	 */
+	private static function block_template_overridden( $slug ) {
+		$templates = get_block_templates( array( 'slug__in' => array( $slug ) ) );
+		foreach ( $templates as $template ) {
+			if ( $slug !== $template->slug ) {
+				continue;
+			}
+
+			return ! ( 'plugin' === $template->source && 'vakanssi' === $template->plugin );
+		}
+
+		return false;
 	}
 
 	/**
@@ -320,10 +389,15 @@ final class CompatibilityProbe {
 	 *
 	 * @param string $body  Rendered HTML.
 	 * @param string $label Human name for the page, for the message.
+	 * @param bool   $is_job_page True for the single job page, the only page the
+	 *                            job page layout setting controls. The open-positions
+	 *                            page never gets layout advice: it follows the theme's
+	 *                            own archive template or header.php and footer.php.
 	 * @return string[]
 	 */
-	private function page_problems( $body, $label ) {
-		$problems = array();
+	private function page_problems( $body, $label, $is_job_page ) {
+		$problems    = array();
+		$block_theme = wp_is_block_theme();
 
 		if ( substr_count( $body, '<title' ) > 1 ) {
 			$problems[] = sprintf(
@@ -334,17 +408,41 @@ final class CompatibilityProbe {
 		}
 
 		if ( false !== strpos( $body, 'id="headerimg"' ) ) {
-			$problems[] = self::layout_setting_can_help()
-				? sprintf(
+			if ( $is_job_page && self::layout_setting_can_help() ) {
+				$problems[] = sprintf(
 					/* translators: %s: name of the affected page. */
 					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. Your theme may not be compatible; switching the job page layout to your theme\'s own template usually fixes it.', 'vakanssi' ),
 					$label
-				)
-				: sprintf(
+				);
+			} elseif ( $is_job_page && $block_theme ) {
+				$problems[] = sprintf(
+					/* translators: %s: name of the affected page. */
+					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. The job page layout setting does not control this page here. Check the single job template under Appearance, then Editor, then Templates, or ask your theme\'s developer.', 'vakanssi' ),
+					$label
+				);
+			} elseif ( $is_job_page ) {
+				$problems[] = sprintf(
 					/* translators: %s: name of the affected page. */
 					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. The job page layout setting does not control this page here. Check that your theme has both header.php and footer.php, or ask its developer.', 'vakanssi' ),
 					$label
 				);
+			} elseif ( ! $block_theme && ! ThemeShell::can_host_plugin_template() ) {
+				// The plugin declined the theme, so the theme's own loop drew the
+				// page and it is the missing header.php or footer.php that shows.
+				$problems[] = sprintf(
+					/* translators: %s: name of the affected page. */
+					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout. Check that your theme has both header.php and footer.php, or ask its developer.', 'vakanssi' ),
+					$label
+				);
+			} else {
+				// Who draws the page, and what the layout setting does not do for
+				// it, is the closing sentence of Site Health's verdict.
+				$problems[] = sprintf(
+					/* translators: %s: name of the affected page. */
+					__( 'The %s lost your theme\'s header and footer and fell back to WordPress\'s built-in layout.', 'vakanssi' ),
+					$label
+				);
+			}
 		}
 
 		return $problems;
