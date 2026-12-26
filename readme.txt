@@ -2,9 +2,9 @@
 Contributors: vakanssi
 Tags: ats, applicant-tracking, recruitment, recruiting, hiring
 Requires at least: 6.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.3.26
+Stable tag: 1.3.27
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -159,6 +159,11 @@ Terms of service: https://www.cloudflare.com/terms/
 Privacy policy: https://www.cloudflare.com/privacypolicy/
 
 == Changelog ==
+= 1.3.27 =
+* Improved: tested with WordPress 7.2.
+* Fixed: on WordPress 7.2, a job you import or draft with an AI assistant no longer loses the text after a broken icon or embed in its description. The description Google reads keeps it too.
+* Fixed: on WordPress 7.2, broken markup added by another plugin no longer cuts off the application form or the careers list.
+
 = 1.3.26 =
 * New: the ATS import brings CV files too. Upload the zip from Workable's data export with the candidates file, or for another system a zip of the files your CSV's CV column names. The check says how many rows have their CV in the zip, and the import attaches each CV to its application. A file that two people's rows name goes to neither, a file of a type your site does not accept or over your CV size limit is refused, and the import report gives each row's CV result.
 * Improved: the ATS import notices when its check is out of date (a setting changed or the plugin was updated since it ran) and asks you to check the file again before importing.

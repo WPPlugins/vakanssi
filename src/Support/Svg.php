@@ -157,6 +157,45 @@ class Svg {
 	const RCDATA_ELEMENTS = array( 'textarea', 'title' );
 
 	/**
+	 * Elements whose tags are dropped, contents kept, from markup that is
+	 * stored (repair_markup()). Post markup allows none of them, and
+	 * WordPress 7.2's wp_kses() drops everything after a <noscript> or an
+	 * unclosed one of the others.
+	 */
+	const UNWRAPPED_WHEN_STORED = array( 'noscript', 'template', 'noembed', 'noframes', 'xmp' );
+
+	/**
+	 * HTML elements that cannot be part of an <svg> or <math>. The first group
+	 * is the HTML standard's: a browser closes the <svg> or <math> when it
+	 * meets one. The second is the other HTML elements a browser draws nothing
+	 * for inside one: it would swallow those (a <form> after an unclosed <svg>
+	 * is not a form), so they close it here too. Not listed, because SVG has
+	 * its own: <a>, <font>, <image>, <script>, <style>, <switch>, <title>.
+	 * Space-separated.
+	 */
+	const NEVER_FOREIGN = 'b big blockquote body br center code dd div dl dt em embed h1 h2 h3 h4 h5 h6 head hr i img li listing menu meta nobr ol p pre ruby s small span strong strike sub sup table tt u ul var'
+		. ' abbr acronym address applet area article aside audio base basefont bdi bdo bgsound button canvas caption cite col colgroup data datalist del details dfn dialog dir fieldset figcaption figure footer form frame frameset header hgroup html input ins kbd keygen label legend link main map mark marquee meter nav noindex object optgroup option output param picture progress q rb rp rt rtc samp search section select slot source summary tbody td textarea tfoot th thead time tr track video wbr';
+
+	/**
+	 * NEVER_FOREIGN as array keys, for lookup.
+	 *
+	 * @var array<string, bool>|null
+	 */
+	private static $never_foreign;
+
+	/**
+	 * SVG and MathML elements whose text is shown (or is a label).
+	 */
+	const FOREIGN_TEXT = array( 'text', 'tspan', 'textpath', 'title', 'desc', 'metadata', 'mi', 'mo', 'mn', 'ms', 'mtext', 'annotation', 'ci', 'cn', 'csymbol' );
+
+	/**
+	 * Tags dropped, text kept, inside an SVG <title> or <desc> or a MathML text
+	 * element: WordPress 7.2's wp_kses() refuses any tag there, and losing the
+	 * formatting is better than splitting the formula.
+	 */
+	const FORMATTING = array( 'abbr', 'b', 'bdi', 'bdo', 'br', 'code', 'em', 'i', 'malignmark', 'mark', 'mglyph', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u', 'var', 'wbr' );
+
+	/**
 	 * Prepare markup for wp_kses(): remove the elements in
 	 * STRIPPED_WITH_CONTENTS together with their contents, and rewrite what
 	 * wp_kses() would otherwise read differently from a browser.
@@ -168,12 +207,13 @@ class Svg {
 	 * wp_kses() stays visible at each of those sites.
 	 *
 	 * WHY IT ALSO REWRITES. This reads markup the way a browser does, but
-	 * wp_kses() does not: it ends a tag at the first `>` even inside a quoted
-	 * attribute value, and ends a comment at the first `>` once the comment
-	 * spans a line. Handing it browser-shaped markup unchanged let a script
-	 * body through as text (`<a title="<script>x()</script>">` printed `x()`).
-	 * So everything wp_kses() could misread is either dropped, when a browser
-	 * never shows it, or rewritten into the equivalent HTML both read alike:
+	 * wp_kses() up to WordPress 7.1 does not: it ends a tag at the first `>`
+	 * even inside a quoted attribute value, and ends a comment at the first `>`
+	 * once the comment spans a line. Handing it browser-shaped markup
+	 * unchanged let a script body through as text
+	 * (`<a title="<script>x()</script>">` printed `x()`). So everything
+	 * wp_kses() could misread is either dropped, when a browser never shows
+	 * it, or rewritten into the equivalent HTML both read alike:
 	 *
 	 * - comments (`<!-- … -->`, `<!-->`, `<!--->`, `--!>`) and other markup
 	 *   declarations (`<!…>`, `<?…>`, `</ …>`) are dropped;
@@ -191,31 +231,88 @@ class Svg {
 	 * extension's junk. A tag that never ends (no `>`, or an unclosed quote)
 	 * is dropped up to where it gives out, and the scan resumes there.
 	 *
+	 * AND WHY IT BALANCES <svg> AND <math>. From WordPress 7.2, wp_kses()
+	 * drops everything from an <svg> or <math> it finds malformed to the end
+	 * of the input: one unclosed <path> in an extension's icon took the rest
+	 * of the apply form, submit button included. So what is inside one always
+	 * leaves here well formed:
+	 *
+	 * - a closing tag first closes the children still open inside it, and is
+	 *   dropped when nothing it could close is open;
+	 * - an HTML element (NEVER_FOREIGN), an <svg> inside a <math> or the other
+	 *   way round, any element inside <foreignObject>, `</p>`, the closing tag
+	 *   of an HTML element opened before the <svg>, and the end of the input
+	 *   all close the <svg> or <math> first;
+	 * - in one that never closes, so do text SVG and MathML would not show and
+	 *   a link: that is the page's text, and wp_kses() drops an <svg> it does
+	 *   not allow together with what is inside;
+	 * - formatting tags (FORMATTING) inside an SVG <title> or <desc> or a
+	 *   MathML text element are dropped, any other tag there closes it.
+	 *
+	 * Well-formed SVG and MathML come out unchanged, apart from the comments,
+	 * CDATA sections and HTML in them. A <textarea> or <title> with no end
+	 * loses its opening tag, as do <plaintext> (which has no end) and the
+	 * elements above, because wp_kses() drops what follows those too.
+	 *
 	 * This runs on every fragment that contains a `<`: there is no shortcut
 	 * on whether a removed element appears, because a comment or a `>`
 	 * inside an attribute value is misread by wp_kses() on its own.
 	 *
 	 * KNOWN LIMITS. Nothing a browser would run is ever printed as code, but
 	 * some complex or malformed shapes can show text that a browser would have
-	 * hidden or treated as markup: markup inside SVG or MathML elements (this
-	 * tracks only roughly where SVG/MathML starts and ends, so integration
-	 * points such as <foreignObject>, <desc> or an SVG <title>, breakout tags,
-	 * an unquoted value ending in `/` or a stray `</math>` inside <svg> can
-	 * leave hidden text visible), a <template> inside a <template>, a `</template>`
+	 * hidden or treated as markup: HTML inside <foreignObject> (it moves out,
+	 * after the <svg>), a <template> inside a <template>, a `</template>`
 	 * inside a template's textarea or attribute, the legacy
 	 * `<script><!-- document.write('<script…></script>') //--></script>`
 	 * idiom, and a CDATA section that is not the first thing in a foreign
 	 * <script>.
 	 *
-	 * One forward pass with a cursor and no regular expression; every search
-	 * is cached for the scan, so the cost is linear in the input.
+	 * One forward pass with a cursor; every search is cached for the scan, and
+	 * regular expressions only read one tag's attributes, so the cost is
+	 * linear in the input.
 	 *
 	 * @param string $html Markup.
 	 * @return string
 	 */
 	public static function strip_unsafe_elements( $html ) {
-		$html  = (string) $html;
-		$lower = strtolower( $html ); // Byte for byte, so offsets match $html.
+		return self::scan( $html, false );
+	}
+
+	/**
+	 * Prepare markup for wp_kses_post() when the result is STORED (an imported
+	 * job description, a draft an AI assistant wrote): the same repairs as
+	 * strip_unsafe_elements(), so WordPress 7.2 does not drop the text after a
+	 * broken icon, while keeping what a stored post needs:
+	 *
+	 * - well-formed comments, because block delimiters and `<!--more-->` are
+	 *   comments. A block delimiter closes an <svg> or <math> still open;
+	 * - an <object>, which post markup allows for PDFs, and an <iframe> without
+	 *   its (never shown) contents, for a site that allows iframes. Neither is
+	 *   allowed HERE: wp_kses_post() still decides;
+	 * - the contents of the elements in UNWRAPPED_WHEN_STORED;
+	 * - the text a browser would hide after a missing quote (`<p class="a>`) or
+	 *   a `<` with no `>` before the next one (`<ten people</p>`), unless a
+	 *   quoted attribute comes first: a lost sentence is lost for good here.
+	 *   wp_kses() kept both up to WordPress 7.1.
+	 *
+	 * This is not a filter. The result must still go through wp_kses_post().
+	 *
+	 * @param string $html Markup.
+	 * @return string
+	 */
+	public static function repair_markup( $html ) {
+		return self::scan( $html, true );
+	}
+
+	/**
+	 * The scan behind strip_unsafe_elements() and repair_markup().
+	 *
+	 * @param string $html   Markup.
+	 * @param bool   $stored Whether the result is stored (repair_markup()).
+	 * @return string
+	 */
+	private static function scan( $html, $stored ) {
+		$html = (string) $html;
 
 		// No fast path on the presence of a removed element: a comment or a
 		// `>` inside an attribute value is misread by wp_kses() on its own,
@@ -224,25 +321,37 @@ class Svg {
 			return $html;
 		}
 
-		$len     = strlen( $html );
-		$out     = '';
-		$pos     = 0;
-		$foreign = 0; // Depth inside <svg>/<math>.
-		$memo    = array();
+		// wp_kses() deletes these control characters before it reads a tag, so
+		// `<sv\x01g>` would be an <svg> to it and not to this scan.
+		$html  = (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $html );
+		$lower = strtolower( $html ); // Byte for byte, so offsets match $html.
+
+		$len       = strlen( $html );
+		$out       = '';
+		$pos       = 0;
+		$open      = array(); // Names open inside the current <svg>/<math>, that element first.
+		$open_at   = array(); // Where in $html each of those opened.
+		$count     = array(); // How many of each name are in $open, and (as `<name`) of each dropped FORMATTING tag.
+		$html_open = array(); // How many of each HTML element are open outside it.
+		$memo      = array();
 
 		while ( $pos < $len ) {
-			$lt = strpos( $html, '<', $pos );
+			$lt   = strpos( $html, '<', $pos );
+			$text = false === $lt ? substr( $html, $pos ) : substr( $html, $pos, $lt - $pos );
+			if ( $open && '' !== trim( $text ) && self::is_page_text( $lower, $open, $open_at, $memo ) ) {
+				$out .= self::close_foreign( $open, $open_at, $count );
+			}
+			$out .= $text;
 			if ( false === $lt ) {
-				$out .= substr( $html, $pos );
 				break;
 			}
-			$out .= substr( $html, $pos, $lt - $pos );
 			$pos  = $lt + 1;
 			$next = $pos < $len ? $html[ $pos ] : '';
 
-			// Comments and other markup declarations: never shown, dropped.
+			// Comments and other markup declarations: never shown, dropped
+			// (stored markup keeps a well-formed comment).
 			if ( '!' === $next || '?' === $next ) {
-				if ( $foreign > 0 && '<![CDATA[' === substr( $html, $lt, 9 ) ) {
+				if ( $open && '<![CDATA[' === substr( $html, $lt, 9 ) ) {
 					// Foreign CDATA is text. Unclosed, only the marker goes:
 					// the rest may be the plugin's own markup.
 					$end = self::find( $html, ']]>', $lt + 9, $memo );
@@ -256,11 +365,18 @@ class Svg {
 				}
 				// Unclosed, only the opening `<!--`, `<!` or `<?` goes, for
 				// the same reason.
-				$end = '<!--' === substr( $html, $lt, 4 )
+				$is_comment = '<!--' === substr( $html, $lt, 4 );
+				$end        = $is_comment
 					? self::comment_end( $html, $lt, $memo )
 					: self::through_gt( $html, $lt + 2, $memo );
 				if ( null === $end ) {
-					$end = $lt + ( '<!--' === substr( $html, $lt, 4 ) ? 4 : 2 );
+					$end = $lt + ( $is_comment ? 4 : 2 );
+				} elseif ( $stored && $is_comment && $end - $lt >= 7 && '-->' === substr( $html, $end - 3, 3 ) ) {
+					$name_at = $lt + 4 + strspn( $html, " \t\n\r", $lt + 4 );
+					if ( 'wp:' === substr( $html, $name_at, 3 ) || '/wp:' === substr( $html, $name_at, 4 ) ) {
+						$out .= self::close_foreign( $open, $open_at, $count );
+					}
+					$out .= substr( $html, $lt, $end - $lt );
 				}
 				$pos = $end;
 				continue;
@@ -276,13 +392,30 @@ class Svg {
 					$pos = null === $end ? $start : $end;
 					continue;
 				}
+				if ( $open && self::is_page_text( $lower, $open, $open_at, $memo ) ) {
+					$out .= self::close_foreign( $open, $open_at, $count );
+				}
 				$out .= '&lt;'; // Not a tag.
 				continue;
 			}
 
+			if ( $stored ) {
+				// `<ten people</p>`: no `>` before the next `<` or the end is
+				// text, not a tag. Only a quote after `=` can hold either.
+				$stop = $start + strcspn( $html, '<>"\'', $start );
+				if ( $stop < $len && '<' !== $html[ $stop ] && '>' !== $html[ $stop ] && '=' !== substr( rtrim( substr( $html, $start, $stop - $start ) ), -1 ) ) {
+					$stop += strcspn( $html, '<>', $stop );
+				}
+				if ( $stop >= $len || '<' === $html[ $stop ] ) {
+					$out .= '&lt;';
+					$pos  = $is_end ? $start - 1 : $start;
+					continue;
+				}
+			}
+
 			$name_len = strcspn( $html, " \t\n\r\f/>", $start );
 			$name     = substr( $lower, $start, $name_len );
-			$tag      = self::read_tag( $html, $start + $name_len, $len, $memo );
+			$tag      = self::read_tag( $html, $start + $name_len, $len, $memo, $stored );
 			if ( isset( $tag['fail'] ) ) {
 				// A tag that never ends: no `>` ahead, or a quote that never
 				// closes. A browser shows none of it, so it is dropped up to
@@ -294,27 +427,65 @@ class Svg {
 			$tag_end = $tag['end'];
 			$markup  = '<' . ( $is_end ? '/' : '' ) . substr( $html, $start, $name_len ) . $tag['text'];
 
-			if ( $is_end ) {
-				if ( $foreign > 0 && ( 'svg' === $name || 'math' === $name ) ) {
-					--$foreign;
-				}
-				$out .= $markup;
-				$pos  = $tag_end;
+			// <plaintext> has no end: everything after it would be its text.
+			if ( 'plaintext' === $name || ( $stored && in_array( $name, self::UNWRAPPED_WHEN_STORED, true ) ) ) {
+				$pos = $tag_end;
 				continue;
 			}
 
-			$self_closing = '/' === $html[ $tag_end - 2 ];
-			if ( ( 'svg' === $name || 'math' === $name ) && ! $self_closing ) {
-				++$foreign;
+			if ( $is_end ) {
+				$pos = $tag_end;
+				if ( $open ) {
+					if ( ! empty( $count[ '<' . $name ] ) ) {
+						--$count[ '<' . $name ]; // Its opening tag was dropped.
+						continue;
+					}
+					if ( ! empty( $count[ $name ] ) ) {
+						// Close the children left open inside it first.
+						while ( end( $open ) !== $name ) {
+							$child = array_pop( $open );
+							array_pop( $open_at );
+							--$count[ $child ];
+							$out .= '</' . $child . '>';
+						}
+						array_pop( $open );
+						array_pop( $open_at );
+						--$count[ $name ];
+						if ( ! $open ) {
+							$count = array(); // Forget the FORMATTING tags left open in it.
+						}
+						$out .= $markup;
+						continue;
+					}
+					if ( empty( $html_open[ $name ] ) && 'p' !== $name && 'br' !== $name ) {
+						continue; // Closes nothing.
+					}
+					$out .= self::close_foreign( $open, $open_at, $count );
+				}
+				if ( ! empty( $html_open[ $name ] ) ) {
+					--$html_open[ $name ];
+				}
+				$out .= $markup;
+				continue;
 			}
 
-			if ( in_array( $name, self::STRIPPED_WITH_CONTENTS, true ) ) {
-				if ( $foreign > 0 && $self_closing ) {
+			$as_html = ! $open || self::in_integration_point( $open );
+
+			if ( $stored && 'iframe' === $name ) {
+				// Not closed, or `<iframe />`: what follows is the page's.
+				$close = self::closes( $lower, $name, $lt, $memo ) ? self::closer( $html, $lower, $name, $tag_end, $len, $memo ) : null;
+				$pos   = null === $close ? $tag_end : $close['end'];
+				$out  .= self::close_foreign( $open, $open_at, $count ) . $markup . '</iframe>';
+				continue;
+			}
+
+			if ( in_array( $name, self::STRIPPED_WITH_CONTENTS, true ) && ! ( $stored && 'object' === $name ) ) {
+				if ( ! $as_html && $tag['self_closing'] ) {
 					$pos = $tag_end; // `<script/>` in SVG is an empty element.
 					continue;
 				}
 				$from = $tag_end;
-				if ( 'script' === $name && $foreign > 0 ) {
+				if ( 'script' === $name && ! $as_html ) {
 					$lead = $from + strspn( $html, " \t\n\r\f", $from );
 					if ( '<![CDATA[' === substr( $html, $lead, 9 ) ) {
 						$cdata_end = self::find( $html, ']]>', $lead + 9, $memo );
@@ -329,19 +500,177 @@ class Svg {
 				continue;
 			}
 
-			$out .= $markup;
-			$pos  = $tag_end;
+			$pos = $tag_end;
 
-			if ( 0 === $foreign && in_array( $name, self::RCDATA_ELEMENTS, true ) ) {
-				$close = self::closer( $html, $lower, $name, $tag_end, $len, $memo );
-				if ( null !== $close ) {
-					$out .= self::text( substr( $html, $tag_end, $close['at'] - $tag_end ) ) . $close['markup'];
-					$pos  = $close['end'];
+			if ( $open ) {
+				if ( 'annotation-xml' === $name && 'math' === $open[0] && preg_match( '/\bencoding\s*=\s*(?:"[^"]*(?:html|&)|\'[^\']*(?:html|&)|[^\s"\'>=]*(?:html|&))/i', $tag['text'] ) ) {
+					continue; // Holds HTML (its encoding says so): only its contents are kept.
+				}
+				$last = count( $open ) - 1;
+				if (
+					$as_html && 'foreignobject' !== $open[ $last ] && in_array( $name, self::FORMATTING, true )
+					&& self::closes( $lower, $open[ $last ], $open_at[ $last ], $memo )
+				) {
+					if ( 'br' === $name ) {
+						$out .= ' '; // Or the words on either side would join.
+					} elseif ( ! $tag['self_closing'] && 'wbr' !== $name ) {
+						$count[ '<' . $name ] = isset( $count[ '<' . $name ] ) ? $count[ '<' . $name ] + 1 : 1;
+					} elseif ( 'math' === $open[0] && ( 'mglyph' === $name || 'malignmark' === $name ) ) {
+						$out .= $markup; // The two (empty) elements MathML text may contain.
+					}
+					continue;
+				}
+				if ( self::ends_foreign( $name, $tag, $open ) || ( 'a' === $name && ! self::closes( $lower, $open[0], $open_at[0], $memo ) ) ) {
+					$out .= self::close_foreign( $open, $open_at, $count );
 				}
 			}
+
+			if ( $open || 'svg' === $name || 'math' === $name ) {
+				$out .= $markup;
+				if ( ! $tag['self_closing'] ) {
+					$open[]         = $name;
+					$open_at[]      = $lt;
+					$count[ $name ] = isset( $count[ $name ] ) ? $count[ $name ] + 1 : 1;
+				}
+				continue;
+			}
+
+			if ( in_array( $name, self::RCDATA_ELEMENTS, true ) ) {
+				$close = self::closer( $html, $lower, $name, $tag_end, $len, $memo );
+				// No closing tag: drop only the opening tag.
+				if ( null !== $close ) {
+					$out .= $markup . self::text( substr( $html, $tag_end, $close['at'] - $tag_end ) )
+						. ( '' === $close['markup'] ? '</' . $name . '>' : $close['markup'] );
+					$pos  = $close['end'];
+				}
+				continue;
+			}
+
+			$html_open[ $name ] = isset( $html_open[ $name ] ) ? $html_open[ $name ] + 1 : 1;
+			$out               .= $markup;
 		}
 
-		return $out;
+		return $out . self::close_foreign( $open, $open_at, $count );
+	}
+
+	/**
+	 * Closing tags for everything open inside the current <svg>/<math>, that
+	 * element included, and forget them. '' when there is none.
+	 *
+	 * @param string[]          $open    Open names, outermost first.
+	 * @param int[]             $open_at Where each opened.
+	 * @param array<string,int> $count   How many of each name are in $open.
+	 * @return string
+	 */
+	private static function close_foreign( array &$open, array &$open_at, array &$count ) {
+		$tags = '';
+		while ( $open ) {
+			$tags .= '</' . array_pop( $open ) . '>';
+		}
+		$open_at = array();
+		$count   = array();
+		return $tags;
+	}
+
+	/**
+	 * Whether text at this point belongs to the page rather than to the open
+	 * <svg>/<math>: that element never closes, and the text is not in a child
+	 * that shows text and does close.
+	 *
+	 * @param string              $lower   strtolower( $html ).
+	 * @param string[]            $open    Open names, outermost first. Not empty.
+	 * @param int[]               $open_at Where each opened.
+	 * @param array<string,mixed> $memo    Search cache shared by one scan.
+	 * @return bool
+	 */
+	private static function is_page_text( $lower, array $open, array $open_at, array &$memo ) {
+		if ( self::closes( $lower, $open[0], $open_at[0], $memo ) ) {
+			return false;
+		}
+		$last = count( $open ) - 1;
+		return ! in_array( $open[ $last ], self::FOREIGN_TEXT, true ) || ! self::closes( $lower, $open[ $last ], $open_at[ $last ], $memo );
+	}
+
+	/**
+	 * Whether the $name element opened at $at has a closing tag of its own:
+	 * each closing tag belongs to the nearest opening one before it. One pass
+	 * per name, on the first question about it. It does not skip comments or
+	 * attribute values, so a literal `<svg>` written in one can make the
+	 * answer wrong. That only moves where the <svg> ends, never what
+	 * wp_kses() allows.
+	 *
+	 * @param string              $lower strtolower( $html ).
+	 * @param string              $name  Lower-case element name.
+	 * @param int                 $at    Offset of its `<`.
+	 * @param array<string,mixed> $memo  Search cache shared by one scan.
+	 * @return bool
+	 */
+	private static function closes( $lower, $name, $at, array &$memo ) {
+		$key = 'closes:' . $name;
+		if ( ! isset( $memo[ $key ] ) ) {
+			$closed  = array();
+			$waiting = array();
+			$size    = strlen( $name );
+			$next    = 0;
+			while ( false !== ( $found = strpos( $lower, $name, $next ) ) ) { // phpcs:ignore WordPress.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition, Generic.CodeAnalysis.AssignmentInCondition.FoundInWhileCondition -- a search loop.
+				$next = $found + $size;
+				if ( 0 === $found || 1 !== strspn( $lower, " \t\n\r\f/>", $next, 1 ) ) {
+					continue;
+				}
+				if ( '<' === $lower[ $found - 1 ] ) {
+					$gt = self::find( $lower, '>', $next, $memo );
+					if ( false === $gt || '/' !== $lower[ $gt - 1 ] ) {
+						$waiting[] = $found - 1;
+					}
+				} elseif ( $found > 1 && '</' === substr( $lower, $found - 2, 2 ) && $waiting ) {
+					$closed[ array_pop( $waiting ) ] = true;
+				}
+			}
+			$memo[ $key ] = $closed;
+		}
+		return isset( $memo[ $key ][ $at ] );
+	}
+
+	/**
+	 * Whether the innermost open element holds HTML rather than SVG/MathML, so
+	 * a tag inside it is read by HTML's rules.
+	 *
+	 * @param string[] $open Open names, outermost first. Not empty.
+	 * @return bool
+	 */
+	private static function in_integration_point( array $open ) {
+		$holders = 'svg' === $open[0]
+			? array( 'title', 'desc', 'foreignobject' )
+			: array( 'mi', 'mo', 'mn', 'ms', 'mtext' );
+		return in_array( $open[ count( $open ) - 1 ], $holders, true );
+	}
+
+	/**
+	 * Whether an opening tag cannot stay inside the current <svg>/<math>: a
+	 * browser would close that element first, or WordPress 7.2's wp_kses()
+	 * would drop it and everything after it.
+	 *
+	 * @param string              $name Lower-case element name.
+	 * @param array<string,mixed> $tag  Its read_tag() result.
+	 * @param string[]            $open Open names, outermost first. Not empty.
+	 * @return bool
+	 */
+	private static function ends_foreign( $name, array $tag, array $open ) {
+		if ( self::in_integration_point( $open ) ) {
+			return true;
+		}
+		if ( 'font' === $name ) {
+			// SVG has a <font> too; these attributes make it the HTML one.
+			$names = preg_replace( '/"[^"]*"|\'[^\']*\'/', '""', $tag['text'] );
+			return 1 === preg_match( '/[\s\/"](?:color|face|size)[\s\/>=]/i', (string) $names );
+		}
+		if ( ( 'svg' === $name && 'math' === $open[0] ) || ( 'math' === $name && 'svg' === $open[0] ) ) {
+			return true;
+		}
+		if ( null === self::$never_foreign ) {
+			self::$never_foreign = array_fill_keys( explode( ' ', self::NEVER_FOREIGN ), true );
+		}
+		return isset( self::$never_foreign[ $name ] );
 	}
 
 	/**
@@ -400,7 +729,8 @@ class Svg {
 	 * as a browser does (a `>` inside a quoted value does not end it).
 	 *
 	 * Returns `array( 'end' => offset, 'text' => attributes and `>`, with any
-	 * `<` or `>` inside a value rewritten as a character reference )`, or
+	 * `<` or `>` inside a value rewritten as a character reference,
+	 * 'self_closing' => whether it ends in `/>` )`, or
 	 * `array( 'fail' => offset )` for a tag that never ends: no `>` ahead, or
 	 * a quote that never closes (the offset is how far it reaches).
 	 *
@@ -408,16 +738,25 @@ class Svg {
 	 * @param int                 $p    Offset just past the tag name.
 	 * @param int                 $len  strlen( $html ).
 	 * @param array<string,mixed> $memo Search cache shared by one scan.
+	 * @param bool                $keep Read a missing closing quote as a
+	 *                                  mistake: end the tag at the next `>`,
+	 *                                  without that attribute, instead of
+	 *                                  taking the text up to the next quote.
 	 * @return array<string,mixed>
 	 */
-	private static function read_tag( $html, $p, $len, array &$memo ) {
-		// Common case: no quote and no stray `<` before the next `>`.
+	private static function read_tag( $html, $p, $len, array &$memo, $keep = false ) {
+		// Common case: no quote and no stray `<` before the next `>`, and no
+		// `/` before it that may belong to an unquoted value (`<path d=x/>`).
 		$span = strcspn( $html, '>"\'<', $p );
 		if ( $p + $span < $len && '>' === $html[ $p + $span ] ) {
-			return array(
-				'end'  => $p + $span + 1,
-				'text' => substr( $html, $p, $span + 1 ),
-			);
+			$slash = $span > 0 && '/' === $html[ $p + $span - 1 ];
+			if ( ! $slash || strcspn( $html, '=', $p, $span ) === $span ) {
+				return array(
+					'end'          => $p + $span + 1,
+					'text'         => substr( $html, $p, $span + 1 ),
+					'self_closing' => $slash,
+				);
+			}
 		}
 
 		if ( ! isset( $memo['last_gt'] ) ) {
@@ -438,11 +777,13 @@ class Svg {
 			}
 			if ( '>' === $html[ $p ] ) {
 				return array(
-					'end'  => $p + 1,
-					'text' => $text . '>',
+					'end'          => $p + 1,
+					'text'         => $text . '>',
+					'self_closing' => $ws > 0 && '/' === $html[ $p - 1 ],
 				);
 			}
 			// Attribute name (at least one byte, so the cursor always moves).
+			$sound = strlen( $text ); // Before this attribute.
 			$n     = max( 1, strcspn( $html, " \t\n\r\f/>=", $p ) );
 			$text .= self::text( substr( $html, $p, $n ) );
 			$p    += $n;
@@ -461,6 +802,19 @@ class Svg {
 				$quote = $html[ $p ];
 				if ( '"' === $quote || "'" === $quote ) {
 					$closing = self::find( $html, $quote, $p + 1, $memo );
+					// The next quote opens another value (`=" z"`), or no tag goes
+					// on after it: it does not close this one.
+					$opens = false !== $closing && '=' === $html[ $closing - 1 ];
+					if ( $keep && ( false === $closing || $opens || ( $closing + 1 < $len && 0 === strspn( $html, " \t\n\r\f/>", $closing + 1, 1 ) ) ) ) {
+						$gt = self::find( $html, '>', $p + 1, $memo );
+						if ( false !== $gt && ( false === $closing || $gt < $closing ) ) {
+							return array(
+								'end'          => $gt + 1,
+								'text'         => rtrim( substr( $text, 0, $sound ) ) . '>',
+								'self_closing' => false,
+							);
+						}
+					}
 					if ( false === $closing ) {
 						return array( 'fail' => $p );
 					}
@@ -468,8 +822,13 @@ class Svg {
 					$p     = $closing + 1;
 				} else {
 					$v     = strcspn( $html, " \t\n\r\f>", $p );
-					$text .= self::text( substr( $html, $p, $v ) );
+					$value = self::text( substr( $html, $p, $v ) );
 					$p    += $v;
+					// Quoted when it ends in the `/` of a `/>`, which would
+					// otherwise read as a self-closing tag.
+					$text .= '/' === substr( $value, -1 ) && $p < $len && '>' === $html[ $p ]
+						? '"' . str_replace( '"', '&quot;', $value ) . '"'
+						: $value;
 				}
 			}
 		}

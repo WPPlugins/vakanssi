@@ -11,6 +11,7 @@ use Vakanssi\Modules\Jobs\JobFields;
 use Vakanssi\Modules\Jobs\JobPostType;
 use Vakanssi\Modules\Jobs\JobTaxonomies;
 use Vakanssi\Modules\Jobs\TermNames;
+use Vakanssi\Support\Svg;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -298,8 +299,10 @@ final class JobAbilities {
 		// users WordPress trusts with unfiltered HTML. It removes script and
 		// iframe tags and javascript: links from the HTML. Like the REST API,
 		// it leaves shortcodes alone, and in block comment attributes it strips
-		// tags but keeps a bare javascript: URL.
-		$content = isset( $input['content'] ) && is_string( $input['content'] ) ? wp_kses_post( $input['content'] ) : '';
+		// tags but keeps a bare javascript: URL. repair_markup() first: from
+		// WordPress 7.2, wp_kses_post() drops all the text after an icon that
+		// is not closed properly.
+		$content = isset( $input['content'] ) && is_string( $input['content'] ) ? wp_kses_post( Svg::repair_markup( $input['content'] ) ) : '';
 		$fields  = isset( $input['fields'] ) && is_array( $input['fields'] ) ? $input['fields'] : array();
 
 		// Slashed as the REST controller does: wp_insert_post() and

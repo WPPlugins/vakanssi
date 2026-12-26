@@ -23,6 +23,7 @@ use Vakanssi\Security\ProtectedStorage;
 use Vakanssi\Support\EmailIdentity;
 use Vakanssi\Support\EmailInput;
 use Vakanssi\Support\PlainText;
+use Vakanssi\Support\Svg;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -155,13 +156,15 @@ abstract class AbstractSource implements SourceInterface {
 	 * source HTML before kses. wp_kses_post() strips the tags but leaves the
 	 * inner text behind, so an imported description used to end with stray
 	 * code prose ('alert("x")'). An unclosed element swallows to the end of
-	 * the string rather than leaking its code as text. Pure.
+	 * the string rather than leaking its code as text. Then repair what is
+	 * malformed: from WordPress 7.2, wp_kses_post() drops all the text after
+	 * an icon that is not closed properly. Pure.
 	 *
 	 * @param string $html Raw source HTML.
 	 * @return string
 	 */
 	public static function clean_source_html( $html ) {
-		return (string) preg_replace( '#<(script|style)\b[^>]*>.*?(</\1\s*>|$)#is', '', (string) $html );
+		return Svg::repair_markup( (string) preg_replace( '#<(script|style)\b[^>]*>.*?(</\1\s*>|$)#is', '', (string) $html ) );
 	}
 
 	/**

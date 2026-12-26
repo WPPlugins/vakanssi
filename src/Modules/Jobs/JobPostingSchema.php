@@ -8,6 +8,7 @@
 namespace Vakanssi\Modules\Jobs;
 
 use Vakanssi\Support\PlainText;
+use Vakanssi\Support\Svg;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -459,7 +460,9 @@ class JobPostingSchema {
 			$content = wpautop( $content );
 		}
 
-		$content = wp_kses( $content, self::description_tags() );
+		// Repaired first: from WordPress 7.2, wp_kses() drops everything after
+		// an icon that is not closed properly.
+		$content = wp_kses( Svg::repair_markup( $content ), self::description_tags() );
 		// wp_kses() keeps comments and normalises a malformed one into a
 		// well-formed one, so anything it surfaced goes too.
 		$content = force_balance_tags( self::strip_comments( $content ) );

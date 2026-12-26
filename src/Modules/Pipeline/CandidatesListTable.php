@@ -14,6 +14,7 @@ use Vakanssi\Security\Capabilities;
 use Vakanssi\Support\BulkActionLabels;
 use Vakanssi\Support\JobTitle;
 use Vakanssi\Support\Monogram;
+use Vakanssi\Support\Svg;
 
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
@@ -458,7 +459,7 @@ class CandidatesListTable extends \WP_List_Table {
 		foreach ( $markers as $marker ) {
 			if ( is_string( $marker ) && '' !== $marker ) {
 				// Filter output: escaped here, where it joins the printed cell.
-				$name_html .= ' ' . wp_kses( $marker, self::marker_allowed_html() );
+				$name_html .= ' ' . wp_kses( Svg::strip_unsafe_elements( $marker ), self::marker_allowed_html() );
 			}
 		}
 
